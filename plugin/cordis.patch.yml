@@ -1,0 +1,5 @@
+# dsh-video-workbench — 造梦工厂 · AI 视频制作看板
+# 在桌面 profile 中注册一个 Host 插件行；Client 半（lib/client.js）由 package.json 的 dsh.client 声明。
+- insert:
+    - id: video-workbench
+      name: 'dsh-video-workbench'

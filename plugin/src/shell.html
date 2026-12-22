@@ -1,0 +1,231 @@
+<div class="app-shell">
+  <header class="dsh-titlebar">
+    <div class="tb-left">
+      <div class="tb-brand">造梦工厂</div>
+      <span class="vs-studio-brand" aria-hidden="true"><span class="vs-studio-logo"></span>造梦工厂</span>
+      <span class="tb-crumb">AI 视频制作看板</span>
+      <span class="proto-pill">素材只读 · 文本可制作 · 自动保存</span>
+    </div>
+    <div class="vs-studio-title" aria-hidden="true"><span class="vs-st-title" id="vs-st-title">分镜看板</span><span class="vs-st-sub" id="vs-st-sub">镜头 04</span></div>
+    <div class="tb-right">
+      <button type="button" class="switch-btn" id="btn-explain" aria-pressed="true" title="开启后每个模块上方显示「展示什么 / 能看清什么」说明条">
+        <span class="switch-track" aria-hidden="true"></span>
+        <span>功能讲解模式</span>
+      </button>
+      <button type="button" class="btn btn-sm" id="btn-guide" title="一张表看懂全部模块展示什么、数据从哪来">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 16v-4M12 8h.01"></path></svg>
+        模块全景导览
+      </button>
+      <button type="button" class="btn btn-sm btn-soft" id="btn-agent" aria-controls="agent-drawer" aria-expanded="false" title="演示 DSH 对话里 Agent 如何只读解读看板数据">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path><path d="M8 8h8M8 12h5"></path></svg>
+        Agent 只读解读
+      </button>
+    </div>
+  </header>
+
+  <div class="app-body">
+    <div class="studio">
+      <div class="project-bar">
+        <div class="pb-left">
+          <label for="project-select" class="muted small sr-only">当前项目</label>
+          <select id="project-select" class="select project-title-select" aria-label="切换演示项目">
+            <option value="xmas">今晚，把快乐拆开！</option>
+            <option value="su">算力之巅（第 1 集）</option>
+          </select>
+          <button type="button" class="path-chip path-chip-btn" id="btn-folder-path" data-act="folder-native-pick" title="打开系统文件夹选择框，选择本机 AI 视频项目文件夹">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+            <span class="p" id="project-path">D:\Study\AI视频\今晚，把快乐拆开！</span>
+            <svg class="ic vf-chevron" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div class="folder-pick-wrap" id="folder-pick-wrap">
+            <div class="folder-pick-group" role="group" aria-label="选择文件夹">
+              <button type="button" class="folder-pick-main" id="btn-folder-pick" data-act="folder-native-pick" aria-busy="false" title="打开系统文件夹选择框，直接选择本机 AI 视频文件夹">
+                <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path><path d="M12 11v6M9 14h6"/></svg>
+                <span>选择文件夹</span>
+              </button>
+              <span class="folder-pick-divider" aria-hidden="true"></span>
+              <button type="button" class="folder-pick-help" id="btn-folder-pick-help" aria-label="查看文件夹结构说明" aria-expanded="false" aria-controls="folder-pick-tip">
+                <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M9.6 9.1a2.5 2.5 0 0 1 4.85.8c0 1.65-2.45 2.05-2.45 3.6"></path><path d="M12 16.8h.01"></path></svg>
+              </button>
+            </div>
+            <div class="folder-pick-tip" id="folder-pick-tip" role="tooltip" data-placement="bottom" hidden>
+              <div class="fpt-title">文件夹结构说明</div>
+              <div class="fpt-label">可以选哪一级？</div>
+              <p class="fpt-text"><b>外层文件夹 A</b>：里面放多个项目（也可以暂时为空），选它后作为当前工作区；点「开始造梦」会在 A 下新建同级项目。</p>
+              <p class="fpt-text"><b>具体项目文件夹</b>：直接打开这一个项目并自动扫描已有素材。</p>
+              <div class="fpt-label">推荐结构 · 7 个模块目录（对应顶部 7 步）</div>
+              <div class="fpt-tree">
+                <div class="fpt-tree-root">项目文件夹/</div>
+                <div class="fpt-tree-row"><span class="fpt-dir">01.剧本</span><span class="fpt-what">剧本.md</span></div>
+                <div class="fpt-tree-row"><span class="fpt-dir">02.角色</span><span class="fpt-what">角色提示词.md · 定妆照</span></div>
+                <div class="fpt-tree-row"><span class="fpt-dir">03.脚本</span><span class="fpt-what">分镜脚本.md</span></div>
+                <div class="fpt-tree-row"><span class="fpt-dir">04.关键帧</span><span class="fpt-what">关键帧提示词.md · 首/尾帧图</span></div>
+                <div class="fpt-tree-row"><span class="fpt-dir">05.分镜</span><span class="fpt-what">分镜提示词.md · 镜头N.mp4</span></div>
+                <div class="fpt-tree-row"><span class="fpt-dir">06.声音</span><span class="fpt-what">声音方案.md · 配音/音频</span></div>
+                <div class="fpt-tree-row"><span class="fpt-dir">07.成品</span><span class="fpt-what">成片视频（只读播放）</span></div>
+              </div>
+              <div class="fpt-label">目录名不标准也能识别</div>
+              <p class="fpt-text">也兼容 <code>角色资产 / 关键帧 / 视频素材 / 成片</code>、<code>01.剧本脚本 / 02.图片 / 03.视频 / 04.音乐 / 05.成品</code> 或直接散放的素材：自动识别 .md/.txt 文本、图片、视频与音频，并读取 MP4 真实时长与分辨率。</p>
+              <div class="fpt-foot">选择与扫描只读，不会修改或删除你的素材。</div>
+            </div>
+            <span class="sr-only" id="folder-pick-status" role="status" aria-live="polite"></span>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm dream-create-btn" id="btn-start-dream" data-act="start-dream" aria-busy="false" aria-disabled="true" title="请先点击「选择文件夹」选择一个本地文件夹，再开始造梦（点击可查看提示）">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15v4M21 17h-4"/></svg>
+            <span class="dream-btn-label">开始造梦</span>
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm folder-refresh-btn" id="btn-folder-refresh" data-act="folder-refresh" title="重新扫描当前本地文件夹，读取新落盘的素材（只读）" aria-label="重新扫描本地文件夹" style="display:none">↻</button>
+          <span class="tag tag-accent" id="layout-tag">01–05 五目录结构</span>
+        </div>
+        <div class="pb-right" id="project-pills"></div>
+      </div>
+
+      <nav class="pipeline-bar" id="pipeline-bar" aria-label="七阶段流水线（点击阶段跳转对应工作页）"></nav>
+
+      <div class="studio-body">
+        <main class="content" id="content" tabindex="-1"></main>
+        <aside class="vs-journal-notes" id="vs-journal-notes" aria-label="手帐便签"></aside>
+      </div>
+      <footer class="vs-skin-dock" id="vs-skin-dock" aria-label="胶片时间线"></footer>
+    </div>
+  </div>
+</div>
+
+<div class="drawer-backdrop" id="drawer-backdrop"></div>
+<aside class="agent-drawer" id="agent-drawer" role="dialog" aria-modal="true" aria-label="DSH Agent 只读解读演示" aria-hidden="true" tabindex="-1">
+  <div class="ad-head">
+    <div>
+      <h3 style="font-size:14.5px;">DSH 对话 × 看板只读解读</h3>
+      <div class="small muted">同一个只读 Host 服务：界面和 Agent 工具读同一份项目数据</div>
+    </div>
+    <button type="button" class="btn btn-ghost btn-sm" id="btn-close-agent" aria-label="关闭 Agent 只读解读抽屉">
+      <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"></path></svg>
+    </button>
+  </div>
+  <div class="ad-body" id="agent-drawer-body"></div>
+  <div class="ad-foot">
+    <span class="small muted" style="margin-right:auto;align-self:center;">只读解读：Agent 不改动你的项目文件</span>
+    <button type="button" class="btn btn-primary" id="btn-agent-goto">去分镜看板查看</button>
+  </div>
+</aside>
+
+<dialog id="dlg-video" class="vs-video-dialog" aria-labelledby="dlg-video-title">
+  <div class="dlg-head">
+    <h3 id="dlg-video-title">镜头片段预览</h3>
+    <button type="button" class="btn btn-sm" data-close-dlg="dlg-video">关闭 Esc</button>
+  </div>
+  <div class="dlg-body vs-video-stage">
+    <video class="dlg-video" id="dlg-video-el" controls playsinline preload="metadata"></video>
+    <div id="dlg-video-meta" class="small mt12" style="text-align:center;line-height:1.6;"></div>
+  </div>
+</dialog>
+
+<dialog id="dlg-image" class="vs-lightbox" aria-labelledby="dlg-image-title">
+  <div class="dlg-head">
+    <h3 id="dlg-image-title">图片预览</h3>
+    <button type="button" class="btn btn-sm" data-close-dlg="dlg-image">关闭 Esc</button>
+  </div>
+  <div class="vs-lightbox-stage" id="dlg-image-stage">
+    <img id="dlg-image-el" alt="" draggable="false">
+  </div>
+  <div class="vs-lightbox-bar">
+    <div class="vs-lb-zoom">
+      <button type="button" class="btn btn-sm" data-img-zoom="out" aria-label="缩小图片">－ 缩小</button>
+      <button type="button" class="btn btn-sm" data-img-zoom="in" aria-label="放大图片">＋ 放大</button>
+      <button type="button" class="btn btn-sm" data-img-zoom="fit">适应窗口</button>
+      <button type="button" class="btn btn-sm" data-img-zoom="orig">原尺寸</button>
+      <span class="vs-lb-pct" id="dlg-image-zoom-pct">100%</span>
+    </div>
+    <span class="vs-lb-hint">滚轮缩放 · 放大后拖拽平移 · Esc 或点击外部关闭</span>
+  </div>
+</dialog>
+
+<dialog id="dlg-dream" class="vf-dialog vd-dream-dialog" aria-labelledby="dlg-dream-title" aria-describedby="dream-destination-hint">
+  <form id="dream-create-form" class="vd-dream-form" novalidate>
+    <div class="dlg-head">
+      <h3 id="dlg-dream-title">开始造梦 · 新建 AI 视频项目</h3>
+      <button type="button" class="btn btn-ghost btn-sm" data-close-dlg="dlg-dream" data-dream-lock aria-label="关闭开始造梦对话框">关闭 Esc</button>
+    </div>
+    <div class="vf-body vd-dream-body">
+      <div class="vd-dream-root-box">
+        <span class="vd-dream-kicker">将创建在这个外层文件夹内</span>
+        <code class="vd-dream-root" id="dream-root-preview"></code>
+      </div>
+      <label class="vf-field-label" for="dream-name-input">新项目文件夹名称</label>
+      <div class="vf-input-row vd-dream-input-row">
+        <input type="text" class="input" id="dream-name-input" data-dream-lock placeholder="例如：夏夜奇遇" maxlength="80" autocomplete="off" spellcheck="false" aria-required="true" aria-describedby="dream-destination-hint dream-create-status" />
+      </div>
+      <div class="small muted vd-dream-hint" id="dream-destination-hint">将在所选文件夹中新建 1 个项目文件夹，并在其中创建 7 个模块文件夹。</div>
+      <ul class="vd-dream-modules" aria-label="将创建的七个模块文件夹">
+        <li><span>01</span>剧本</li>
+        <li><span>02</span>角色</li>
+        <li><span>03</span>脚本</li>
+        <li><span>04</span>关键帧</li>
+        <li><span>05</span>分镜</li>
+        <li><span>06</span>声音</li>
+        <li><span>07</span>成品</li>
+      </ul>
+      <div id="dream-create-status" class="vf-status vd-dream-status" role="status" aria-live="polite"></div>
+    </div>
+    <div class="vd-dream-foot">
+      <span class="small muted vd-dream-foot-note">只新建，不覆盖同名文件夹</span>
+      <button type="button" class="btn btn-sm" data-close-dlg="dlg-dream" data-dream-lock>取消</button>
+      <button type="submit" class="btn btn-primary btn-sm" id="dream-create-submit">
+        <svg class="ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15v4M21 17h-4"/></svg>
+        <span class="dream-submit-label">创建并开始造梦</span>
+      </button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlg-guide" aria-labelledby="dlg-guide-title">
+  <div class="dlg-head">
+    <h3 id="dlg-guide-title">模块全景导览 · 每个模块展示什么、数据从哪来</h3>
+    <button type="button" class="btn btn-ghost btn-sm" data-close-dlg="dlg-guide">关闭 Esc</button>
+  </div>
+  <div class="dlg-body" id="guide-body"></div>
+  <div class="dlg-foot">
+    <span class="small muted" style="margin-right:auto;">提示：右上「功能讲解模式」开启时，每个模块顶部都有对应的图文说明条；关闭后看到的就是干净的工作台界面。</span>
+    <button type="button" class="btn btn-primary" data-close-dlg="dlg-guide">开始自己点一点</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-host" aria-labelledby="dlg-host-title">
+  <div class="dlg-head">
+    <h3 id="dlg-host-title">它在 DSH 里挂在哪？和已有工具怎么分工？</h3>
+    <button type="button" class="btn btn-ghost btn-sm" data-close-dlg="dlg-host">关闭 Esc</button>
+  </div>
+  <div class="dlg-body" style="max-width:780px;">
+    <div class="panel" style="margin-bottom:12px;">
+      <div class="panel-h"><h3>1. 挂在一级侧边栏 + 整页主面板（不是浮层）</h3></div>
+      <p class="small muted" style="line-height:1.75;">
+        插件在 <code>sidebar.panellist</code> 注册侧边栏「造梦工厂」入口，在 <code>main</code> 这个 keyed 插槽用同一个 id <code>video-workbench</code> 注册整页看板；点击侧边栏切换面板。它有整页宽度铺开分镜卡片、素材浏览与只读时间线。<br>
+        三款皮肤只改变外观：<b>晨光纸白</b>（暖白纸感）、<b>手作手帐</b>（旧纸手帐）、<b>暗场剪辑台</b>（暗色剪辑台）。可在 DSH 插件管理 → 造梦工厂 → 设置 里切换。
+      </p>
+    </div>
+    <div class="panel" style="margin-bottom:12px;">
+      <div class="panel-h"><h3>2. 与生成 / 剪辑工具的分工（Agnes Studio、即梦、剪映）</h3></div>
+      <p class="small muted" style="line-height:1.75;">
+        你本机已经装了 <b>dsh-agnes-studio</b>（17 个页签的生成工具箱：生图、生视频、短剧导入、口播、画布等），外加即梦、剪映。它们负责<b>「图片/视频生成与剪辑」</b>。<br>
+        本插件<b>不做图片生成、视频生成、剪辑</b>，但可以在工作台内<b>制作剧本、分镜脚本、角色提示词与分镜提示词</b>（纯文本，走本地模板生成草稿 + 你的确认定稿门禁）：① 剧本定稿 → 生成角色提示词 + 分镜脚本；② 分镜脚本定稿 → 生成每镜生图/视频提示词。<br>
+        提示词定稿后，把生图 / 生视频任务交给即梦、Agnes 等工具执行；产出素材落回项目目录后，本插件再把它可视化呈现出来。
+      </p>
+    </div>
+    <div class="panel" style="margin-bottom:12px;">
+      <div class="panel-h"><h3>3. 与 Oh Story 短剧技能、AiToEarn 分发的分工</h3></div>
+      <p class="small muted" style="line-height:1.75;">
+        · <b>Oh Story</b>（随 Agnes 装入，当前会话也有它的 <code>short-drama</code> 系列技能）：擅长用 Agent 写剧本、拆视觉设定、写分镜与提示词五份 Markdown。本工作台可读取并渲染这些 Markdown，也支持在工作台内编辑、生成与确认定稿。<br>
+        · <b>AiToEarn</b>（你已安装）：负责抖音、快手、小红书、B站等一键分发，与本工作台无耦合——看板只展示 05.成品 里已有的成片文件。
+      </p>
+    </div>
+    <div class="panel" style="margin-bottom:0;">
+      <div class="panel-h"><h3>4. 数据放在哪里？</h3></div>
+      <p class="small muted" style="line-height:1.75;">
+        项目文件夹本身就是工程：<code>01.剧本脚本</code>～<code>05.成品</code>（或老项目的 <code>角色资产/关键帧/视频素材</code>）继续放人和剪映都能直接看的素材。图片/视频素材由外部工具产出后被看板<b>只读扫描</b>呈现（不迁移、不改名、不生成素材文件）；<br>
+        本插件只保存<b>文本与外观偏好</b>：剧本、分镜脚本、提示词草稿、定稿状态与当前皮肤，写入 DSH 配置目录下的 <code>video-workbench/state.json</code>；不会改写你的原始项目素材文件。
+      </p>
+    </div>
+  </div>
+</dialog>
+
+<div class="toast-wrap" id="toast-wrap" role="status" aria-live="polite"></div>

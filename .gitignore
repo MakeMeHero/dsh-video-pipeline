@@ -1,0 +1,10 @@
+# Impeccable local review screenshots, test fixtures & workflow state
+.impeccable/
+
+# Dependencies & local caches
+node_modules/
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db

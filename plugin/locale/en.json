@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Dream Foundry · AI Video Production Workbench",
+    "description": "A 7-stage AI video production workbench (script → characters → storyboard script → keyframes → shot prompts → sound → final cut). Edit text and prompts per project folder, copy them with one click, finalize to lock them and auto-generate the next stage with DSH's default model. Red = draft, green = finalized, amber = upstream changed; per-shot finalization; writes only fixed files per folder and never overwrites legacy scripts. Create a new project and its seven module folders inside a selected outer folder with Start Dreaming. Three skins: Luminous Light, Handmade Journal and Dark Studio.",
+    "detail": "docs/DETAIL.md"
+  }
+}

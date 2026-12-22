@@ -1,0 +1,41 @@
+{
+  "name": "dsh-video-workbench",
+  "version": "0.1.0",
+  "private": true,
+  "description": "造梦工厂 · 7 模块 AI 视频制作工作台：剧本→角色→脚本→关键帧→分镜→声音→成品；定稿门禁、一键复制提示词、真实调用 DSH 默认模型生成下一步文本，红/绿/琥珀状态与逐镜分镜定稿，内置晨光纸白、手作手帐、暗场剪辑台三款皮肤。",
+  "type": "module",
+  "main": "./lib/host.js",
+  "exports": {
+    ".": "./lib/host.js",
+    "./client": "./lib/client.js",
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "assets",
+    "locale",
+    "docs",
+    "icon.svg",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  },
+  "engines": {
+    "dsh": "^0.3.0-rc.2"
+  },
+  "license": "MIT"
+}

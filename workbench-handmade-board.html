@@ -1,0 +1,1099 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>分镜看板 · 手作拼贴样式稿（今晚，把快乐拆开！）</title>
+<style>
+  :root {
+    --paper: #e9dcc2;
+    --paper-2: #f4ecd8;
+    --paper-3: #efe3cb;
+    --ink: #2f2820;
+    --ink-2: #5a4d3c;
+    --ink-3: #8a7a63;
+    --red: #b23a24;
+    --gold: #c08a22;
+    --green-bg: #cdd6b0; --green-bd: #a6b584; --green-ink: #3b4a2a;
+    --amber-bg: #eed2a4; --amber-bd: #d0a668; --amber-ink: #6a471a;
+    --plum-bg: #dccbdf; --plum-bd: #b29cb9; --plum-ink: #4f3a5e;
+    --f-hand: "STXingkai", "华文行楷", "FZShuTi", "KaiTi", "STKaiti", "楷体", cursive;
+    --f-kai: "KaiTi", "STKaiti", "楷体", "FangSong", "仿宋", serif;
+    --f-ui: "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    font-family: var(--f-kai);
+    color: var(--ink);
+    background-color: #e3d4b6;
+    background-image:
+      radial-gradient(1100px 640px at 14% 6%, rgba(255, 251, 238, .92), transparent 62%),
+      radial-gradient(900px 620px at 88% 94%, rgba(186, 155, 105, .42), transparent 66%),
+      radial-gradient(760px 520px at 52% 46%, rgba(255, 247, 228, .55), transparent 72%),
+      radial-gradient(420px 300px at 96% 10%, rgba(196, 168, 120, .3), transparent 70%);
+    overflow: hidden;
+  }
+  /* 纸纹颗粒 + 暗角 */
+  body::before {
+    content: "";
+    position: fixed; inset: 0; pointer-events: none; z-index: 0;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='260' height='260'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.36 0 0 0 0 0.28 0 0 0 0 0.16 0 0 0 0.11 0'/></filter><rect width='260' height='260' filter='url(%23n)'/></svg>");
+    opacity: .9; mix-blend-mode: multiply;
+  }
+  body::after {
+    content: "";
+    position: fixed; inset: 0; pointer-events: none; z-index: 0;
+    background:
+      radial-gradient(120% 100% at 50% 45%, transparent 52%, rgba(92, 66, 30, .26) 100%),
+      linear-gradient(90deg, rgba(120, 90, 50, .12), transparent 6%, transparent 94%, rgba(120, 90, 50, .12));
+  }
+  button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
+  img { display: block; }
+  ::selection { background: rgba(178, 58, 36, .22); }
+
+  /* ---------- 布局 ---------- */
+  .app {
+    position: relative; z-index: 1;
+    height: 100vh;
+    display: grid;
+    grid-template-columns: 204px minmax(0, 1fr) 196px;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    column-gap: 14px; row-gap: 2px;
+    padding: 12px 22px 6px;
+  }
+  .journal {
+    grid-column: 1; grid-row: 1 / 4;
+    overflow-y: auto; overflow-x: hidden;
+    padding: 2px 4px 8px 0;
+    display: flex; flex-direction: column; gap: 9px;
+  }
+  .board-top { grid-column: 2; grid-row: 1; position: relative; }
+  .board-main {
+    grid-column: 2; grid-row: 2;
+    overflow-y: auto; overflow-x: hidden;
+    padding: 2px 16px 18px 2px;
+  }
+  .notes {
+    grid-column: 3; grid-row: 2;
+    overflow-y: auto; overflow-x: hidden;
+    padding: 2px 2px 14px 0;
+    display: flex; flex-direction: column; gap: 13px;
+  }
+  .timeline { grid-column: 2 / 4; grid-row: 3; position: relative; padding-top: 4px; }
+
+  .journal::-webkit-scrollbar, .board-main::-webkit-scrollbar, .notes::-webkit-scrollbar { width: 7px; }
+  .journal::-webkit-scrollbar-thumb, .board-main::-webkit-scrollbar-thumb, .notes::-webkit-scrollbar-thumb {
+    background: rgba(120, 90, 50, .28); border-radius: 4px;
+  }
+  .journal::-webkit-scrollbar-track, .board-main::-webkit-scrollbar-track, .notes::-webkit-scrollbar-track { background: transparent; }
+
+  /* ---------- 纸张 / 胶带基础 ---------- */
+  .scrap { filter: drop-shadow(0 2px 2.5px rgba(72, 50, 20, .3)) drop-shadow(0 0 1px rgba(72, 50, 20, .18)); }
+  .paper {
+    position: relative;
+    background-color: var(--paper-2);
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, .35), transparent 24%, rgba(190, 160, 110, .12));
+  }
+  .torn {
+    clip-path: polygon(1% 0%, 99% 1%, 100% 12%, 98.6% 22%, 99.4% 36%, 98.2% 48%, 100% 60%, 98.8% 72%, 99.6% 84%, 98.6% 94%, 99% 100%, 2% 99%, 0.8% 88%, 1.8% 76%, 0.4% 64%, 1.4% 52%, 0.6% 40%, 1.6% 28%, 0.6% 16%, 1.4% 6%);
+  }
+  .torn-r {
+    clip-path: polygon(0 1%, 96% 0, 100% 6%, 97.6% 14%, 99.6% 23%, 97.2% 32%, 100% 42%, 97.4% 52%, 99.4% 62%, 97.4% 72%, 100% 82%, 97.6% 91%, 99% 100%, 0 99%);
+  }
+  .tape {
+    position: absolute; z-index: 3; width: 58px; height: 19px;
+    background:
+      linear-gradient(115deg, transparent 28%, rgba(255, 255, 255, .45) 44%, transparent 60%),
+      linear-gradient(180deg, rgba(232, 213, 168, .86), rgba(214, 191, 140, .78));
+    box-shadow: 0 1px 1.5px rgba(70, 50, 20, .22);
+    clip-path: polygon(0 10%, 5% 0, 95% 4%, 100% 0, 97% 32%, 100% 54%, 96% 74%, 100% 100%, 5% 96%, 0 100%, 3% 70%, 0 46%, 4% 22%);
+  }
+
+  /* ---------- 左侧手帐栏 ---------- */
+  .nav-sheet .paper { padding: 7px 10px 8px 8px; }
+  .nav-item {
+    width: 100%; display: flex; align-items: center; gap: 10px;
+    padding: 5px 8px; border-radius: 3px;
+    font-family: var(--f-hand); font-size: 18px; letter-spacing: .04em; color: var(--ink);
+    text-align: left; transition: background .15s, transform .15s;
+  }
+  .nav-item svg { width: 18px; height: 18px; flex: none; stroke: var(--ink); stroke-width: 1.7; fill: none; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
+  .nav-item:hover { background: rgba(140, 105, 55, .13); transform: translateX(2px); }
+  .nav-item:focus-visible, .nav-single:focus-visible, .chip:focus-visible, .shot:focus-visible, .clip:focus-visible {
+    outline: 2px dashed var(--red); outline-offset: 2px;
+  }
+  .nav-single-wrap { display: flex; flex-direction: column; gap: 9px; }
+  .nav-single {
+    width: 62%; display: flex; align-items: center; gap: 9px;
+    padding: 5px 12px 5px 11px; font-family: var(--f-hand); font-size: 17px; letter-spacing: .05em;
+    background-color: var(--paper-2); background-image: linear-gradient(180deg, rgba(255, 255, 255, .4), rgba(190, 160, 110, .12));
+    box-shadow: 0 2px 3px rgba(70, 50, 20, .22);
+    transform: rotate(-.8deg); transition: transform .15s;
+  }
+  .nav-single + .nav-single { margin-left: 22px; transform: rotate(.9deg); }
+  .nav-single:hover { transform: rotate(0) translateX(2px); }
+  .nav-single svg { width: 17px; height: 17px; fill: none; stroke: var(--ink); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+  .side-note { padding: 11px 12px 10px; font-size: 13px; line-height: 1.58; }
+  .side-note .tape { top: -8px; left: 50%; transform: translateX(-50%) rotate(-3deg); width: 50px; height: 16px; }
+  .side-title { font-family: var(--f-hand); font-size: 16.5px; letter-spacing: .05em; margin-bottom: 4px; font-weight: 400; }
+  .kv-line { display: flex; gap: 4px; align-items: baseline; }
+  .kv-line b { font-weight: 400; color: var(--ink-2); flex: none; }
+  .kv-line span { color: var(--ink); }
+  .kv-line.warn span { color: var(--red); }
+  .proj-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+  .proj-name { font-family: var(--f-hand); font-size: 18px; line-height: 1.25; letter-spacing: .03em; }
+  .switch-link {
+    font-family: var(--f-ui); font-size: 10.5px; color: var(--ink-2);
+    border-bottom: 1px dashed var(--ink-3); padding: 0 1px 1px; white-space: nowrap; flex: none;
+  }
+  .switch-link:hover { color: var(--red); border-color: var(--red); }
+  .proj-dir { margin-top: 6px; font-family: var(--f-ui); font-size: 10px; color: var(--ink-3); word-break: break-all; line-height: 1.45; }
+  .checklist { list-style: none; display: flex; flex-direction: column; gap: 3px; }
+  .checklist li { display: flex; align-items: center; gap: 8px; font-size: 14.5px; }
+  .checklist svg { width: 17px; height: 13px; flex: none; }
+  .checklist .ck { stroke: var(--ink); stroke-width: 2.2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  .checklist .ck.todo { stroke: var(--red); stroke-dasharray: 22 4; }
+  .prefs { display: flex; flex-direction: column; gap: 3px; font-size: 13.5px; position: relative; }
+  .prefs .bulb { position: absolute; right: 2px; bottom: 2px; width: 30px; height: 30px; opacity: .8; }
+
+  /* ---------- 顶部木牌标题 ---------- */
+  .sign-wrap { display: flex; justify-content: center; padding: 12px 0 6px; position: relative; }
+  .sign-box { position: relative; filter: drop-shadow(0 3px 3px rgba(72, 50, 20, .32)); transform: rotate(-.7deg); }
+  .sign-box::before, .sign-box::after {
+    content: ""; position: absolute; top: -7px; width: 19px; height: 19px; border-radius: 50%; z-index: 2;
+    border: 3.5px solid #857b6e;
+    background: radial-gradient(circle at 50% 8%, #4c4235 0 2.4px, transparent 2.8px);
+    box-shadow: inset 1px 1px 1px rgba(255, 255, 255, .55), 0 1px 2px rgba(50, 35, 15, .35);
+  }
+  .sign-box::before { left: 34px; }
+  .sign-box::after { right: 34px; }
+  .sign {
+    position: relative;
+    padding: 7px 46px 11px;
+    font-family: var(--f-hand); font-size: 39px; line-height: 1.1; letter-spacing: .14em; text-indent: .14em; color: #2c2115;
+    background-color: #ecdbb9;
+    background-image:
+      repeating-linear-gradient(92deg, rgba(150, 110, 60, .075) 0 2px, transparent 2px 9px),
+      repeating-linear-gradient(88deg, rgba(120, 85, 40, .05) 0 1px, transparent 1px 17px),
+      linear-gradient(180deg, #f5e8cb, #e8d6b2 55%, #dcc59c);
+    border: 1px solid #b39466;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), inset 0 -2px 0 rgba(140, 105, 60, .25), 0 2px 0 #9d8157, 0 4px 0 rgba(110, 82, 45, .35);
+    clip-path: polygon(.6% 5%, 2.6% 0, 97.4% 1.4%, 100% 6%, 99.2% 94%, 96.6% 100%, 3.2% 98.6%, 0 93%);
+  }
+
+  /* ---------- 筛选纸签 ---------- */
+  .filters { display: flex; justify-content: flex-end; align-items: center; gap: 7px; margin: 0 4px 8px; flex-wrap: wrap; }
+  .filters .hint { font-family: var(--f-ui); font-size: 10.5px; color: var(--ink-3); margin-right: auto; letter-spacing: .04em; }
+  .chip {
+    font-family: var(--f-kai); font-size: 13px; line-height: 1;
+    padding: 5px 11px 6px; border-radius: 2px;
+    background: rgba(248, 240, 222, .72);
+    border: 1px dashed rgba(120, 90, 50, .45);
+    color: var(--ink-2); transform: rotate(var(--r, 0deg));
+    transition: transform .15s, background .15s;
+  }
+  .chip:hover { transform: rotate(0) translateY(-1px); background: #f8f1e0; }
+  .chip.active { background: #3a3026; color: #f5ead4; border: 1px solid #2c241c; box-shadow: 0 2px 3px rgba(60, 40, 15, .3); }
+  .chip .n { font-family: var(--f-ui); font-size: 11px; opacity: .78; margin-left: 2px; }
+
+  /* ---------- 镜头卡片 ---------- */
+  .shots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 13px; padding: 4px 2px 6px 2px; }
+  .shot {
+    --rot: 0deg;
+    position: relative;
+    background-color: #f6efdd;
+    background-image: linear-gradient(174deg, rgba(255, 255, 255, .55), transparent 30%, rgba(188, 156, 104, .10));
+    border: 1px solid rgba(150, 118, 72, .26);
+    border-radius: 2px 4px 3px 3px;
+    padding: 9px 10px 11px;
+    box-shadow: 0 2px 3px rgba(74, 52, 22, .24), 0 6px 12px -8px rgba(74, 52, 22, .35);
+    transform: rotate(var(--rot));
+    transition: transform .2s ease, box-shadow .2s ease;
+    cursor: pointer;
+    animation: settle .32s ease both;
+    animation-delay: calc(var(--i, 0) * 28ms);
+  }
+  @keyframes settle { from { opacity: 0; transform: translateY(8px) rotate(var(--rot)); } to { opacity: 1; transform: translateY(0) rotate(var(--rot)); } }
+  .shot:hover { transform: rotate(0deg) translateY(-3px); box-shadow: 0 4px 6px rgba(74, 52, 22, .26), 0 14px 20px -10px rgba(74, 52, 22, .45); z-index: 2; }
+  .shot .tape-tl { top: -9px; left: -14px; transform: rotate(-42deg); width: 52px; height: 16px; }
+  .shot .tape-br { bottom: -8px; right: -13px; transform: rotate(-40deg); width: 48px; height: 15px; opacity: .9; }
+
+  .shot-head { display: flex; align-items: baseline; gap: 7px; margin-bottom: 7px; padding-left: 2px; }
+  .idx {
+    font-family: var(--f-ui); font-weight: 800; font-size: 12px; letter-spacing: .02em;
+    background: #fbf6ea; border: 1px solid rgba(140, 108, 64, .42);
+    padding: 1px 6px 1px 5px; border-radius: 1px;
+    box-shadow: 0 1px 1px rgba(70, 50, 20, .2);
+    transform: rotate(-1.5deg); flex: none;
+  }
+  .shot-name { font-family: var(--f-hand); font-size: 20px; letter-spacing: .04em; line-height: 1; white-space: nowrap; }
+  .shot-sub { margin-left: auto; font-family: var(--f-ui); font-size: 10px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .shot-body { display: flex; gap: 9px; align-items: flex-start; }
+  .shot-visual { width: 43%; flex: none; display: flex; flex-direction: column; align-items: flex-start; }
+  .photo {
+    position: relative; width: 100%; aspect-ratio: 4 / 3.4; background: #ddd0b4; overflow: hidden;
+    box-shadow: 0 1px 2px rgba(60, 40, 15, .35), 0 4px 7px -4px rgba(60, 40, 15, .4);
+    transform: rotate(-1.4deg);
+    transition: transform .2s ease;
+  }
+  .shot:hover .photo { transform: rotate(-.4deg) scale(1.015); }
+  .photo img { position: absolute; left: 4px; top: 4px; width: calc(100% - 8px); height: calc(100% - 9px); object-fit: cover; object-position: center 26%; filter: sepia(.08) contrast(1.03) saturate(.96); }
+  .sketch-img {
+    width: 74%; height: 98px; object-fit: cover; object-position: center 8%;
+    margin: -2px -8px 0 0; align-self: flex-end;
+    transform: rotate(-3deg);
+    background: #fff; border: 3px solid #fbf6ea;
+    box-shadow: 0 1px 2px rgba(60, 40, 15, .3), 0 4px 7px -4px rgba(60, 40, 15, .35);
+    pointer-events: none;
+  }
+  .shot-text { flex: 1; min-width: 0; }
+  .desc {
+    font-size: 13px; line-height: 1.56; color: var(--ink);
+    display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .desc .brk { color: var(--ink); }
+  .line {
+    margin-top: 5px; font-size: 12px; line-height: 1.5; color: var(--ink-2);
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .shot-foot { margin-top: 7px; display: flex; align-items: flex-end; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+  .dur { font-size: 12.5px; color: var(--ink); white-space: nowrap; }
+  .dur .plan { font-family: var(--f-ui); font-size: 10px; color: var(--ink-3); }
+  .pill {
+    font-family: var(--f-kai); font-size: 12.5px; line-height: 1.1; padding: 3px 9px 4px;
+    border-radius: 9px 11px 10px 9px / 11px 9px 10px 9px;
+    border: 1px solid transparent; white-space: nowrap;
+  }
+  .pill-approved { background: var(--green-bg); border-color: var(--green-bd); color: var(--green-ink); }
+  .pill-review { background: var(--amber-bg); border-color: var(--amber-bd); color: var(--amber-ink); }
+  .pill-trim { background: var(--plum-bg); border-color: var(--plum-bd); color: var(--plum-ink); }
+  .empty-note { grid-column: 1 / -1; text-align: center; padding: 40px 10px; color: var(--ink-2); font-size: 15px; }
+
+  /* ---------- 右侧便签 ---------- */
+  .note-paper { padding: 15px 13px 14px; font-size: 14px; line-height: 1.7; }
+  .note-paper .tape { top: -8px; left: 50%; transform: translateX(-50%) rotate(2deg); width: 54px; height: 17px; }
+  .note-paper .t1 { font-family: var(--f-hand); font-size: 18px; letter-spacing: .04em; display: block; margin-bottom: 2px; }
+  .note-paper .kw { color: var(--ink-2); }
+  .mood-btn {
+    display: inline-block; margin-top: 4px; font-family: var(--f-ui); font-size: 12.5px; font-weight: 600; letter-spacing: .02em;
+    background: #fbf6ea; border: 1px solid rgba(140, 108, 64, .45); border-radius: 2px;
+    padding: 2px 12px 3px; box-shadow: 0 1px 2px rgba(70, 50, 20, .22); transform: rotate(-1deg); color: var(--ink);
+    transition: transform .15s, background .15s;
+  }
+  .mood-btn:hover { background: #fff; transform: rotate(0) translateY(-1px); }
+  .art-note { margin-top: 9px; padding-top: 7px; border-top: 1px dashed rgba(120, 90, 50, .4); font-size: 12.5px; color: var(--ink-2); line-height: 1.55; }
+  .art-note b { color: var(--red); font-weight: 400; }
+
+  .polaroid {
+    align-self: center; width: 118px; padding: 8px 8px 10px; margin: 4px 0 0 26px;
+    background: #fbf7ee; box-shadow: 0 2px 3px rgba(70, 50, 20, .3), 0 7px 10px -6px rgba(70, 50, 20, .4);
+    transform: rotate(3deg); position: relative;
+  }
+  .polaroid .tape { top: -9px; left: 26px; transform: rotate(-6deg); width: 46px; height: 15px; }
+  .polaroid svg { width: 100%; height: 86px; display: block; }
+
+  .sketch-paper { padding: 12px 10px 12px; position: relative; }
+  .sketch-paper .tape { top: -8px; right: 14px; transform: rotate(8deg); width: 50px; height: 16px; }
+  .sketch-paper img {
+    width: 100%; height: 196px; object-fit: cover; object-position: center 8%;
+    background: #fff; border: 4px solid #fbf6ea;
+    box-shadow: 0 1px 2px rgba(60, 40, 15, .3), 0 6px 10px -6px rgba(60, 40, 15, .4);
+    transform: rotate(-1.2deg);
+  }
+  .sketch-cap { text-align: center; font-size: 12.5px; color: var(--ink-2); margin-top: 4px; }
+
+  /* ---------- 底部胶片时间线 ---------- */
+  .film {
+    position: relative; background: #2c2620;
+    border-radius: 3px;
+    padding: 17px 16px 17px;
+    box-shadow: 0 3px 5px rgba(50, 35, 15, .4), inset 0 1px 0 rgba(255, 255, 255, .08);
+  }
+  .film::before, .film::after {
+    content: ""; position: absolute; left: 8px; right: 8px; height: 8px;
+    background-image: repeating-linear-gradient(90deg, transparent 0 7px, #e7d9bd 7px 21px, transparent 21px 28px);
+    opacity: .9; border-radius: 1px;
+  }
+  .film::before { top: 4px; }
+  .film::after { bottom: 4px; }
+  .film-clips { display: flex; gap: 3px; height: 58px; }
+  .clip {
+    position: relative; flex-grow: 1; flex-basis: 0; min-width: 46px;
+    overflow: hidden; border-radius: 1px; padding: 0;
+    border: 1px solid rgba(255, 240, 210, .12);
+    opacity: .82; transition: opacity .15s, transform .15s, box-shadow .15s;
+  }
+  .clip img { width: 100%; height: 100%; object-fit: cover; object-position: center 30%; filter: saturate(.9) contrast(1.02); }
+  .clip::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(25, 18, 10, .05), rgba(25, 18, 10, .55)); }
+  .clip:hover { opacity: 1; transform: translateY(-2px); box-shadow: 0 0 0 1.5px #e9c36b, 0 4px 8px rgba(0, 0, 0, .4); }
+  .clip.active { opacity: 1; box-shadow: 0 0 0 2px #f2cf7a, 0 4px 10px rgba(0, 0, 0, .45); }
+  .clip-label {
+    position: absolute; left: 5px; right: 3px; bottom: 4px; z-index: 1;
+    font-family: var(--f-ui); font-size: 10px; font-weight: 600; color: #f6ecd6; letter-spacing: .01em;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 2px rgba(0, 0, 0, .8);
+    text-align: left;
+  }
+  .clip-dot { position: absolute; top: 4px; right: 4px; z-index: 1; width: 6px; height: 6px; border-radius: 50%; background: #f0a52a; box-shadow: 0 0 0 1.5px rgba(30, 20, 10, .6); }
+  .clip-dot.trim { background: #d99adf; }
+
+  .acts { display: flex; gap: 3px; margin-top: 6px; padding: 0 16px; height: 34px; }
+  .act-gap { flex-grow: 1; flex-basis: 0; }
+  .act { position: relative; flex-grow: 1; flex-basis: 0; min-width: 150px; display: flex; align-items: center; justify-content: center; }
+  .act::before { content: ""; position: absolute; left: 6px; right: 6px; bottom: 10px; border-bottom: 2.2px solid currentColor; opacity: .85; }
+  .act .arr { position: absolute; bottom: 12px; width: 8px; height: 8px; border-left: 2.2px solid currentColor; border-top: 2.2px solid currentColor; opacity: .85; }
+  .act .arr.l { left: 3px; transform: rotate(-45deg); }
+  .act .arr.r { right: 3px; transform: rotate(135deg); }
+  .act-label {
+    position: relative; z-index: 1; font-size: 14px; letter-spacing: .05em; line-height: 1;
+    background: #efe4cc; padding: 3px 12px 4px; border-radius: 2px;
+    box-shadow: 0 1px 2px rgba(60, 40, 15, .28); white-space: nowrap;
+  }
+  .act.red { color: var(--red); }
+  .act.gold { color: #b07a16; }
+  .clapper { position: absolute; right: -4px; bottom: 24px; width: 72px; height: 72px; transform: rotate(4deg); pointer-events: none; filter: drop-shadow(0 2px 2px rgba(50, 35, 15, .3)); }
+
+  /* ---------- 弹窗 ---------- */
+  dialog.dlg {
+    border: none; padding: 0; background: transparent; color: var(--ink);
+    width: min(880px, 94vw); max-height: 92vh; overflow: visible;
+  }
+  dialog.dlg::backdrop { background: rgba(42, 28, 10, .58); backdrop-filter: blur(2px); }
+  .dlg-paper {
+    position: relative;
+    background-color: #f6efdd;
+    background-image: linear-gradient(176deg, rgba(255, 255, 255, .55), transparent 34%, rgba(188, 156, 104, .12));
+    box-shadow: 0 12px 30px rgba(30, 20, 8, .5), 0 2px 0 rgba(255, 255, 255, .4) inset;
+    padding: 20px 24px 22px;
+    max-height: 92vh; overflow-y: auto;
+    border: 1px solid rgba(150, 118, 72, .35);
+    border-radius: 3px;
+    font-family: var(--f-kai);
+  }
+  .dlg-paper .dlg-tape { position: absolute; top: -10px; left: 50%; transform: translateX(-50%) rotate(-2deg); width: 92px; height: 22px; z-index: 2; }
+  .dlg-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-right: 40px; margin-bottom: 12px; }
+  .dlg-head h3 { font-family: var(--f-hand); font-size: 28px; letter-spacing: .05em; font-weight: 400; line-height: 1.1; }
+  .dlg-x {
+    position: absolute; top: 12px; right: 14px; z-index: 3;
+    width: 30px; height: 30px; border-radius: 50%; font-family: var(--f-ui); font-size: 15px;
+    background: rgba(120, 90, 50, .12); color: var(--ink-2); line-height: 1;
+  }
+  .dlg-x:hover { background: rgba(178, 58, 36, .16); color: var(--red); }
+  .dlg-sub { font-size: 13px; color: var(--ink-2); margin: -6px 0 12px; line-height: 1.6; }
+  .dlg-shot-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 18px; }
+  .dlg-media { background: #1c1712; border: 5px solid #fbf6ea; box-shadow: 0 3px 6px rgba(50, 35, 15, .35); align-self: start; transform: rotate(-.5deg); }
+  .dlg-media video { width: 100%; aspect-ratio: 16 / 10; object-fit: contain; background: #14100c; display: block; }
+  .dlg-info p { font-size: 14px; line-height: 1.7; margin-bottom: 8px; }
+  .dlg-info .lbl { color: var(--ink-3); }
+  .meta-list { list-style: none; margin: 8px 0 10px; border-top: 1px dashed rgba(120, 90, 50, .4); border-bottom: 1px dashed rgba(120, 90, 50, .4); padding: 8px 0; display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; font-size: 13px; }
+  .meta-list b { font-weight: 400; color: var(--ink-3); margin-right: 4px; }
+  .dlg-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .role-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .role-card { display: flex; gap: 10px; background: rgba(255, 252, 244, .55); border: 1px solid rgba(150, 118, 72, .28); padding: 8px; border-radius: 2px; }
+  .role-card img { width: 78px; height: 104px; object-fit: cover; object-position: center 12%; border: 3px solid #fbf6ea; box-shadow: 0 1px 2px rgba(60, 40, 15, .3); }
+  .role-card h4 { font-family: var(--f-hand); font-weight: 400; font-size: 18px; margin-bottom: 2px; }
+  .role-card .rt { font-size: 12px; color: var(--ink-2); margin-bottom: 4px; }
+  .role-card .rtags { font-size: 11.5px; color: var(--ink-3); line-height: 1.5; }
+  .script-body { white-space: pre-wrap; font-size: 14.5px; line-height: 1.9; }
+  .script-body p { margin-bottom: 10px; }
+  .tag-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 12px; }
+  .tag { font-family: var(--f-ui); font-size: 11.5px; padding: 3px 9px; border-radius: 2px; background: rgba(255, 252, 244, .7); border: 1px solid rgba(150, 118, 72, .35); color: var(--ink-2); }
+  .flow-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin-bottom: 14px; }
+  .flow-step { background: rgba(255, 252, 244, .6); border: 1px solid rgba(150, 118, 72, .3); padding: 7px 6px; text-align: center; border-radius: 2px; font-size: 12px; line-height: 1.4; }
+  .flow-step .n { display: inline-flex; width: 22px; height: 22px; border-radius: 50%; align-items: center; justify-content: center; font-family: var(--f-ui); font-size: 11px; font-weight: 700; border: 1.5px solid var(--ink-2); margin-bottom: 3px; }
+  .flow-step.ok .n { background: var(--ink); color: #f6ecd6; border-color: var(--ink); }
+  .flow-step.warn .n { border-color: var(--red); color: var(--red); }
+  .flow-step.warn .st { color: var(--red); }
+  .flow-step .st { font-size: 10.5px; color: var(--ink-3); display: block; }
+  .gate-list { list-style: none; display: flex; flex-direction: column; gap: 8px; }
+  .gate-list li { display: flex; gap: 9px; align-items: flex-start; font-size: 13.5px; line-height: 1.55; }
+  .gate-ic { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 1.6px solid var(--ink-2); display: inline-flex; align-items: center; justify-content: center; font-family: var(--f-ui); font-size: 11px; font-weight: 700; margin-top: 1px; }
+  .gate-list li.done .gate-ic { background: var(--ink); color: #f6ecd6; border-color: var(--ink); }
+  .gate-list li.todo .gate-ic { border-color: var(--red); color: var(--red); }
+  .gate-list .gd { color: var(--ink-2); font-size: 12.5px; display: block; margin-top: 1px; }
+
+  /* ---------- Toast ---------- */
+  .toast-wrap { position: fixed; right: 22px; bottom: 20px; z-index: 99; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; pointer-events: none; }
+  .toast {
+    background: #33291f; color: #f6ecd6; padding: 9px 15px 10px; border-radius: 3px;
+    font-family: var(--f-kai); font-size: 13.5px; box-shadow: 0 6px 16px rgba(20, 12, 4, .4);
+    border-left: 3px solid #d9a22a; max-width: 340px; line-height: 1.5;
+    animation: toastIn .22s ease both;
+  }
+  @keyframes toastIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+
+  @media (max-width: 1320px) {
+    .app { grid-template-columns: 190px minmax(0, 1fr) 176px; padding: 10px 16px 6px; column-gap: 10px; }
+    .shots { gap: 12px 10px; }
+    .shot-sub { display: none; }
+  }
+  @media (max-width: 1120px) {
+    body { overflow: auto; }
+    .app { height: auto; min-height: 100vh; grid-template-columns: 186px minmax(0, 1fr); grid-template-rows: auto auto auto; }
+    .journal { grid-column: 1; grid-row: 1 / 4; }
+    .board-top { grid-column: 2; grid-row: 1; }
+    .board-main { grid-column: 2; grid-row: 2; overflow: visible; }
+    .notes { grid-column: 2; grid-row: 3; overflow: visible; flex-direction: row; flex-wrap: wrap; padding: 0 2px 12px; }
+    .notes > * { flex: 1 1 180px; max-width: 240px; }
+    .timeline { grid-column: 2; grid-row: 4; }
+    .shots { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 760px) {
+    .app { display: block; padding: 10px 12px 14px; }
+    .journal { overflow: visible; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 8px; }
+    .nav-sheet { grid-column: 1 / -1; }
+    .nav-sheet .paper { display: flex; flex-wrap: wrap; gap: 2px; }
+    .nav-item { width: auto; font-size: 17px; padding: 5px 8px; }
+    .nav-single-wrap { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; }
+    .nav-single { width: auto; }
+    .nav-single + .nav-single { margin-left: 0; }
+    .sign { font-size: 30px; padding: 6px 34px 9px; }
+    .filters { justify-content: flex-start; }
+    .shots { grid-template-columns: 1fr; }
+    .notes { display: flex; flex-direction: column; align-items: stretch; }
+    .notes > * { max-width: none; }
+    .polaroid { align-self: flex-start; margin-left: 12px; }
+    .timeline { margin-top: 8px; }
+    .acts { padding: 0 4px; }
+    .act { min-width: 0; }
+    .act-label { font-size: 12px; padding: 2px 6px 3px; }
+    .dlg-shot-grid, .dlg-cols, .role-grid { grid-template-columns: 1fr; }
+    .flow-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="journal" aria-label="手帐侧栏">
+    <nav class="scrap nav-sheet" aria-label="工作台导航">
+      <div class="paper torn-r" id="nav-paper"></div>
+    </nav>
+    <div class="scrap nav-single-wrap">
+      <button type="button" class="nav-single" data-act="export" title="导出（样式稿演示）">
+        <svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></svg>导出
+      </button>
+      <button type="button" class="nav-single" data-act="share" title="分享（样式稿演示）">
+        <svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.4"/><circle cx="17" cy="6" r="2.4"/><circle cx="17" cy="18" r="2.4"/><path d="M8.2 10.8l6.6-3.6M8.2 13.2l6.6 3.6"/></svg>分享
+      </button>
+    </div>
+    <section class="scrap">
+      <div class="paper torn side-note" id="proj-card"></div>
+    </section>
+    <section class="scrap">
+      <div class="paper torn side-note" id="checklist-card"></div>
+    </section>
+    <section class="scrap">
+      <div class="paper torn side-note" id="prefs-card"></div>
+    </section>
+  </aside>
+
+  <header class="board-top">
+    <div class="sign-wrap">
+      <div class="sign-box"><div class="sign">分镜看板</div></div>
+    </div>
+  </header>
+
+  <main class="board-main" aria-label="镜头卡片">
+    <div class="filters" id="filters"></div>
+    <div class="shots" id="shots"></div>
+  </main>
+
+  <aside class="notes" aria-label="主题便签">
+    <section class="scrap">
+      <div class="paper torn note-paper" id="theme-note"></div>
+    </section>
+    <div class="polaroid" aria-hidden="true">
+      <span class="tape"></span>
+      <svg viewBox="0 0 100 78" fill="none" stroke="#4a3f31" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M26 42c-5 0-9-4-9-9 0-6 5-10 11-9 2-8 9-13 17-12 7 1 12 6 13 12 7 0 12 5 12 11 0 5-3 8-8 8H26z" fill="rgba(255,252,244,.6)"/>
+        <path d="M34 50l-3 8M45 51l-2 9M56 50l-3 8M66 49l-2 8"/>
+        <path d="M25 68c2-2 5-2 7 0M43 70c2-2 5-2 7 0M60 67c2-2 5-2 7 0" opacity=".65"/>
+      </svg>
+    </div>
+    <section class="scrap">
+      <div class="paper torn sketch-paper" id="sketch-paper"></div>
+    </section>
+  </aside>
+
+  <footer class="timeline" aria-label="胶片时间线">
+    <div class="film"><div class="film-clips" id="film-clips"></div></div>
+    <div class="acts" id="acts"></div>
+    <svg class="clapper" viewBox="0 0 72 72" aria-hidden="true">
+      <g transform="rotate(-4 36 36)">
+        <rect x="12" y="30" width="48" height="30" rx="3" fill="#f3ecd9" stroke="#2b231b" stroke-width="2.4"/>
+        <path d="M12 24l48-9 3 12-48 9z" fill="#f3ecd9" stroke="#2b231b" stroke-width="2.4" stroke-linejoin="round"/>
+        <path d="M22 22l6 9M36 19l6 9M50 16l6 9" stroke="#2b231b" stroke-width="2.4"/>
+        <path d="M20 44h20M20 51h14" stroke="#2b231b" stroke-width="2" stroke-linecap="round" opacity=".7"/>
+      </g>
+    </svg>
+  </footer>
+</div>
+
+<dialog id="dlg-shot" class="dlg" aria-labelledby="dlg-shot-title">
+  <div class="dlg-paper">
+    <span class="tape dlg-tape" aria-hidden="true"></span>
+    <button type="button" class="dlg-x" data-close="dlg-shot" aria-label="关闭">✕</button>
+    <div class="dlg-head"><span class="idx" id="dlg-shot-idx">04</span><h3 id="dlg-shot-title">镜头 4</h3><span class="pill" id="dlg-shot-pill"></span></div>
+    <div class="dlg-shot-grid">
+      <div class="dlg-media"><video id="dlg-video" controls playsinline preload="metadata"></video></div>
+      <div class="dlg-info" id="dlg-info"></div>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="dlg-script" class="dlg" aria-labelledby="dlg-script-title">
+  <div class="dlg-paper">
+    <span class="tape dlg-tape" aria-hidden="true"></span>
+    <button type="button" class="dlg-x" data-close="dlg-script" aria-label="关闭">✕</button>
+    <div class="dlg-head"><h3 id="dlg-script-title">故事剧本</h3></div>
+    <div class="dlg-sub" id="dlg-script-sub"></div>
+    <div class="script-body" id="dlg-script-body"></div>
+  </div>
+</dialog>
+
+<dialog id="dlg-assets" class="dlg" aria-labelledby="dlg-assets-title">
+  <div class="dlg-paper">
+    <span class="tape dlg-tape" aria-hidden="true"></span>
+    <button type="button" class="dlg-x" data-close="dlg-assets" aria-label="关闭">✕</button>
+    <div class="dlg-head"><h3 id="dlg-assets-title">素材库</h3></div>
+    <div id="dlg-assets-body"></div>
+  </div>
+</dialog>
+
+<dialog id="dlg-settings" class="dlg" aria-labelledby="dlg-settings-title">
+  <div class="dlg-paper">
+    <span class="tape dlg-tape" aria-hidden="true"></span>
+    <button type="button" class="dlg-x" data-close="dlg-settings" aria-label="关闭">✕</button>
+    <div class="dlg-head"><h3 id="dlg-settings-title">生成设置 · 偏好设定</h3></div>
+    <div id="dlg-settings-body"></div>
+  </div>
+</dialog>
+
+<dialog id="dlg-flow" class="dlg" aria-labelledby="dlg-flow-title">
+  <div class="dlg-paper">
+    <span class="tape dlg-tape" aria-hidden="true"></span>
+    <button type="button" class="dlg-x" data-close="dlg-flow" aria-label="关闭">✕</button>
+    <div class="dlg-head"><h3 id="dlg-flow-title">工作流 · 七阶段进度与卡点</h3></div>
+    <div class="dlg-sub">只读汇总：项目文件夹就是工程，每个阶段与卡点标注是否已通过；本看板不含生图 / 生视频 / 剪辑。</div>
+    <div class="flow-grid" id="flow-grid"></div>
+    <ul class="gate-list" id="gate-list"></ul>
+  </div>
+</dialog>
+
+<div class="toast-wrap" id="toast-wrap" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  // ---------- 真实项目数据（来自主原型 prototype.js 的两个真实项目） ----------
+  const DATA = {
+    xmas: {
+      id: 'xmas', name: '今晚，把快乐拆开！', type: '圣诞短片', date: '2026-12-21',
+      dir: 'D:\\Study\\AI视频\\今晚，把快乐拆开！', layoutTag: '01–05 五目录结构',
+      targetAspect: '16:9', actualAspect: '9:16',
+      theme: '把圣诞夜的惊喜拆开', keywords: ['圣诞', '拆礼物', '少女', '暖光', '胶片'],
+      styleTags: ['暖黄高光', '青灰阴影', 'Kodak Portra 400 胶片颗粒', '低对比柔焦', '强逆光光晕', '轻微动态拖影'],
+      styleMismatch: '脚本「表现形式」写的是“日系二维手绘卡通”，但生成的 4 张定妆照和 10 条成片实际偏“3D 卡通手办质感”。看板把文字风格词与真实参考图放在一起对照，避免各镜画风打架。',
+      styleNote: '画风备注：脚本写「二维手绘」，成片实际是 3D 卡通质感。',
+      musicBrief: '约 124 BPM electro-swing 融合 future funk：弹跳贝斯、轻复古鼓组、柔和电钢琴、克制铜管切分；避免直接圣诞歌曲，钟琴与雪橇铃只作首尾点缀。',
+      soundLock: '全片无对白、无口播、无人声（包括口号与笑声），情绪全由表情、动作、音乐与拟音表达。',
+      audioStatus: '04.音乐 目录目前为空（暂无配音 wav / BGM 文件）',
+      outputs: ['12月21日.mp4（剪映导出的当前成片版本 · 05.成品）'],
+      prefs: [['景别', '中近景为主'], ['色调', '暖黄高光 · 青灰阴影'], ['画幅', '脚本 16:9 · 实测 9:16 ⚠', true], ['动态运镜', '有'], ['声音', '无对白 · 无人声']],
+      check: [['起承转合', true], ['人物关系', true], ['关键情节', true], ['情绪曲线', true], ['视觉风格', true]],
+      acts: [
+        { from: 0, to: 2, label: '开场（场景建立）', cls: 'red' },
+        { from: 7, to: 9, label: '结尾（情感释放）', cls: 'gold' }
+      ],
+      props: [
+        ['樱桃红大礼盒（盒内灯牌）', '第 8 镜掀开亮出灯牌；长句文字建议后期叠字'],
+        ['姜饼人马克杯', '第 3 镜四人碰杯卡在音乐重拍'],
+        ['红围巾', '第 2 镜甩向镜头做遮挡转场'],
+        ['蝴蝶结与丝带卷', '第 5 镜 C 贴到 D 帽旁，丝带滚向画外'],
+        ['竖屏手机', '第 6 镜 D 用袖口拿起手机模拟竖屏手持视角']
+      ],
+      scene: { name: '场景 · 圣诞礼物补给站（奶油色老公寓）', desc: '奶油白墙面、浅色木地板、旧格窗青蓝细雪、暖黄串灯、圣诞树与姜饼屋、墙上霓虹 “unwrap the joy”', img: 'xmas-kf-1-1.jpg' },
+      chars: [
+        { id: 'A', name: '角色A', title: '高马尾 · 外向行动力', img: 'xmas-role-a.jpg', tags: ['高马尾', '红贝雷帽', '樱桃红露肩短裙', '红丝绒短披肩', '白过膝袜'], voice: '无需配音（无人声设定）', role: '抱大礼盒开场 / 领舞带节奏' },
+        { id: 'B', name: '角色B', title: '利落短发 · 薄荷兔女郎', img: 'xmas-role-b.jpg', tags: ['薄荷绿挂脖兔女郎装', '兔耳发箍红蝴蝶结', '白毛球兔尾', '黑高跟短靴'], voice: '无需配音（无人声设定）', role: '甩红围巾擦镜转场 / 慢半拍' },
+        { id: 'C', name: '角色C', title: '蓬松长卷发 · 雪白礼服', img: 'xmas-role-c.jpg', tags: ['奶油白毛绒抹胸礼服', '红丝绒颈带小金铃', '金色星星发夹', '毛绒臂套'], voice: '无需配音（无人声设定）', role: '推礼盒光晕转场 / 贴蝴蝶结恶作剧' },
+        { id: 'D', name: '角色D', title: '低马尾 · 圣诞精灵装', img: 'xmas-role-d.jpg', tags: ['红白格纹露腰装', '雾蓝oversize开衫', '麋鹿角毛线帽', '白毛线帽'], voice: '无需配音（无人声设定）', role: '打瞌睡被整蛊 / 袖口盖镜收尾' }
+      ],
+      scriptText: '四位卡通少女在奶油色老公寓里开启一场轻盈欢快的圣诞送礼派对，全片没有对白与口号，只通过动作、表情和声音推进故事。\n\n0—5秒：隔着轻微失焦的窗玻璃，穿樱桃红露肩短裙、搭红丝绒小披肩的A抱着巨大礼盒从逆光里跌跌撞撞冲进画面。贝雷帽被风吹歪，盒盖伴随“啵”声弹开，彩带金纸扑向镜头形成遮挡转场。\n\n5—10秒：B将红色围巾甩向镜头化作一片流动的红色；围巾掠过后，四人穿着各自不同的圣诞造型在穿衣镜前亮相，用不同小动作迅速建立性格。\n\n10—19秒：四人转圈、整理衣摆、逗趣，B故意慢半拍被A拉回，最后举姜饼人杯子碰杯卡在重拍。C把迷你礼盒推向镜头，盒盖打开暖金光晕溢满画面完成光晕转场。\n\n19—27秒：四人围长桌接力包装礼物，D趴桌打瞌睡，C把夸张的大红蝴蝶结贴到她的毛线帽与麋鹿角旁。D惊醒茫然眨眼，丝带卷滚向画面边缘带入下一场。\n\n32—44秒：四人跑向窗边飘雪区跳“拆礼物舞”，动作不机械整齐；随后合力推开大礼盒，盒内灯牌亮起“今晚不许愿，直接把快乐拆开！”。\n\n48—52秒：D走近镜头用宽松袖口轻轻盖镜，画面失焦柔化如胶片遮光般暗下，黑场保留礼盒合上的“啪嗒”声和一声清亮钟琴，片尾浮现手写胶片字卡。',
+      gates: [
+        { done: true, t: '卡点 1 · 角色定妆与风格确认', d: '4 张定妆照已落盘（全身白底无阴影），但「二维手绘」文字设定与「3D 质感」成片的偏差需拍板。' },
+        { done: false, t: '卡点 2 · 逐镜关键帧归档（10 镜目前只归档 2 张图）', d: '02.图片 里只有「镜头1-1、1-2」两张图，其余 8 镜的首帧/参考图还没有归档回项目文件夹。' },
+        { done: false, t: '卡点 3 · 逐镜视频审片进度（当前通过 5/10）', d: '10 条视频都已落盘：3 条需裁剪对轴（镜 3、4、9）、2 条待审（镜 2、5）。' },
+        { done: false, t: '卡点 4 · BGM / 拟音铺轨与成片导出', d: '04.音乐 目录目前为空；05.成品 里已有剪映导出的 12月21日.mp4。' }
+      ],
+      shots: [
+        { num: 1, dur: 5, actualDur: 5.09, shotSize: '中景', camera: '缓慢前推→手持跟拍', mode: 'first', roles: ['A'], status: 'approved', res: '720×1280', desc: '隔着薄雾旧格窗，A 抱巨大礼盒从逆光里跌跌撞撞冲进画面，贝雷帽被风吹歪；抬头瞬间盒盖“啵”地弹开，彩带金纸扑向镜头遮挡转场。', line: '无对白（全片无人声）', sound: '柔和电钢琴开场+极轻钟琴；礼盒弹开“啵”声、彩纸飞散声', poster: 'xmas-shot-1.jpg', video: 'xmas-preview-1.mp4' },
+        { num: 2, dur: 5, actualDur: 5.06, shotSize: '低机位近景→镜前全景', camera: '随围巾横扫后拉远上升', mode: 'fl', roles: ['B', 'A', 'C', 'D'], status: 'review', res: '720×1280', desc: 'B 甩红围巾擦过镜头，红色散开后切到穿衣镜前全景：四人各自不同圣诞造型亮相，A 扶贝雷帽、B 扶兔耳插兜、C 理颈带、D 拉低毛线帽。', line: '无对白', sound: '围巾“呼”掠镜声；贝斯与轻复古鼓组进入', poster: 'xmas-shot-2.jpg', video: 'xmas-preview-2.mp4' },
+        { num: 3, dur: 6, actualDur: 5.09, shotSize: '中近景+特写', camera: '轻微手持穿插特写', mode: 'first', roles: ['A', 'B', 'C', 'D'], status: 'trim', res: '720×1280', desc: '四人转圈互相打量，B 慢半拍被 A 拉回队伍，D 打哈欠提开衫；最后各自拿姜饼人马克杯在画面中央碰杯。', line: '无对白', sound: '碰杯清脆声卡在音乐重拍；不同衣料摩擦声与脚步声', poster: 'xmas-shot-3.jpg', video: 'xmas-preview-3.mp4' },
+        { num: 4, dur: 3, actualDur: 5.09, shotSize: '近景→礼盒特写', camera: '随礼盒快速前推', mode: 'fl', roles: ['C'], status: 'trim', res: '720×1280', desc: 'C 从圣诞树旁把系红缎带的迷你礼盒推向镜头，盒盖“咚”地弹开，暖金色光一层层溢出直到晕满全屏。', line: '无对白', sound: '礼盒打开低频“咚”+极轻铃铛；鼓组抽掉留贝斯', poster: 'xmas-shot-4.jpg', video: 'xmas-preview-4.mp4' },
+        { num: 5, dur: 8, actualDur: 10.08, shotSize: '长桌俯拍中景→侧面特写', camera: '俯拍中景穿插手部/面部特写', mode: 'omni', roles: ['A', 'B', 'C', 'D'], status: 'review', res: '720×1280', desc: '长桌包礼物：A 折纸、B 贴贴纸、C 剪缎带；D 趴桌打瞌睡，C 偷偷给她帽旁贴上大红蝴蝶结，D 惊醒茫然眨眼，三人憋笑，丝带滚向画面边缘。', line: '无台词、无笑声人声（全靠表情肩膀颤动）', sound: '拆胶带/剪纸/贴纸/拉丝带组成节奏；贴好后轻巧“啵”声', poster: 'xmas-shot-5.jpg', video: 'xmas-preview-5.mp4' },
+        { num: 6, dur: 5, actualDur: 5.09, shotSize: '竖屏套画幅→全景', camera: '手持跟拍，画幅向两侧展开', mode: 'first', roles: ['A', 'B', 'C', 'D'], status: 'approved', res: '720×1280', desc: 'D 用滑到肩下的开衫袖口拿起手机模拟竖屏手持视角，随后四人拎礼物袋跑向窗边飘雪区，A 在逆光里回头招手。', line: '无对白', sound: '鼓组重新进入节奏抬升；脚步、礼物袋摩擦、窗户开合声', poster: 'xmas-shot-6.jpg', video: 'xmas-preview-6.mp4' },
+        { num: 7, dur: 7, actualDur: 7.10, shotSize: '逆光全景', camera: '小幅横移，中段切慢动作', mode: 'omni', roles: ['A', 'B', 'C', 'D'], status: 'approved', res: '720×1280', desc: '四人在飘雪区跳“拆礼物舞”：交叉打开、原地轻跳、转身指镜头；B 慢半拍、C 多转一圈带裙摆拖影、D 松散被拉回；中段慢动作雪粒悬停。', line: '无对白', sound: '音乐进入最轻快段落；弹跳贝斯、电钢琴、克制铜管', poster: 'xmas-shot-7.jpg', video: 'xmas-preview-7.mp4' },
+        { num: 8, dur: 5, actualDur: 5.09, shotSize: '低机位中景', camera: '缓慢推近停在盒内灯牌', mode: 'fl', roles: ['A', 'B', 'C', 'D'], status: 'approved', res: '720×1280', desc: '四双鞋围拢把樱桃红大礼盒推到中央，A 和 B 同时掀开盒盖，暖光依次照亮四张凑近的脸，盒内小灯牌亮起。', line: '无对白（灯牌字“今晚不许愿，直接把快乐拆开！”建议后期叠字）', sound: '音乐收窄停顿半拍；开盒声与灯牌电流声', poster: 'xmas-shot-8.jpg', video: 'xmas-preview-8.mp4' },
+        { num: 9, dur: 4, actualDur: 5.06, shotSize: '四人中近景', camera: '镜头微后仰，带手持感', mode: 'first', roles: ['A', 'B', 'C', 'D'], status: 'trim', res: '720×1280', desc: '四人围着礼盒默契停顿半拍，同时掌心朝下并拢再向两侧展开做“拆礼物”手势，随后合力把亮着的灯牌举向镜头。', line: '无对白', sound: '鼓组贝斯停顿后重新落下，配合手势最后一个重拍', poster: 'xmas-shot-9.jpg', video: 'xmas-preview-9.mp4' },
+        { num: 10, dur: 4, actualDur: 5.09, shotSize: '袖口极近特写', camera: '完全遮住后失焦、暗下', mode: 'fl', roles: ['D'], status: 'approved', res: '720×1280', desc: 'D 用雾蓝开衫宽松袖口盖住画面，失焦化为蓝灰暖色残影，再像胶片遮光一样由边缘向中心暗下；黑场浮现手写胶片字卡（后期加字）。', line: '无对白（片尾字卡 Merry Christmas, stay merry! 后期加）', sound: '礼盒合上“啪嗒”声 + 一声清亮钟琴，极短胶片转动底噪', poster: 'xmas-shot-10.jpg', video: 'xmas-preview-10.mp4' }
+      ]
+    },
+    su: {
+      id: 'su', name: '算力之巅（第 1 集）', type: '科幻短剧', date: '2026-12-21',
+      dir: 'D:\\Study\\AIGC\\初体验\\算力之巅', layoutTag: '角色资产 / 关键帧 / 视频素材 结构',
+      targetAspect: '9:16', actualAspect: '9:16',
+      theme: '模型拟人的算力竞技', keywords: ['竞技场', '国漫', '霓虹', '拟人', '竖屏'],
+      styleTags: ['高精度 3D 国漫', '赛博科幻竞技场', '冷蓝霓虹主光', '高反差电影光效', '竖屏 9:16'],
+      styleMismatch: '画幅设定 9:16 与实测一致，但实测分辨率有 720×1280（镜 1、2）与 704×1248（镜 3–10）两种尺寸——合成前需要统一画幅尺寸避免跳边。',
+      styleNote: '画幅备注：9:16 一致，但分辨率有 720×1280 与 704×1248 两种。',
+      musicBrief: '浮夸电子登场曲 → 折扇脆响 → BGM 骤停半拍装逼定格 → 玻璃碎裂 → 纸张撕裂如雨 → 鲸鸣戛然而止全场死寂 → 尴尬蝉鸣 → 按钮咔哒黑屏。',
+      soundLock: '台词短促有力、情绪外化；弹幕与屏幕字一律剪映后期加，不让 AI 画屏幕小字。',
+      audioStatus: '04.音乐 暂无配音 wav（5 段台词待配音）',
+      outputs: [],
+      prefs: [['景别', '中近景为主'], ['色调', '冷蓝霓虹 · 高反差'], ['画幅', '9:16 竖屏'], ['动态运镜', '有'], ['声音', '5 段台词待配音']],
+      check: [['起承转合', true], ['人物关系', true], ['关键情节', true], ['情绪曲线', true], ['画幅统一', false]],
+      acts: [
+        { from: 0, to: 2, label: '开场（高调登场）', cls: 'red' },
+        { from: 8, to: 9, label: '结尾（开源留钩子）', cls: 'gold' }
+      ],
+      props: [
+        ['自拍杆 + 直播手机', '豆包全程直播；第 6 镜手机落地朝上仍在播'],
+        ['折扇（蓝符文）', '千问展开折扇；千卷书文化作长龙扑出'],
+        ['发光按钮「开源」', '第 10 镜玄鲸按下，黑屏收尾'],
+        ['碎裂大屏', '第 6 镜豆包砸进大屏，后期闪白转场'],
+        ['弹幕贴纸（后期）', '「就这？」「退钱」由剪映后期加，不让 AI 画屏幕小字']
+      ],
+      scene: { name: '场景 · 巅峰竞技场', desc: '冷蓝霓虹环形巨幕、聚光灯、观众席虚化成光斑、大屏碎裂特效位', img: 'su-shot-1.jpg' },
+      chars: [
+        { id: 'doubao', name: '豆包', title: '红围巾直播担当', img: 'su-role-doubao.jpg', tags: ['棕色齐肩短发', '红针织围巾', '黑色排扣上衣', '自拍杆'], voice: '元气活泼女声 · 话最多冲最前', role: '开场冲锋直播 / 被打飞手机还在播' },
+        { id: 'qianwen', name: '千问', title: '摇扇书生 · 新中式', img: 'su-role-qianwen.jpg', tags: ['28岁男性', '深蓝新中式长衫马甲', '六瓣几何花结徽记', '白折扇蓝符文'], voice: '沉稳自负青年男声', role: '千卷书长龙 → 被拆成漫天纸屑' },
+        { id: 'xuanjing', name: '玄鲸', title: 'DeepSeek 拟人 · 高冷', img: 'su-role-xuanjing.jpg', tags: ['黑短发挑染深蓝', '银蓝瞳', '深蓝白科技长风衣', '蓝鲸徽记'], voice: '清冷低磁男声 · 语速从容', role: '蓝鲸数据流 → 碎鲸 → 结尾按下开源按钮' },
+        { id: 'taoshen', name: '陶绅', title: 'Claude 拟人 · 绅士', img: 'su-role-taoshen.jpg', tags: ['35岁绅士', '陶土橙长外套三件套', '白手套', '太阳纹徽记'], voice: '温和礼貌英伦腔男声', role: '全程鞠躬道歉，一边道歉一边秒杀' },
+        { id: 'shuangyao', name: '双曜', title: 'Gemini 拟人 · 双色', img: 'su-role-shuangyao.jpg', tags: ['半蓝半红双色发', '蓝红渐变机甲', '异色双瞳', '四色光环'], voice: '几乎不说话 · 冷酷合成感', role: '蓝红光影拆解一切花活' },
+        { id: 'linghuan', name: '灵环O', title: 'OpenAI 拟人 · 压阵', img: 'su-role-linghuan.jpg', tags: ['银白背头金瞳', '黑白金机甲西装', '悬浮金色六边形环'], voice: '极简低沉 · 只出一掌', role: '全程闭目养神，只抬一次眼、出一掌' }
+      ],
+      scriptText: '巅峰竞技场，国内三人组高调登场：豆包举着手机全程直播——「家人们，今天给海外模型上上强度！」千问摇扇轻笑：「我读过天下所有的书。」玄鲸压轴插兜，眼皮都懒得抬：「快点，我推理很便宜。」对面席位，灵环O闭目养神，双曜双色瞳孔同步转动，陶绅起身，礼貌鞠躬：「请多指教。」\n\n豆包率先冲锋，甩出「全能连招」，陶绅侧身让过，一根手指轻点她额头：「抱歉。」豆包原地转体三周半砸进大屏。\n\n千问折扇一挥，千卷书文化作长龙扑出，双曜蓝红光影交错，逐卷拆解，漫天纸屑落了千问一头。\n\n玄鲸瞳孔一凛，蓝鲸数据流全力爆发——灵环O终于抬眼，一掌按下，蓝鲸碎成光点，全场死寂。\n\n三人躺在坑里，豆包的手机还在直播，弹幕刷屏：「就这？」陶绅蹲下，礼貌伸手：「要不要考虑接入我们的 API？」黑暗里，玄鲸挣扎着抬手，按下一枚发光按钮——「开源」。\n\n（黑屏字幕：下一集：打不过？那就免费）',
+      gates: [
+        { done: true, t: '卡点 1 · 6 人定妆照确认', d: '玄鲸、灵环O 沿用，新增豆包、千问、陶绅、双曜，定妆照已全部就位。' },
+        { done: true, t: '卡点 2 · 逐镜关键帧与首尾帧归档', d: '关键帧/第1集 下 14 张图已编号归档（含 5-1/5-2、7-1/7-2、8-1/8-2 三组首尾帧，及镜 9 的 v2 替换版）。' },
+        { done: true, t: '卡点 3 · 10 镜视频全部落盘', d: 'jimeng-job.json 记录了每镜 submitId / resourceId / 本地路径；看板可逐镜查看已有视频、实测时长与审片状态。' },
+        { done: false, t: '卡点 4 · 剪映粗剪 + 字幕弹幕 + 人工精剪导出', d: '01-剧本与脚本.md 里这项还没勾；成片/ 目录暂无导出成片。' }
+      ],
+      shots: [
+        { num: 1, dur: 5, actualDur: 5.09, shotSize: '全景', camera: '跟拍', mode: 'first', roles: ['doubao', 'qianwen', 'xuanjing'], status: 'approved', res: '720×1280', desc: '巅峰竞技场聚光灯下，国内三人组高调入场（背影/侧影），豆包举自拍杆直播走在最前。', line: '豆包：「家人们，今天给海外模型上上强度！」', sound: '浮夸电子登场曲 + 欢呼', poster: 'su-shot-1.jpg', video: 'su-preview-1.mp4' },
+        { num: 2, dur: 3, actualDur: 4.10, shotSize: '近景', camera: '固定', mode: 'first', roles: ['qianwen'], status: 'trim', res: '720×1280', desc: '千问「唰」地展开折扇遮半张脸，自负微笑。', line: '千问：「我读过天下所有的书。」', sound: '折扇展开脆响', poster: 'su-shot-2.jpg', video: 'su-preview-2.mp4' },
+        { num: 3, dur: 3, actualDur: 5.02, shotSize: '近景', camera: '固定', mode: 'first', roles: ['xuanjing'], status: 'trim', res: '704×1248', desc: '玄鲸插兜抬下巴，眼皮半垂。', line: '玄鲸：「快点，我推理很便宜。」', sound: 'BGM 突然安静半拍（装逼定格）', poster: 'su-shot-3.jpg', video: 'su-preview-3.mp4' },
+        { num: 4, dur: 4, actualDur: 5.02, shotSize: '近景', camera: '缓推', mode: 'first', roles: ['taoshen', 'linghuan', 'shuangyao'], status: 'review', res: '704×1248', desc: '陶绅起身鞠躬，背后虚化的灵环O闭目、双曜双色瞳转动。', line: '陶绅：「请多指教。」', sound: '礼貌的静音，风声', poster: 'su-shot-4.jpg', video: 'su-preview-4.mp4' },
+        { num: 5, dur: 4, actualDur: 5.02, shotSize: '中景', camera: '固定', mode: 'fl', roles: ['doubao', 'taoshen'], status: 'approved', res: '704×1248', desc: '豆包冲拳，陶绅侧身让过，一根手指轻点她额头。', line: '陶绅：「抱歉。」', sound: '「叮」一声轻响', poster: 'su-shot-5.jpg', video: 'su-preview-5.mp4' },
+        { num: 6, dur: 3, actualDur: 5.02, shotSize: '近景', camera: '甩镜', mode: 'first', roles: ['doubao'], status: 'review', res: '704×1248', desc: '豆包转体飞出砸进大屏，屏幕碎裂，手机落地镜头朝上仍在直播。', line: '无台词（弹幕「就这？」「退钱」后期贴纸加）', sound: '玻璃碎裂 + 弹幕提示音密集', poster: 'su-shot-6.jpg', video: 'su-preview-6.mp4' },
+        { num: 7, dur: 5, actualDur: 5.02, shotSize: '中景', camera: '固定', mode: 'fl', roles: ['qianwen', 'shuangyao'], status: 'approved', res: '704×1248', desc: '千问千卷书文化作长龙扑出 → 双曜蓝红光影交错逐卷拆解，漫天纸屑落满千问一头。', line: '无台词', sound: '纸张撕裂声如雨', poster: 'su-shot-7.jpg', video: 'su-preview-7.mp4' },
+        { num: 8, dur: 5, actualDur: 5.02, shotSize: '中景→特写', camera: '快推', mode: 'fl', roles: ['xuanjing', 'linghuan'], status: 'approved', res: '704×1248', desc: '玄鲸蓝鲸数据流全力爆发 → 灵环O终于抬眼一掌按下，蓝鲸碎成光点，全场死寂。', line: '无台词', sound: '鲸鸣戛然而止，全场死寂', poster: 'su-shot-8.jpg', video: 'su-preview-8.mp4' },
+        { num: 9, dur: 5, actualDur: 5.02, shotSize: '全景', camera: '缓拉', mode: 'first', roles: ['doubao', 'qianwen', 'xuanjing', 'taoshen'], status: 'review', res: '704×1248', desc: '三人躺在坑里，手机屏幕朝上弹幕刷屏（剪映加），陶绅蹲下礼貌伸手。', line: '陶绅：「要不要考虑接入我们的 API？」', sound: '尴尬蝉鸣 + 弹幕音', poster: 'su-shot-9.jpg', video: 'su-preview-9.mp4' },
+        { num: 10, dur: 4, actualDur: 5.02, shotSize: '特写', camera: '缓推', mode: 'first', roles: ['xuanjing'], status: 'approved', res: '704×1248', desc: '黑暗里玄鲸挣扎抬手，按下一枚发光按钮——「开源」（按钮二字与下集预告字幕剪映加）。', line: '无台词（黑屏字幕：下一集：打不过？那就免费）', sound: '按钮「咔哒」，黑屏', poster: 'su-shot-10.jpg', video: 'su-preview-10.mp4' }
+      ]
+    }
+  };
+
+  const ASSETS = 'prototype-assets/';
+  const STATUS = {
+    approved: { text: '已通过', cls: 'approved' },
+    review: { text: '待审片', cls: 'review' },
+    trim: { text: '需裁剪对轴', cls: 'trim' }
+  };
+  const MODE = { first: '首帧生视频', fl: '首尾帧生视频', omni: '全能参考' };
+  const ROTS = ['-.5deg', '.35deg', '-.2deg', '.5deg', '-.35deg', '.25deg', '-.45deg', '.4deg', '-.25deg', '.3deg'];
+
+  const state = { pid: 'xmas', filter: 'all', activeIdx: 3 };
+
+  const $ = function (id) { return document.getElementById(id); };
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function P() { return DATA[state.pid]; }
+  function pad2(n) { return String(n).padStart(2, '0'); }
+  function planTotal(p) { return p.shots.reduce(function (s, x) { return s + x.dur; }, 0); }
+  function actualTotal(p) { return p.shots.reduce(function (s, x) { return s + x.actualDur; }, 0); }
+  function fmtSec(n) { return n.toFixed(2).replace(/0$/, ''); }
+  function roleImg(p, id) {
+    const c = p.chars.find(function (x) { return x.id === id; });
+    return c ? c.img : '';
+  }
+
+  function toast(msg) {
+    const wrap = $('toast-wrap');
+    while (wrap.children.length >= 3) wrap.firstElementChild.remove();
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.textContent = msg;
+    wrap.appendChild(el);
+    setTimeout(function () {
+      el.style.transition = 'opacity .25s';
+      el.style.opacity = '0';
+      setTimeout(function () { el.remove(); }, 260);
+    }, 3200);
+  }
+
+  // ---------- 图标 ----------
+  const IC = {
+    box: '<svg viewBox="0 0 24 24"><path d="M3 8l9-5 9 5v8l-9 5-9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>',
+    img: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg>',
+    book: '<svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2V5z"/><path d="M4 19a2 2 0 0 1 2-2h13"/><path d="M8 7h7M8 11h5"/></svg>',
+    gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7"/></svg>',
+    flow: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="6" r="2.2"/><circle cx="12" cy="18" r="2.2"/><circle cx="19" cy="12" r="2.2"/><path d="M7 11l3-3M7 13l3 3M14 7l3 3M14 17l3-3"/></svg>',
+    tool: '<svg viewBox="0 0 24 24"><path d="M14.5 6.5a4 4 0 0 0-5 5L4 17l3 3 5.5-5.5a4 4 0 0 0 5-5l-2.6 2.6-2.4-.6-.6-2.4 2.6-2.6z"/></svg>',
+    export: '<svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></svg>',
+    share: '<svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.4"/><circle cx="17" cy="6" r="2.4"/><circle cx="17" cy="18" r="2.4"/><path d="M8.2 10.8l6.6-3.6M8.2 13.2l6.6 3.6"/></svg>',
+    check: '<svg viewBox="0 0 20 14"><path class="ck" d="M1.5 8.2c1.6.6 2.8 1.8 3.6 3.6C7.4 7.2 10.4 3.6 15 1.2"/></svg>',
+    checkTodo: '<svg viewBox="0 0 20 14"><path class="ck todo" d="M2 9c1.6.5 2.8 1.6 3.6 3.2C7.8 7.6 10.6 4.2 15 2"/><path class="ck todo" d="M3 2l12 10"/></svg>',
+    bulb: '<svg class="bulb" viewBox="0 0 32 32" fill="none" stroke="#5a4d3c" stroke-width="1.5" stroke-linecap="round"><path d="M16 4a8 8 0 0 0-4.8 14.4c.8.6 1.3 1.6 1.3 2.6h7c0-1 .5-2 1.3-2.6A8 8 0 0 0 16 4z"/><path d="M12.6 24h6.8M13.6 27h4.8M16 1.5v1.2M4.5 8l1 .8M27.5 8l-1 .8M2 18h1.4M28.6 18H30"/></svg>'
+  };
+
+  // ---------- 渲染：左栏 ----------
+  function renderSide() {
+    const p = P();
+    const nav = [
+      ['project', '项目', IC.box, '切换演示项目（今晚，把快乐拆开！ / 算力之巅）'],
+      ['assets', '素材库', IC.img, '角色定妆照、场景参考与全局风格词'],
+      ['script', '脚本', IC.book, '查看已落盘的故事剧本'],
+      ['settings', '生成设置', IC.gear, '画幅、风格词、音乐方向与声音设定'],
+      ['flow', '工作流', IC.flow, '七阶段进度与卡点核对'],
+      ['tools', '工具', IC.tool, '外部生成与剪辑工具分工']
+    ];
+    $('nav-paper').innerHTML = nav.map(function (x) {
+      return '<button type="button" class="nav-item" data-act="' + x[0] + '" title="' + esc(x[3]) + '">' + x[2] + '<span>' + x[1] + '</span></button>';
+    }).join('');
+
+    $('proj-card').innerHTML =
+      '<span class="tape" aria-hidden="true"></span>' +
+      '<div class="proj-head"><span class="proj-name">《' + esc(p.name) + '》</span>' +
+      '<button type="button" class="switch-link" data-act="project" title="切换演示项目">切换 ↻</button></div>' +
+      '<div class="kv-line"><b>类型：</b><span>' + esc(p.type) + ' · ' + p.shots.length + ' 镜</span></div>' +
+      '<div class="kv-line"><b>时长：</b><span>计划 ' + planTotal(p) + 's · 实测 ' + actualTotal(p).toFixed(2) + 's</span></div>' +
+      '<div class="kv-line' + (p.targetAspect !== p.actualAspect ? ' warn' : '') + '"><b>格式：</b><span>' + (p.targetAspect !== p.actualAspect ? '脚本 16:9 · 实测 9:16 竖屏 ⚠' : '9:16 竖屏 · 实测一致') + '</span></div>' +
+      '<div class="kv-line"><b>日期：</b><span>' + esc(p.date) + '</span></div>' +
+      '<div class="proj-dir" title="项目文件夹本身就是工程">' + esc(p.dir) + '</div>';
+
+    $('checklist-card').innerHTML =
+      '<span class="tape" aria-hidden="true"></span>' +
+      '<h4 class="side-title">剧本概览：</h4>' +
+      '<ul class="checklist">' + p.check.map(function (c) {
+        return '<li>' + (c[1] ? IC.check : IC.checkTodo) + '<span>' + esc(c[0]) + '</span></li>';
+      }).join('') + '</ul>';
+
+    $('prefs-card').innerHTML =
+      '<span class="tape" aria-hidden="true"></span>' +
+      '<h4 class="side-title">偏好设定</h4>' +
+      '<div class="prefs">' + p.prefs.map(function (r) {
+        return '<div class="kv-line' + (r[2] ? ' warn' : '') + '"><b>' + esc(r[0]) + '：</b><span>' + esc(r[1]) + '</span></div>';
+      }).join('') + IC.bulb + '</div>';
+  }
+
+  // ---------- 渲染：右栏便签 ----------
+  function renderNotes() {
+    const p = P();
+    $('theme-note').innerHTML =
+      '<span class="tape" aria-hidden="true"></span>' +
+      '<span class="t1">主题：' + esc(p.theme) + '</span>' +
+      '<div class="kw">关键词：' + esc(p.keywords.join(' / ')) + '</div>' +
+      '<div class="kw" style="margin-top:6px;">参考图存于 素材库</div>' +
+      '<button type="button" class="mood-btn" data-act="assets">moodboard</button>' +
+      '<div class="art-note">' + esc(p.styleNote) + '</div>';
+
+    const lead = p.chars[0];
+    $('sketch-paper').innerHTML =
+      '<span class="tape" aria-hidden="true"></span>' +
+      '<img src="' + ASSETS + lead.img + '" alt="' + esc(lead.name) + ' 定妆参考（原色）">' +
+      '<div class="sketch-cap">' + esc(lead.name) + ' · ' + esc(p.id === 'xmas' ? '定妆参考（3D 卡通质感）' : '定妆参考（3D 国漫质感）') + '</div>';
+  }
+
+  // ---------- 渲染：筛选 ----------
+  function counts(p) {
+    const c = { approved: 0, review: 0, trim: 0 };
+    p.shots.forEach(function (s) { c[s.status]++; });
+    return c;
+  }
+  function renderFilters() {
+    const p = P();
+    const c = counts(p);
+    const items = [['all', '全部', p.shots.length], ['approved', '已通过', c.approved], ['review', '待审片', c.review], ['trim', '需裁剪对轴', c.trim]];
+    $('filters').innerHTML = '<span class="hint">点击镜头卡或胶片缩略图可回看真实片段</span>' + items.map(function (it, i) {
+      return '<button type="button" class="chip' + (state.filter === it[0] ? ' active' : '') + '" data-filter="' + it[0] + '" style="--r:' + ((i % 2 ? 1 : -1) * 0.8) + 'deg">' + it[1] + '<span class="n">' + it[2] + '</span></button>';
+    }).join('');
+  }
+
+  // ---------- 渲染：镜头卡片 ----------
+  function visibleShots() {
+    const p = P();
+    return p.shots.filter(function (s) { return state.filter === 'all' || s.status === state.filter; });
+  }
+  function renderShots() {
+    const p = P();
+    const list = visibleShots();
+    if (!list.length) {
+      $('shots').innerHTML = '<div class="empty-note">当前纸签下没有镜头，点上方「全部」回到整本分镜。</div>';
+      return;
+    }
+    $('shots').innerHTML = list.map(function (s, i) {
+      const idx = p.shots.indexOf(s);
+      const st = STATUS[s.status];
+      const sketch = s.roles.length <= 2 ? roleImg(p, s.roles[0]) : '';
+      return '<article class="shot" style="--rot:' + ROTS[idx % ROTS.length] + ';--i:' + i + '" data-idx="' + idx + '" tabindex="0" role="button" aria-label="镜头 ' + s.num + '，' + st.text + '，点击回看片段" title="点击回看镜头 ' + s.num + ' 的真实片段">' +
+        '<span class="tape tape-tl" aria-hidden="true"></span><span class="tape tape-br" aria-hidden="true"></span>' +
+        '<header class="shot-head"><span class="idx">' + pad2(s.num) + '</span><span class="shot-name">镜头 ' + s.num + '</span><span class="shot-sub">' + esc(MODE[s.mode]) + '</span></header>' +
+        '<div class="shot-body">' +
+          '<div class="shot-visual">' +
+            '<div class="photo"><img src="' + ASSETS + s.poster + '" alt="镜头 ' + s.num + ' 实拍画面" loading="lazy"></div>' +
+            (sketch ? '<img class="sketch-img" src="' + ASSETS + sketch + '" alt="" aria-hidden="true" loading="lazy">' : '') +
+          '</div>' +
+          '<div class="shot-text">' +
+            '<p class="desc" title="' + esc(s.desc) + '"><span class="brk">[' + esc(s.shotSize) + ']</span> ' + esc(s.desc) + '</p>' +
+            '<p class="line" title="' + esc(s.line) + '">台词/旁白：' + esc(s.line) + '</p>' +
+            '<div class="shot-foot">' +
+              '<span class="dur">时长：' + fmtSec(s.actualDur) + 's<span class="plan">（计划 ' + s.dur + 's）</span></span>' +
+              '<span class="pill pill-' + st.cls + '">状态：' + st.text + '</span>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+      '</article>';
+    }).join('');
+  }
+
+  // ---------- 渲染：胶片时间线 ----------
+  function renderFilm() {
+    const p = P();
+    $('film-clips').innerHTML = p.shots.map(function (s, idx) {
+      const st = STATUS[s.status];
+      const dot = s.status !== 'approved' ? '<span class="clip-dot ' + (s.status === 'trim' ? 'trim' : '') + '" title="' + st.text + '"></span>' : '';
+      return '<button type="button" class="clip' + (state.activeIdx === idx ? ' active' : '') + '" data-idx="' + idx + '" style="flex-grow:' + s.actualDur + '" title="镜头 ' + s.num + ' · 实测 ' + fmtSec(s.actualDur) + 's（计划 ' + s.dur + 's）· ' + st.text + '" aria-label="镜头 ' + s.num + '，点击回看">' +
+        '<img src="' + ASSETS + s.poster + '" alt="" loading="lazy">' + dot +
+        '<span class="clip-label">' + pad2(s.num) + ' · ' + fmtSec(s.actualDur) + 's</span>' +
+      '</button>';
+    }).join('');
+
+    const acts = p.acts;
+    let html = '';
+    let cursor = 0;
+    acts.forEach(function (a) {
+      if (a.from > cursor) {
+        let w = 0;
+        for (let i = cursor; i < a.from; i++) w += p.shots[i].actualDur;
+        html += '<span class="act-gap" style="flex-grow:' + w + '"></span>';
+      }
+      let w = 0;
+      for (let i = a.from; i <= a.to; i++) w += p.shots[i].actualDur;
+      html += '<div class="act ' + a.cls + '" style="flex-grow:' + w + '"><i class="arr l"></i><span class="act-label">' + esc(a.label) + '</span><i class="arr r"></i></div>';
+      cursor = a.to + 1;
+    });
+    if (cursor < p.shots.length) {
+      let w = 0;
+      for (let i = cursor; i < p.shots.length; i++) w += p.shots[i].actualDur;
+      html += '<span class="act-gap" style="flex-grow:' + w + '"></span>';
+    }
+    $('acts').innerHTML = html;
+  }
+
+  function renderAll() {
+    renderSide();
+    renderNotes();
+    renderFilters();
+    renderShots();
+    renderFilm();
+  }
+
+  // ---------- 镜头弹窗 ----------
+  function openShot(idx) {
+    const p = P();
+    if (idx < 0 || idx >= p.shots.length) return;
+    state.activeIdx = idx;
+    const s = p.shots[idx];
+    const st = STATUS[s.status];
+    $('dlg-shot-idx').textContent = pad2(s.num);
+    $('dlg-shot-title').textContent = '镜头 ' + s.num;
+    $('dlg-shot-pill').className = 'pill pill-' + st.cls;
+    $('dlg-shot-pill').textContent = '状态：' + st.text;
+    $('dlg-info').innerHTML =
+      '<p><span class="lbl">画面：</span>' + esc(s.desc) + '</p>' +
+      '<ul class="meta-list">' +
+        '<li><b>景别</b>' + esc(s.shotSize) + '</li>' +
+        '<li><b>运镜</b>' + esc(s.camera) + '</li>' +
+        '<li><b>生成方式</b>' + esc(MODE[s.mode]) + '</li>' +
+        '<li><b>分辨率</b>' + esc(s.res) + '</li>' +
+        '<li><b>计划时长</b>' + s.dur + 's</li>' +
+        '<li><b>实测时长</b>' + fmtSec(s.actualDur) + 's</li>' +
+      '</ul>' +
+      '<p><span class="lbl">台词/旁白：</span>' + esc(s.line) + '</p>' +
+      '<p><span class="lbl">声音设计：</span>' + esc(s.sound) + '</p>' +
+      '<p style="margin-top:10px;font-size:12px;color:var(--ink-3);">素材文件：' + esc(s.poster) + ' / ' + esc(s.video) + '（来自项目文件夹真实素材，只读呈现）</p>';
+
+    const v = $('dlg-video');
+    v.pause();
+    v.poster = ASSETS + s.poster;
+    v.src = ASSETS + s.video;
+    const d = $('dlg-shot');
+    if (!d.open) d.showModal();
+    try { v.currentTime = 0; } catch (e) {}
+    const pr = v.play();
+    if (pr && pr.catch) pr.catch(function () {});
+    renderFilm();
+    renderShots();
+  }
+
+  function openDialog(id) {
+    const d = $(id);
+    if (d && !d.open) d.showModal();
+  }
+  function closeDialog(id) {
+    const d = $(id);
+    if (d && d.open) d.close();
+  }
+
+  // ---------- 其它弹窗内容 ----------
+  function openScript() {
+    const p = P();
+    $('dlg-script-sub').textContent = '《' + p.name + '》· 来自项目文件 ' + p.dir + '  · 只读展示（在本样式稿中不可编辑）';
+    $('dlg-script-body').innerHTML = p.scriptText.split('\n\n').map(function (para) {
+      return '<p>' + esc(para) + '</p>';
+    }).join('');
+    openDialog('dlg-script');
+  }
+
+  function openAssets() {
+    const p = P();
+    $('dlg-assets-title').textContent = '素材库 · 《' + p.name + '》';
+    $('dlg-assets-body').innerHTML =
+      '<div class="side-title" style="font-size:18px;margin-bottom:6px;">全局风格与画幅（Style Preset · 只读展示）</div>' +
+      '<div class="tag-row">' + p.styleTags.map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') + '</div>' +
+      '<p style="font-size:13px;line-height:1.65;color:var(--ink-2);margin-bottom:12px;">' + esc(p.styleMismatch) + '</p>' +
+      '<div class="side-title" style="font-size:18px;margin-bottom:8px;">角色定妆照（' + p.chars.length + ' 个角色）</div>' +
+      '<div class="role-grid" style="margin-bottom:14px;">' + p.chars.map(function (c) {
+        return '<div class="role-card"><img src="' + ASSETS + c.img + '" alt="' + esc(c.name) + ' 定妆照" loading="lazy"><div><h4>' + esc(c.name) + '</h4><div class="rt">' + esc(c.title) + '</div><div class="rtags">' + esc(c.tags.join(' / ')) + '</div><div class="rtags" style="margin-top:3px;">' + esc(c.voice) + '</div></div></div>';
+      }).join('') + '</div>' +
+      '<div class="side-title" style="font-size:18px;margin-bottom:8px;">场景参考</div>' +
+      '<div class="role-card" style="align-items:flex-start;"><img src="' + ASSETS + p.scene.img + '" alt="场景参考" style="width:110px;height:140px;" loading="lazy"><div><h4>' + esc(p.scene.name) + '</h4><div class="rtags" style="font-size:12.5px;line-height:1.65;">' + esc(p.scene.desc) + '</div></div></div>';
+    openDialog('dlg-assets');
+  }
+
+  function openSettings() {
+    const p = P();
+    $('dlg-settings-body').innerHTML =
+      '<div class="dlg-cols">' +
+        '<div>' +
+          '<div class="side-title" style="font-size:18px;margin-bottom:6px;">画幅与风格</div>' +
+          '<ul class="meta-list" style="border-top:none;padding-top:0;">' +
+            '<li><b>脚本设定画幅</b>' + esc(p.targetAspect) + '</li>' +
+            '<li><b>磁盘实测画幅</b>' + esc(p.actualAspect) + '</li>' +
+            '<li><b>布局习惯</b>' + esc(p.layoutTag) + '</li>' +
+            '<li><b>成片文件</b>' + esc(p.outputs.length ? p.outputs.join('；') : '暂无导出成片') + '</li>' +
+          '</ul>' +
+          '<div class="tag-row">' + p.styleTags.map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') + '</div>' +
+          '<p style="font-size:12.5px;line-height:1.6;color:var(--ink-2);">' + esc(p.styleMismatch) + '</p>' +
+        '</div>' +
+        '<div>' +
+          '<div class="side-title" style="font-size:18px;margin-bottom:6px;">音乐与声音</div>' +
+          '<p style="font-size:13px;line-height:1.7;"><span class="lbl" style="color:var(--ink-3);">音乐方向：</span>' + esc(p.musicBrief) + '</p>' +
+          '<p style="font-size:13px;line-height:1.7;"><span class="lbl" style="color:var(--ink-3);">声音锁定：</span>' + esc(p.soundLock) + '</p>' +
+          '<p style="font-size:13px;line-height:1.7;"><span class="lbl" style="color:var(--ink-3);">声音资产现状：</span>' + esc(p.audioStatus) + '</p>' +
+          '<div class="art-note" style="margin-top:10px;"><b>分工说明：</b>图片生成、视频生成与剪辑由即梦 / Agnes Studio / 剪映等外部工具完成；本看板只读呈现项目目录里的已有素材，不生成、不迁移、不改名。</div>' +
+        '</div>' +
+      '</div>';
+    openDialog('dlg-settings');
+  }
+
+  function openFlow() {
+    const p = P();
+    const c = counts(p);
+    const steps = [
+      ['剧本', '已落盘', 'ok'],
+      ['角色资产', p.chars.length + ' 张定妆照', 'ok'],
+      ['分镜脚本', p.shots.length + ' 镜 · ' + planTotal(p) + 's', 'ok'],
+      ['关键帧', p.id === 'xmas' ? '2 张归档 · 8 镜缺首帧' : '14 张已归档', p.id === 'xmas' ? 'warn' : 'ok'],
+      ['动态镜头', p.shots.length + ' 条落盘 · 通过 ' + c.approved + '/' + p.shots.length, 'warn'],
+      ['声音', p.id === 'xmas' ? '04.音乐 为空' : '5 段台词待配音', 'warn'],
+      ['合成导出', p.outputs.length ? '已有成片版本' : '暂无成片', 'warn']
+    ];
+    $('flow-grid').innerHTML = steps.map(function (s, i) {
+      return '<div class="flow-step ' + s[2] + '"><span class="n">' + (i + 1) + '</span><div>' + esc(s[0]) + '</div><span class="st">' + esc(s[1]) + '</span></div>';
+    }).join('');
+    $('gate-list').innerHTML = p.gates.map(function (g) {
+      return '<li class="' + (g.done ? 'done' : 'todo') + '"><span class="gate-ic">' + (g.done ? '✓' : '!') + '</span><div>' + esc(g.t) + '<span class="gd">' + esc(g.d) + '</span></div></li>';
+    }).join('');
+    openDialog('dlg-flow');
+  }
+
+  // ---------- 事件 ----------
+  const NAV_ACT = {
+    assets: openAssets,
+    script: openScript,
+    settings: openSettings,
+    flow: openFlow,
+    project: function () { switchProject(); },
+    tools: function () { toast('外部生成与剪辑工具：即梦 / Agnes Studio / 剪映；本看板只做只读呈现与文本制作。'); },
+    export: function () { toast('样式稿演示：导出分镜脚本 .md 与剪映工程由主原型提供，这里不写入磁盘。'); },
+    share: function () { toast('样式稿演示：只读分享链接已生成（演示动作，未真正复制）。'); }
+  };
+
+  function switchProject() {
+    state.pid = state.pid === 'xmas' ? 'su' : 'xmas';
+    state.filter = 'all';
+    state.activeIdx = 3;
+    renderAll();
+    $('shots').parentElement.scrollTop = 0;
+    toast('已切换到《' + P().name + '》：两套不同目录习惯被自动识别后的真实镜头。');
+  }
+
+  document.addEventListener('click', function (e) {
+    const t = e.target.closest('button, [data-act], .shot');
+    if (!t) return;
+    if (t.hasAttribute('data-close')) {
+      const id = t.getAttribute('data-close');
+      closeDialog(id);
+      return;
+    }
+    if (t.matches('.shot')) {
+      openShot(Number(t.getAttribute('data-idx')));
+      return;
+    }
+    if (t.matches('.clip')) {
+      openShot(Number(t.getAttribute('data-idx')));
+      return;
+    }
+    if (t.hasAttribute('data-filter')) {
+      state.filter = t.getAttribute('data-filter');
+      renderFilters();
+      renderShots();
+      $('shots').parentElement.scrollTop = 0;
+      return;
+    }
+    const act = t.getAttribute('data-act');
+    if (act && NAV_ACT[act]) NAV_ACT[act]();
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const card = e.target.closest && e.target.closest('.shot');
+    if (card) {
+      e.preventDefault();
+      openShot(Number(card.getAttribute('data-idx')));
+    }
+  });
+
+  document.querySelectorAll('dialog').forEach(function (d) {
+    d.addEventListener('click', function (e) { if (e.target === d) d.close(); });
+    d.addEventListener('close', function () {
+      const v = d.querySelector('video');
+      if (v) { v.pause(); }
+    });
+  });
+
+  // 初始化
+  renderAll();
+})();
+</script>
+</body>
+</html>

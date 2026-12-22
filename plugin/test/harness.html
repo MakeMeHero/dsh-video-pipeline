@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>dsh-video-workbench test harness</title>
+<style>:root{--dsw-alias-label-primary:#eceef2;--dsw-alias-label-secondary:#b3b8c2;--dsw-alias-label-tertiary:#80858f;--dsw-alias-border-l2:#2a2d34;--dsw-alias-border-l4:#3a404b;--dsw-alias-bg-layer-1:#1a1c20;--dsw-alias-bg-layer-2:#23262c;--dsw-alias-brand-primary:#f58a1f;--dsw-radius-lg:12px;--dsw-font-mono:monospace;--dsw-focus-ring-color:#f58a1f}html,body{margin:0;height:100%;}body{display:flex;flex-direction:column;background:#111;overflow:hidden}#side{flex:none;height:44px;display:flex;align-items:center;padding:0 12px;color:#eee;font:12px/1.4 sans-serif;gap:8px}#root{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}#root>div{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}</style></head>
+<body>
+<div id="side"></div><div id="root"></div>
+<script>window.__DSH_VS_TEST__ = true; window.__ModuleLoader__ = { load: function (def) { window.__vsDef = def; } };</script>
+<script src="/client.js"></script>
+<script>
+(async function () {
+  var cleanups = [];
+  var currentInst = null;
+  var React = {
+    createElement: function (type, props) { var children = []; for (var i = 2; i < arguments.length; i++) children.push(arguments[i]); return { type: type, props: props || {}, children: children }; },
+    useRef: function (v) { var inst = currentInst; var i = inst.idx++; if (!inst.hooks[i]) inst.hooks[i] = { current: v }; return inst.hooks[i]; },
+    useEffect: function (fn) { currentInst.effects.push(fn); }
+  };
+  function render(vnode, parent) {
+    if (vnode == null || vnode === false) return;
+    if (Array.isArray(vnode)) { vnode.forEach(function (c) { render(c, parent); }); return; }
+    if (typeof vnode !== 'object') { parent.appendChild(document.createTextNode(String(vnode))); return; }
+    if (typeof vnode.type === 'function') {
+      var inst = { hooks: [], idx: 0, effects: [] };
+      var prev = currentInst;
+      currentInst = inst;
+      var out = vnode.type(Object.assign({}, vnode.props, { children: vnode.children }));
+      currentInst = prev;
+      render(out, parent);
+      inst.effects.forEach(function (fn) { var c = fn(); if (typeof c === 'function') cleanups.push(c); });
+      return;
+    }
+    var el = document.createElement(vnode.type);
+    var props = vnode.props || {};
+    Object.keys(props).forEach(function (k) {
+      var v = props[k];
+      if (k === 'ref') { if (typeof v === 'function') v(el); else if (v && typeof v === 'object') v.current = el; }
+      else if (k === 'style' && v && typeof v === 'object') { Object.assign(el.style, v); }
+      else if (k === 'className') el.className = v;
+      else if (k.indexOf('on') === 0 && typeof v === 'function') { el.addEventListener(k.slice(2).toLowerCase(), v); }
+      else if (v === true) el.setAttribute(k, '');
+      else if (v !== false && v != null && k !== 'children') el.setAttribute(k, v);
+    });
+    vnode.children.forEach(function (c) { render(c, el); });
+    parent.appendChild(el);
+  }
+  try {
+    var def = window.__vsDef;
+    var mod = def.factory(function (name) { if (name === 'react') return React; throw new Error('unexpected require: ' + name); });
+    window.__vsExports = mod;
+    var registrations = [];
+    var ctx = {
+      effect: function (fn) { return fn(); },
+      slots: {
+        inject: function (name, fn) { return fn(); },
+        register: function (opts, comp) { registrations.push({ opts: opts, comp: comp }); return function () {}; }
+      }
+    };
+    mod.apply(ctx);
+    window.__vsRegistrations = registrations;
+    if (new URLSearchParams(location.search).has('bundle')) {
+      var bundle = registrations.filter(function (r) { return r.opts.name === 'plugins.bundle.config'; })[0];
+      if (!bundle) throw new Error('plugins.bundle.config registration missing');
+      render(React.createElement(bundle.comp, { view: 'page' }), document.getElementById('root'));
+      window.__vsReady = true;
+      return;
+    }
+    var main = registrations.filter(function (r) { return r.opts.name === 'main'; })[0];
+    var side = registrations.filter(function (r) { return r.opts.name === 'sidebar.panellist'; })[0];
+    if (!main || !side) throw new Error('slot registrations missing');
+    document.getElementById('side').innerHTML = '<span data-side-label>' + side.opts.label + '</span><span>order ' + side.opts.order + '</span><span>id ' + side.opts.id + '</span>';
+    render(React.createElement(side.comp, { size: 18 }), document.getElementById('side'));
+    render(React.createElement(main.comp, {}), document.getElementById('root'));
+    window.__vsUnmount = function () { cleanups.forEach(function (fn) { try { fn(); } catch (e) {} }); cleanups = []; };
+    window.__vsReady = true;
+  } catch (err) {
+    window.__vsError = String(err && err.stack || err);
+    console.error('HARNESS BOOT ERROR', err);
+  }
+})();
+</script>
+</body></html>
