@@ -497,7 +497,41 @@ export function updateMediaBindings(rootReal, body) {
       } else {
         delete manifest.selected[key];
       }
-    } else if (action === 'unbind' || action === 'undoImport') {
+    } else if (action === 'unbind') {
+      const id = String(body.itemId || '');
+      const idx = manifest.items.findIndex((it) => it.id === id);
+      if (idx < 0) throw httpError('绑定记录不存在或已撤销', 404);
+      const rec = manifest.items[idx];
+      const stillUsed = manifest.items.some((it, i) => i !== idx && normKey(it.rel) === normKey(rec.rel));
+      extra.movedToInbox = false;
+      extra.inboxRel = '';
+      if (!stillUsed) {
+        let found = null;
+        try { found = safeExistingRelAbs(rootReal, rec.rel); } catch (err) { if (err && err.status !== 404) throw err; }
+        if (found) {
+          const inboxPrefix = INBOX_DIR_NAME + '/';
+          if (normKey(found.rel).startsWith(normKey(inboxPrefix))) {
+            extra.movedToInbox = true;
+            extra.inboxRel = found.rel;
+          } else {
+            const inboxDirAbs = ensureInboxDir(rootReal);
+            const st = fs.statSync(found.abs);
+            const ext = path.extname(found.abs);
+            const stem = path.basename(found.abs, ext);
+            const sha = rec.sha256 || (await hashFile(found.abs));
+            const movedRes = await moveFileNonOverwrite(found.abs, inboxDirAbs, stem, ext, st.size, sha);
+            extra.movedToInbox = true;
+            extra.inboxRel = path.relative(rootReal, movedRes.abs).split(path.sep).join('/');
+          }
+        }
+      }
+      manifest.items.splice(idx, 1);
+      Object.keys(manifest.selected).forEach((k) => {
+        if (manifest.selected[k] === id) delete manifest.selected[k];
+      });
+      extra.deletedCopy = false;
+      extra.inboxFiles = listInboxFiles(rootReal);
+    } else if (action === 'undoImport') {
       const id = String(body.itemId || '');
       const idx = manifest.items.findIndex((it) => it.id === id);
       if (idx < 0) throw httpError('绑定记录不存在或已撤销', 404);

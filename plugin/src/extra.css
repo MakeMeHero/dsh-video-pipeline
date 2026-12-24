@@ -877,8 +877,8 @@
 .vs-root .project-bar .project-title-select {
   height: var(--project-bar-control-height) !important;
   padding: 0 28px 0 12px !important;
-  font-size: 12px !important;
-  line-height: 1 !important;
+  font-size: 11px !important;
+  line-height: 1.35 !important;
 }
 /* 项目下拉：用可定制的原生 select 取代系统弹层，让展开态随三款皮肤走。
    不支持 base-select 的浏览器会自动保留上面的原生下拉，不插入内部按钮。 */

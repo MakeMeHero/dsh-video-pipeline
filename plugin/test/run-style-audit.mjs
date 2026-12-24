@@ -78,6 +78,14 @@ const state = {
   version: 1,
   skin: 'paper',
   projectId: 'xmas',
+  // A real (external) local project is required now: built-in demo snapshots are never loaded by default.
+  projects: {
+    xmas: {
+      id: 'xmas', name: '夏夜追萤', external: true, dir: tmpProfile, dreamRoot: tmpProfile,
+      scriptText: '', styleTags: [], chars: [], shots: [], outputs: [],
+      sceneAsset: { name: '场景参考', desc: '', img: '' }
+    }
+  },
   flow7ByProject: {
     xmas: {
       rootDir: 'X:\\style-audit',

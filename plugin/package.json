@@ -19,8 +19,7 @@
     "locale",
     "docs",
     "icon.svg",
-    "cordis.patch.yml",
-    "README.md"
+    "cordis.patch.yml"
   ],
   "dsh": {
     "bundle": {

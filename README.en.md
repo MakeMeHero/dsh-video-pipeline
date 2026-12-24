@@ -47,8 +47,8 @@ Prerequisites: a compatible DSH installation (the `engines.dsh` field in [plugin
 | Stage | Project folder | Fixed file written by the plugin | What it is for |
 |---|---|---|---|
 | Script | `01.剧本` | `剧本.md` | Write or generate the story; finalizing it can trigger character-prompt drafts. |
-| Characters | `02.角色` | `角色提示词.md` | Manage the global style, aspect-ratio direction, and per-character image prompts; import and view character reference images. Finalizing can trigger a storyboard-script draft. |
-| Storyboard Script | `03.脚本` | `分镜脚本.md` | Edit each shot's framing and camera movement, action, transition, and suggested duration; finalizing can trigger keyframe-prompt generation. |
+| Characters | `02.角色` | `角色提示词.md` | Manage per-character image prompts; import and view character reference images. Finalizing can trigger a storyboard-script draft. |
+| Storyboard Script | `03.脚本` | `分镜脚本.md` | Generate the global style and aspect-ratio direction, and edit each shot's framing and camera movement, action, transition, and suggested duration; finalizing can trigger keyframe-prompt generation. |
 | Keyframes | `04.关键帧` | `关键帧提示词.md` | Edit first-frame and last-frame prompt pairs, then import and choose first, last, and candidate reference images. Finalizing can trigger shot-prompt generation. |
 | Shots | `05.分镜` | `分镜提示词.md` | Generate and manage per-shot video prompts, import videos, and switch the active version; finalize shots individually. |
 | Sound | `06.声音` | `声音方案.md` | Write the overall BGM prompt and per-shot sound-effect prompts, and audition audio placed in the folder. Only the plan is finalized; no audio is generated. |
@@ -59,7 +59,7 @@ How the handoffs work:
 - A downstream draft is generated automatically **only when that downstream stage is empty**. If it already has content, finalizing the upstream stage preserves it and reports that nothing was overwritten.
 - After an upstream stage changes, downstream stages are marked **上游已更新** (upstream updated) but keep their existing content. They update only after you explicitly regenerate and confirm the overwrite. Shots can be unlocked one at a time. Re-finalizing keyframes clears per-shot finalization progress when the shot prompts are regenerated.
 - Plugin-managed text is written atomically only to the fixed files listed above. Older combined drafts (for example, `01.剧本/圣诞短剧_剧本与分镜脚本.md`) are never overwritten; they are read-only inputs for an initial draft when the fixed file is missing. Media copies are added only during an explicit import or archive action.
-- The folder names are conventions rather than mandatory names: the scanner also recognizes older layouts (`角色资产`, `关键帧`, `视频素材`, `成片`, and earlier separated project layouts). See the [plugin manual](plugin/README.md) for the recognition rules.
+- The folder names are conventions rather than mandatory names: the scanner also recognizes older layouts (`角色资产`, `关键帧`, `视频素材`, `成片`, and earlier separated project layouts). See the [plugin manual](plugin/docs/MANUAL.md) for the recognition rules.
 
 ## Project data, persistence, and sync
 
@@ -94,8 +94,7 @@ Switch skins in **DSH plugin management → 造梦工厂 → Settings**. The cho
 │   ├── prompt-packs/             Six generation rule packs with sources and licenses
 │   ├── assets/                   Bundled sample media and Handmade Journal font
 │   ├── test/                     Playwright end-to-end tests and style regression audit
-│   ├── docs/DETAIL.md            Plugin detail-page documentation
-│   ├── README.md                 Detailed Chinese plugin manual
+│   ├── docs/MANUAL.md            Detailed Chinese plugin manual
 │   ├── cordis.patch.yml          DSH Host plugin registration
 │   └── package.json              Plugin manifest and version constraints
 ├── workbench-prototype.html      Standalone pure front-end interactive prototype
@@ -110,8 +109,7 @@ Switch skins in **DSH plugin management → 造梦工厂 → Settings**. The cho
 
 Further reading (currently in Chinese):
 
-- [插件手册](plugin/README.md) — installation, every interaction, Host APIs, and file rules.
-- [插件详情文档](plugin/docs/DETAIL.md) — the concise reference shown from the plugin's detail page.
+- [插件手册](plugin/docs/MANUAL.md) — installation, every interaction, Host APIs, and file rules.
 - [SOURCES.md](plugin/prompt-packs/SOURCES.md) and [LICENSES.txt](plugin/prompt-packs/LICENSES.txt) — origins, adaptation notes, and third-party licenses for the prompt rule packs.
 
 ## Development and verification
@@ -141,7 +139,7 @@ node plugin/test/run-style-audit.mjs
 
 - The plugin generates **text only** (scripts, prompts, and sound plans). It does not generate images, videos, or audio, and it does not provide timeline editing, compositing, voiceover, or subtitle authoring. Those steps still happen in external tools such as Jimeng, Seedance, and CapCut.
 - The native folder picker currently supports Windows only; other platforms need an adapter first.
-- The folder scanner is limited to a depth of four levels and 12,000 files. Direct video playback depends on the codecs built into Chromium; some `.mov`, `.webm`, or `.mkv` files may need transcoding first. See the [plugin manual](plugin/README.md) and [plugin detail documentation](plugin/docs/DETAIL.md) for the full limits.
+- The folder scanner is limited to a depth of four levels and 12,000 files. Direct video playback depends on the codecs built into Chromium; some `.mov`, `.webm`, or `.mkv` files may need transcoding first. See the [plugin manual](plugin/docs/MANUAL.md) for the full limits.
 - The browser prototype is for demos and design review only. It is not connected to a live model and does not write local files; install the plugin for actual work.
 
 ## License

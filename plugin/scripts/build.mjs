@@ -178,7 +178,7 @@ body = replaceOnce(body,
 
 body = replaceOnce(body,
   "byId('project-select').value = state.projectId;",
-  "syncProjectSelectOptions();\n    if (!state.projects[state.projectId]) state.projectId = 'xmas';\n    const __vsProjSel = byId('project-select');\n    __vsProjSel.value = state.projectId;\n    // Outer workspace active (not a project option): show its explicit placeholder.\n    if (__vsProjSel.value !== state.projectId) __vsProjSel.value = '';",
+  "syncProjectSelectOptions();\n    const __vsProjSel = byId('project-select');\n    __vsProjSel.value = state.projects[state.projectId] ? state.projectId : '';\n    // Outer workspace active (not a project option): show its explicit placeholder.\n    if (__vsProjSel.value !== state.projectId) __vsProjSel.value = '';",
   'sync external options in project-select');
 
 // The top path chip / layout tag were removed from the shell; drop the prototype's writes to them.
@@ -207,6 +207,16 @@ body = replaceOnce(body,
   "      case 'play-output': playOutputVideo(btn.getAttribute('data-src') || '', btn.getAttribute('data-title') || '成片预览'); break;\n" +
   "      default: break;",
   'folder + set-filter click cases');
+
+// --- Never boot into the bundled demo snapshots; wait for a real folder selection ---
+body = replaceOnce(body,
+  "  const state = {\n    projectId: 'xmas',\n",
+  "  const state = {\n    projectId: '',\n",
+  'empty default projectId');
+body = replaceOnce(body,
+  "  function BASE_PROJECTS_KEYS() {\n    Object.keys(BASE_PROJECTS).forEach(function (k) {\n      const p = clone(BASE_PROJECTS[k]);\n      p.initialShots = clone(p.shots);\n      p.initialScriptText = p.scriptText;\n      state.projects[k] = p;\n      resetFlow(p);\n    });\n    initMapSlots('xmas');\n  }",
+  "  function BASE_PROJECTS_KEYS() {\n    // Deliberately empty: the bundled demo snapshots (xmas / su) are NOT loaded into state.projects.\n    // A fresh launch waits for the user to select a real local folder and never offers fake projects.\n  }",
+  'built-in demo snapshots not loaded by default');
 
 // --- renderChrome sets data-skin ---
 body = replaceOnce(body,
@@ -377,6 +387,8 @@ const runtimePrelude = `
   function syncFolderChrome() {
     const p = curP() || {};
     root.setAttribute('data-external', p.external ? '1' : '0');
+    if (p.id) root.removeAttribute('data-no-project');
+    else root.setAttribute('data-no-project', '1');
     const projectSelect = byId('project-select');
     if (projectSelect) projectSelect.setAttribute('data-project-dir', p.dir || '');
     const pickBtn = byId('btn-folder-pick');
@@ -418,11 +430,8 @@ const runtimePrelude = `
   }
 
   // ---------- Project dropdown: only real local project folders ----------
-  // The built-in xmas/su projects are read-only demo snapshots whose names/paths collide with
-  // real folders on this machine (xmas.dir literally points at D:\\Study\\AI视频\\今晚，把快乐拆开！).
-  // Once the user has any real local project they must never appear as choices, otherwise the
-  // dropdown mixes demo data with real folders and "今晚，把快乐拆开！" opens the demo, not the disk.
-  let projectSelectBuiltinTemplates = null;
+  // The bundled xmas/su snapshots are never loaded into state.projects and never become options.
+  // A fresh launch shows a single disabled "未选择文件夹" placeholder until the user picks a folder.
 
   function vsNormDir(d) {
     let s = String(d || '').split('\\\\').join('/').toLowerCase();
@@ -522,12 +531,6 @@ const runtimePrelude = `
     const sel = byId('project-select');
     if (!sel) return;
     const doc = sel.ownerDocument;
-    // Capture the shipped built-in options once (only used while no real local project exists).
-    if (!projectSelectBuiltinTemplates) {
-      projectSelectBuiltinTemplates = Array.prototype.slice.call(sel.options).filter(function (o) {
-        return o.parentElement === sel;
-    }).map(function (o) { return { value: o.value, text: o.textContent }; });
-    }
     const trigger = vsEnsureProjectSelectTrigger(sel);
     // Rebuild from scratch: legacy optgroups and stale options must not survive a rebuild.
     while (sel.firstChild) sel.removeChild(sel.firstChild);
@@ -540,8 +543,6 @@ const runtimePrelude = `
 
     if (info.localTotal > 0) {
       // Real data exists: only real project folders of the current workspace are listed.
-      // Built-in demo options are removed from the DOM entirely — hidden options still show
-      // up in the native Windows select popup, which is what leaked 算力之巅 into the menu.
       if (cur && cur.external && info.locals.indexOf(curId) === -1) {
         // The outer workspace folder itself is open (not a project): show an explicit prompt
         // instead of pretending the workspace is a project option.
@@ -560,14 +561,51 @@ const runtimePrelude = `
         frag.appendChild(opt);
       });
     } else {
-      projectSelectBuiltinTemplates.forEach(function (tpl) {
-        const opt = doc.createElement('option');
-        opt.value = tpl.value;
-        opt.textContent = tpl.text;
-        frag.appendChild(opt);
-      });
+      // No real local folder chosen yet: never fall back to built-in demo snapshots.
+      // One disabled placeholder keeps the control readable without inventing choices.
+      const ph = doc.createElement('option');
+      ph.value = '';
+      ph.textContent = '未选择文件夹';
+      ph.disabled = true;
+      ph.selected = true;
+      ph.setAttribute('data-placeholder', '1');
+      frag.appendChild(ph);
     }
     sel.appendChild(frag);
+  }
+
+  // Fresh state: no local folder has been chosen yet. Render an honest empty workspace
+  // instead of borrowing any built-in demo project data.
+  function renderWorkspaceEmpty() {
+    root.setAttribute('data-skin', state.skin || 'paper');
+    root.setAttribute('data-external', '0');
+    root.setAttribute('data-no-project', '1');
+    syncProjectSelectOptions();
+    const sel = byId('project-select');
+    if (sel) sel.value = '';
+    const pillsEl = byId('project-pills');
+    if (pillsEl) pillsEl.innerHTML = '';
+    const barEl = byId('pipeline-bar');
+    if (barEl) barEl.innerHTML = '';
+    const notesEl = byId('vs-journal-notes');
+    if (notesEl) notesEl.innerHTML = '';
+    const dockEl = byId('vs-skin-dock');
+    if (dockEl) dockEl.innerHTML = '';
+    const contentEl = byId('content');
+    if (contentEl) {
+      contentEl.classList.remove('is-board-view');
+      contentEl.innerHTML = '<div class="f7-page f7-noprj-page" data-f7-noprj="1">' +
+        '<div class="panel f7-empty f7-noprj-card">' +
+          '<div class="f7-empty-icon" aria-hidden="true">' + ic('folder') + '</div>' +
+          '<div class="f7-empty-title">还没有选择项目文件夹</div>' +
+          '<div class="f7-empty-desc">选择一个本地 AI 视频项目文件夹，或包含多个项目的外层文件夹，就可以开始整理剧本、角色与分镜。插件只读取你选择的文件夹，不会改动其中的素材。</div>' +
+          '<div class="f7-empty-actions"><button type="button" class="btn btn-primary" data-act="folder-native-pick">' + ic('folder') + '选择文件夹</button></div>' +
+          '<div class="f7-noprj-hint">不会默认载入任何示例项目</div>' +
+        '</div>' +
+      '</div>';
+    }
+    syncFolderChrome();
+    if (bridge && typeof bridge.onChange === 'function') bridge.onChange();
   }
 
   // Auto-discover direct child projects of an outer workspace, e.g. AI视频/ can hold
@@ -1406,6 +1444,10 @@ body = replaceOnce(body,
   "    state.view = flow7NormalizeView(state.view);\n    renderChrome();\n    if (state.view === 'board') el.innerHTML = renderBoard();",
   'flow7 normalize view before renderChrome');
 body = replaceOnce(body,
+  "    state.view = flow7NormalizeView(state.view);\n    renderChrome();",
+  "    state.view = flow7NormalizeView(state.view);\n    if (!curP()) { renderWorkspaceEmpty(); return; }\n    renderChrome();",
+  'empty workspace when no project is selected');
+body = replaceOnce(body,
   "    else if (state.view === 'compose') el.innerHTML = renderCompose();\n",
   "    else if (state.view === 'compose') el.innerHTML = renderCompose();\n    else el.innerHTML = renderFlow7View(state.view);\n",
   'flow7 renderAll fallback view');
@@ -1444,10 +1486,16 @@ const runtimeTail = `
       if (!state.projects[k].flow) resetFlow(state.projects[k]);
     });
   }
+  // flow7ByProject is restored from the saved snapshot before this boot runs; drop sections
+  // that belong to projects no longer loaded (e.g. retired built-in demo snapshots).
+  Object.keys(flow7ByProject).forEach(function (pid) {
+    if (!state.projects[pid]) delete flow7ByProject[pid];
+  });
   state.lastLocalProjectId = '';
   if (typeof initial.lastLocalProjectId === 'string' && vsIsLocalProject(initial.lastLocalProjectId)) state.lastLocalProjectId = initial.lastLocalProjectId;
   const __vsRestoredId = vsRestoreProjectId(initial.projectId);
   if (__vsRestoredId && state.projects[__vsRestoredId]) { state.projectId = __vsRestoredId; initMapSlots(state.projectId); }
+  if (!state.projects[state.projectId]) state.projectId = '';
   if (vsIsLocalProject(state.projectId) && !vsIsWorkspaceContainer(state.projectId)) state.lastLocalProjectId = state.projectId;
   if (initial.view && VIEWS.some(function (v) { return v.id === initial.view; })) state.view = initial.view;
   if (initial.studioTab === 'video' || initial.studioTab === 'keyframe') state.studioTab = initial.studioTab;

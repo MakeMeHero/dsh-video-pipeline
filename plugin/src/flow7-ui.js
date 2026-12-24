@@ -16,19 +16,19 @@ const FLOW7_OLD_VIEW_MAP = { board: 'fs-shot', script: 'fs-script', assets: 'fs-
 const FLOW7_TODO_HINT = {
   script: '输入描述生成剧本，可直接手改；定稿后若角色为空则自动生成（已有内容不覆盖）',
   char: '复制提示词去外部平台生图，图片直接拖到角色卡或点「导入图片」即可；定稿后若脚本为空则自动生成',
-  storyboard: '直接修改综合提示词或从外部粘贴回来；定稿后若关键帧为空则自动生成（已有内容不覆盖）',
+  storyboard: '生成全局风格与画幅定调 + 分镜脚本表，可直接修改；定稿后若关键帧为空则自动生成（已有内容不覆盖）',
   keyframe: '图片直接拖到首帧/尾帧槽位、点导入或 Ctrl+V 粘贴，由插件自动落盘；定稿后生成镜头提示词',
   shot: '视频提示词已按每镜槽位参考图自动适配写法，一键复制去即梦；每个镜头单独定稿，全部定稿后本模块变绿',
   sound: '生成可直接复制去 AI 音乐/音效工具的整体 BGM 与逐镜音效提示词；确认后定稿',
   final: '剪映等工具导出的成片可直接拖入或导入到 07.成品，在这里带声播放验收后确认定稿'
 };
 const FLOW7_BUSY_TEXT = {
-  script: '正在调用 DSH 模型生成剧本…（通常 10–60 秒，请稍候）',
-  char: '正在调用 DSH 模型生成角色提示词…（通常 10–60 秒，请稍候）',
-  storyboard: '正在调用 DSH 模型生成分镜脚本…（通常 20–90 秒，请稍候）',
-  keyframe: '正在调用 DSH 模型生成关键帧提示词…（通常 20–90 秒，请稍候）',
-  shot: '正在调用 DSH 模型生成各镜头分镜提示词…（通常 20–90 秒，请稍候）',
-  sound: '正在调用 DSH 模型生成声音建议…（通常 10–40 秒，请稍候）'
+  script: '正在调用模型生成剧本…（通常 10–60 秒，请稍候）',
+  char: '正在调用模型生成角色提示词…（通常 10–60 秒，请稍候）',
+  storyboard: '正在调用模型生成分镜脚本…（通常 20–90 秒，请稍候）',
+  keyframe: '正在调用模型生成关键帧提示词…（通常 20–90 秒，请稍候）',
+  shot: '正在调用模型生成各镜头分镜提示词…（通常 20–90 秒，请稍候）',
+  sound: '正在调用模型生成声音建议…（通常 10–40 秒，请稍候）'
 };
 const FLOW7_DONE_TEXT = {
   script: '已生成剧本草稿，可自行修改后点「剧本定稿」',
@@ -71,7 +71,7 @@ function flow7ScheduleChromeRefresh() {
 Object.keys(flow7ByProject).forEach(function (pid) {
   const pf = flow7ByProject[pid];
   if (!pf || typeof pf !== 'object') return;
-  pf.hydrated = false; pf.loadingDisk = false; pf.busy = ''; pf.busyText = ''; pf.error = '';
+  pf.hydrated = false; pf.loadingDisk = false; pf.busy = ''; pf.busyStage = ''; pf.busyText = ''; pf.error = ''; pf.errorStage = '';
 });
 
 function flow7NormalizeView(view) {
@@ -84,6 +84,24 @@ function flow7StageOfView(view) {
   for (let i = 0; i < FLOW7_ORDER.length; i++) if (FLOW7_META[FLOW7_ORDER[i]].view === v) return FLOW7_ORDER[i];
   return 'script';
 }
+const FLOW7_MIN_DURATION = 5;
+const FLOW7_MAX_DURATION = 60;
+const FLOW7_DEFAULT_DURATION = 30;
+function flow7NormDuration(v) {
+  const n = Math.round(Number(v));
+  if (!Number.isFinite(n)) return FLOW7_DEFAULT_DURATION;
+  return Math.min(FLOW7_MAX_DURATION, Math.max(FLOW7_MIN_DURATION, n));
+}
+function flow7Duration(f) { return flow7NormDuration(f && f.duration); }
+function flow7StoryboardTotalSec(shots) {
+  let sum = 0;
+  (shots || []).forEach(function (r) {
+    const m = String(r && r.dur || '').match(/\d+(?:\.\d+)?/);
+    if (m) sum += Number(m[0]);
+  });
+  return Math.round(sum * 10) / 10;
+}
+
 function flow7State() {
   const p = curP();
   if (!p) return null;
@@ -91,17 +109,18 @@ function flow7State() {
   if (!f) {
     f = flow7ByProject[p.id] = {
       rootDir: p.dir || '',
-      idea: '', scriptText: '', globalStyle: '', aspect: '16:9', characters: [],
+      idea: '', duration: FLOW7_DEFAULT_DURATION, scriptText: '', globalStyle: '', styleHint: '', aspect: '16:9', characters: [],
       charPrompts: [], storyboard: [], keyframes: [], shotPrompts: [], shotDone: {},
       charImages: [], keyframeImages: [], shotVideos: [], soundFiles: [], finalVideos: [],
       soundBgm: '', soundCues: [],
       done: { script: false, char: false, storyboard: false, keyframe: false, shot: false, sound: false, final: false },
       ver: { script: 1, char: 1, storyboard: 1, keyframe: 1 },
       builtVer: { char: 0, storyboard: 0, keyframe: 0, shot: 0 },
-      busy: '', busyText: '', error: '', hydrated: false, diskLoaded: false, loadingDisk: false,
+      busy: '', busyStage: '', busyText: '', error: '', errorStage: '', hydrated: false, diskLoaded: false, loadingDisk: false,
       scriptGeneratedOnce: false, sourceMapSlots: false
     };
   }
+  if (f.duration == null || !Number.isFinite(Number(f.duration))) f.duration = FLOW7_DEFAULT_DURATION;
   if (p.dir && f.rootDir !== p.dir) f.rootDir = p.dir;
   if (!f.mediaBindings || typeof f.mediaBindings !== 'object' || !Array.isArray(f.mediaBindings.items)) {
     f.mediaBindings = { version: 1, items: [], selected: {} };
@@ -156,8 +175,8 @@ function flow7SingleTargetMeta(kind, key, f) {
   }
   if (kind === 'charGlobal') {
     const basisOk = !!String(f.scriptText || '').trim();
-    return { kind, key: '', target: { kind: 'charGlobal' }, stage: 'char', title: '全局风格与画幅定调', aria: '重新生成全局风格与画幅定调',
-      basisLabel: '当前剧本与角色提示词', existing: f.globalStyle, doneLocked: !!f.done.char, lockScope: 'module',
+    return { kind, key: '', target: { kind: 'charGlobal' }, stage: 'storyboard', title: '全局风格与画幅定调', aria: '重新生成全局风格与画幅定调',
+      basisLabel: '当前剧本与角色提示词', existing: f.globalStyle, doneLocked: !!f.done.storyboard, lockScope: 'module',
       basisOk, basisMsg: '请先在「剧本」模块完成剧本' };
   }
   if (kind === 'storyboard') {
@@ -222,8 +241,8 @@ function f7ItemRegenBtn(kind, key, f) {
 // ---------------- Disk load / save ----------------
 function flow7PayloadFor(stage, f) {
   if (stage === 'script') return { scriptText: f.scriptText };
-  if (stage === 'char') return { aspect: f.aspect, globalStyle: f.globalStyle, items: f.charPrompts };
-  if (stage === 'storyboard') return { shots: f.storyboard };
+  if (stage === 'char') return { items: f.charPrompts };
+  if (stage === 'storyboard') return { globalStyle: f.globalStyle, aspect: f.aspect, shots: f.storyboard };
   if (stage === 'keyframe') return { items: f.keyframes };
   if (stage === 'shot') return { items: f.shotPrompts };
   if (stage === 'sound') return { bgm: f.soundBgm, cues: f.soundCues };
@@ -259,7 +278,7 @@ function flow7SaveFailText(stage, res) {
 }
 function flow7SaveGenerated(stage, f) {
   return flow7WriteToDisk(stage, true).then(function (wr) {
-    if (!wr.ok) { f.error = '草稿已生成，但写入项目文件夹失败：' + (wr.error || '未知错误'); renderAll(); }
+    if (!wr.ok) { f.error = '草稿已生成，但写入项目文件夹失败：' + (wr.error || '未知错误'); f.errorStage = stage; renderAll(); }
     return wr;
   });
 }
@@ -272,7 +291,7 @@ function flow7ScheduleSave(stage) {
     flow7WriteToDisk(stage, true).then(function (wr) {
       if (wr.ok) return;
       const f = flow7State();
-      if (f) { f.error = '自动保存草稿到项目文件夹失败：' + (wr.error || '未知错误'); renderAll(); }
+      if (f) { f.error = '自动保存草稿到项目文件夹失败：' + (wr.error || '未知错误'); f.errorStage = stage; renderAll(); }
     });
   }, 800);
 }
@@ -646,15 +665,13 @@ function f7ThumbHtml(url, name, title) {
   return '<button type="button" class="f7-thumb-btn" data-act="preview-img" data-src="' + esc(url) + '" data-title="' + esc(title || name || '图片预览') + '" title="点击放大查看图片">' +
     '<img class="f7-thumb" src="' + esc(url) + '" alt="' + esc(name || '') + '" loading="lazy"></button>';
 }
-function f7ImportRowHtml(targetType, targetKey, slot, kindLabel, hint, pasteSlot) {
-  const ps = pasteSlot || slot;
+function f7ImportRowHtml(targetType, targetKey, slot, kindLabel, hint) {
   return '<div class="f7-import-row">' +
     '<button type="button" class="btn btn-sm f7-import-btn" data-act="f7-pick-media" data-target-type="' + esc(targetType) + '" data-target-key="' + esc(targetKey) + '" data-slot="' + esc(slot) + '">' + ic('download') + ' 导入' + esc(kindLabel) + '</button>' +
-    '<button type="button" class="btn btn-sm btn-ghost f7-paste-btn" data-act="f7-paste-media" data-target-type="' + esc(targetType) + '" data-target-key="' + esc(targetKey) + '" data-slot="' + esc(ps) + '">粘贴</button>' +
-    '<span class="f7-import-hint">' + esc(hint || '也可直接拖拽文件到这里') + '</span></div>';
+    '<span class="f7-import-hint">' + esc(hint || '也可直接拖拽文件到这里，或点选卡片后 Ctrl+V 粘贴') + '</span></div>';
 }
 function f7BoundUnbindBtn(im) {
-  return im && im.bound && im.id ? '<button type="button" class="f7-link-btn f7-unbind-btn" data-act="f7-unbind-media" data-media-id="' + esc(im.id) + '" title="仅从槽位解除绑定，不删除磁盘文件">解绑</button>' : '';
+  return im && im.bound && im.id ? '<button type="button" class="f7-link-btn f7-unbind-btn" data-act="f7-unbind-media" data-media-id="' + esc(im.id) + '" title="解除绑定并移入「素材收件箱」（不删除文件）">解绑</button>' : '';
 }
 function f7KfSlotHtml(f, label, kind, st) {
   const isFirst = kind === 'first';
@@ -680,8 +697,7 @@ function f7KfSlotHtml(f, label, kind, st) {
   }
   return '<div class="f7-kf-slot f7-slot-' + kind + '" data-f7-slot="' + kind + '" data-drop-type="keyframe" data-drop-key="' + esc(label) + '" data-drop-slot="' + kind + '">' +
     '<div class="f7-slot-head"><span class="f7-slot-title">' + title + (kind === 'last' ? '<small>可选</small>' : '') + '</span>' +
-    '<div><button type="button" class="f7-link-btn" data-act="f7-pick-media" data-target-type="keyframe" data-target-key="' + esc(label) + '" data-slot="' + kind + '" aria-label="导入镜头 ' + esc(label) + ' ' + title + '图片">导入</button>' +
-    '<button type="button" class="f7-link-btn" data-act="f7-paste-media" data-target-type="keyframe" data-target-key="' + esc(label) + '" data-slot="' + kind + '" aria-label="粘贴到镜头 ' + esc(label) + ' ' + title + '">粘贴</button></div></div>' +
+    '<div><button type="button" class="f7-link-btn" data-act="f7-pick-media" data-target-type="keyframe" data-target-key="' + esc(label) + '" data-slot="' + kind + '" aria-label="导入镜头 ' + esc(label) + ' ' + title + '图片">导入</button></div></div>' +
     bodyHtml + versHtml + '</div>';
 }
 function f7KfRefsHtml(f, label, st) {
@@ -706,7 +722,7 @@ function f7ShotVersionsHtml(f, label, st) {
     }).join('') + '</div>';
   }
   return '<div class="f7-shot-versions">' + chips +
-    '<div class="f7-ver-meta">' + (curName ? ('当前选用：' + esc(curName)) : (st.selected ? '当前为参考预览片段' : '还没有选用视频')) + '</div>' +
+    '<div class="f7-ver-meta"><span>' + (curName ? ('当前选用：' + esc(curName)) : (st.selected ? '当前为参考预览片段' : '还没有选用视频')) + '</span>' + (st.selected ? f7BoundUnbindBtn(st.selected) : '') + '</div>' +
     (f.shotMediaNotice && f.shotMediaNotice[label] ? '<div class="f7-new-ver-note">' + ic('info') + ' 有新导入版本待审，未自动替换当前选用。<button type="button" class="f7-link-btn" data-act="f7-dismiss-shot-notice" data-f7-label="' + esc(label) + '">知道了</button></div>' : '') +
     '</div>';
 }
@@ -714,7 +730,7 @@ function f7StatusHtml(stage, f, extraActionHtml) {
   const done = flow7IsDone(stage, f);
   const stale = flow7StaleOf(stage, f);
   const meta = FLOW7_META[stage];
-  const busy = !!f.busy;
+  const busy = !!f.busy && (!f.busyStage || f.busyStage === stage);
   let stateText = done ? '已定稿' : '未定稿';
   let primaryBtn = '';
   const btnDis = busy ? ' disabled' : '';
@@ -734,7 +750,7 @@ function f7StatusHtml(stage, f, extraActionHtml) {
     primaryBtn = '<button type="button" class="btn btn-sm btn-primary f7-confirm-btn" data-act="f7-confirm" data-f7-stage="' + stage + '"' + btnDis + '>' + ic('check') + ' ' + labels[stage] + '</button>';
   }
   const busyHtml = busy ? '<div class="f7-busybar" role="status">' + ic('spark') + '<span class="f7-spinner"></span><span>' + esc(f.busyText || '正在调用 DSH 当前模型生成… 请稍候') + '</span></div>' : '';
-  const errHtml = f.error ? '<div class="f7-errorbar" role="alert">' + ic('warn') + '<span>' + esc(f.error) + '</span><button type="button" class="btn btn-sm" data-act="f7-dismiss-error">知道了</button></div>' : '';
+  const errHtml = f.error && (!f.errorStage || f.errorStage === stage) ? '<div class="f7-errorbar" role="alert">' + ic('warn') + '<span>' + esc(f.error) + '</span><button type="button" class="btn btn-sm" data-act="f7-dismiss-error">知道了</button></div>' : '';
   const staleHtml = stale ? '<div class="f7-stalebar" role="status">' + ic('warn') + '<span class="f7-stale-txt">上游内容已更新，当前模块保留你已生成/修改的内容（不自动覆盖）。</span><button type="button" class="btn btn-sm f7-btn-amber" data-act="f7-regen" data-f7-stage="' + stage + '"' + btnDis + '>' + ic('refresh') + ' 按最新上游重新生成</button></div>' : '';
   return '<div class="f7-statusbar ' + (done ? 'f7-state-done' : 'f7-state-todo') + '" data-f7-state="' + (done ? 'done' : 'todo') + '" data-f7-stage="' + stage + '">' +
     '<div class="f7-statusbar-main">' +
@@ -759,12 +775,23 @@ function f7EmptyState(icon, title, desc, actionHtml) {
 // ---------------- Views ----------------
 function renderFsScript(f) {
   const locked = f.done.script || !!f.busy;
+  const dur = flow7Duration(f);
+  const durPct = (((dur - FLOW7_MIN_DURATION) / (FLOW7_MAX_DURATION - FLOW7_MIN_DURATION)) * 100).toFixed(2) + '%';
   return '<div class="f7-page f7-page-script">' +
     f7PageHead('script', f, '') +
     f7StatusHtml('script', f, '') +
     '<section class="panel f7-card f7-idea-card">' +
-      '<div class="f7-card-head"><h3>' + ic('spark') + ' 想生成的视频描述</h3><span class="f7-card-sub">写清题材、风格、时长、角色、情绪；DSH 当前默认模型会据此写完整剧本</span></div>' +
-      '<textarea id="f7-idea" class="f7-textarea f7-idea-input" data-f7="idea" rows="4" placeholder="例如：52 秒圣诞短剧，四位卡通少女在奶油色老公寓里拆礼物派对，日系手绘、暖黄胶片感、无对白……" ' + (f.busy ? 'readonly' : '') + '>' + esc(f.idea) + '</textarea>' +
+      '<div class="f7-card-head f7-idea-head"><h3>' + ic('spark') + ' 想生成的视频描述</h3><div class="f7-idea-head-right">' +
+        '<div class="f7-duration-ctrl" role="group" aria-label="选择视频生成时长" title="拖动滑块或直接输入 5–60 秒，剧本与分镜总时长以此为准">' +
+          '<span class="f7-duration-label">视频时长</span>' +
+          '<div class="f7-duration-slider-box">' +
+            '<input type="range" class="f7-duration-range" min="' + FLOW7_MIN_DURATION + '" max="' + FLOW7_MAX_DURATION + '" step="1" value="' + dur + '" data-f7="duration" aria-label="视频时长滑块" style="--f7-dur-pct:' + durPct + '" ' + (f.busy ? 'disabled' : '') + '>' +
+            '<div class="f7-duration-ticks" aria-hidden="true"><span>5s</span><span>10s</span><span>30s</span><span>60s</span></div>' +
+          '</div>' +
+          '<label class="f7-duration-num-box"><input type="number" class="f7-input f7-duration-num" min="' + FLOW7_MIN_DURATION + '" max="' + FLOW7_MAX_DURATION + '" step="1" value="' + dur + '" data-f7="durationInput" aria-label="手动输入视频时长秒数" ' + (f.busy ? 'disabled' : '') + '><span class="f7-duration-unit">s</span></label>' +
+        '</div>' +
+        '<span class="f7-card-sub">写清题材、风格、角色、情绪</span></div></div>' +
+      '<textarea id="f7-idea" class="f7-textarea f7-idea-input" data-f7="idea" rows="4" placeholder="例如：圣诞短剧，四位卡通少女在奶油色老公寓里拆礼物派对，日系手绘、暖黄胶片感、无对白……" ' + (f.busy ? 'readonly' : '') + '>' + esc(f.idea) + '</textarea>' +
       '<div class="f7-row-actions">' +
         '<button type="button" class="btn btn-primary f7-generate-btn" data-act="f7-generate" data-f7-stage="script"' + (f.busy ? ' disabled' : '') + '>' + ic('spark') + ' ' + (f.scriptText ? '重新生成剧本' : '生成剧本') + '</button>' +
       '</div>' +
@@ -775,9 +802,43 @@ function renderFsScript(f) {
         '<div class="f7-head-tools"><button type="button" class="btn btn-sm f7-item-regen-btn" data-act="f7-script-regen" title="依据当前视频描述重新生成剧本正文（弹确认后替换并恢复为未定稿）"' + (f.busy ? ' disabled' : '') + '>' + ic('refresh') + ' 重新生成</button><button type="button" class="btn btn-sm" data-act="f7-copy" data-f7-copy="script">' + ic('link') + ' 复制剧本</button></div>' +
       '</div>' +
       '<textarea id="f7-script-text" class="f7-textarea f7-script-text" data-f7="scriptText" rows="16" placeholder="还没有剧本。在上方输入想生成的视频描述后点「生成剧本」，也可以直接在这里手写或粘贴剧本。" ' + (locked ? 'readonly' : '') + '>' + esc(f.scriptText) + '</textarea>' +
-      '<div class="f7-card-foot">剧本定稿后会：① 保存到 <code>01.剧本/剧本.md</code>；② 若「角色」还没有提示词则自动调用 DSH 模型生成填入；若已有内容则保留不自动覆盖，可手动点「重新生成」更新。</div>' +
+      '<div class="f7-card-foot">剧本定稿后会：① 保存到 <code>01.剧本/剧本.md</code>；② 若「角色」还没有提示词则自动调用模型生成填入；若已有内容则保留不自动覆盖，可手动点「重新生成」更新。</div>' +
     '</section>' +
   '</div>';
+}
+
+const FLOW7_ASPECT_OPTIONS = ['9:16', '16:9', '21:9', '4:3', '1:1', '3:4'];
+function flow7SyncGlobalStyleAspect(text, aspect) {
+  const t = String(text || '');
+  const asp = String(aspect || '').trim();
+  if (!t.trim() || !asp) return t;
+  const ratio = '(?:21:9|16:9|9:16|4:3|3:4|1:1)';
+  const reLabel = new RegExp('((?:画幅)?比例[：:\\s]*)' + ratio);
+  if (reLabel.test(t)) return t.replace(reLabel, '$1' + asp);
+  const reFirst = new RegExp('(^|[^\\d:])' + ratio + '(?![\\d:])');
+  if (reFirst.test(t)) return t.replace(reFirst, '$1' + asp);
+  return '画幅比例 ' + asp + '\n' + t;
+}
+function flow7SyncRowAspect(text, aspect) {
+  const t = String(text || '');
+  const asp = String(aspect || '').trim();
+  if (!t || !asp) return t;
+  return t.replace(/(^|[^\d:])(?:21:9|16:9|9:16|4:3|3:4|1:1)(?![\d:])/g, function (m, pre) { return pre + asp; });
+}
+function flow7GlobalStyleCardHtml(f, locked) {
+  const curAsp = String(f.aspect || '9:16').trim() || '9:16';
+  const opts = FLOW7_ASPECT_OPTIONS.slice();
+  if (opts.indexOf(curAsp) === -1) opts.push(curAsp);
+  const optHtml = opts.map(function (o) {
+    return '<option value="' + esc(o) + '"' + (o === curAsp ? ' selected' : '') + '>' + esc(o) + '</option>';
+  }).join('');
+  return '<section class="panel f7-card f7-global-card">' +
+    '<div class="f7-card-head"><h3>' + ic('layers') + ' 全局风格与画幅定调</h3>' +
+      '<div class="f7-head-tools"><label class="f7-inline-field">画幅 <select class="f7-input f7-aspect-input f7-aspect-select" data-f7="aspect" aria-label="画幅比例" ' + (locked ? 'disabled' : '') + '>' + optHtml + '</select></label>' +
+      f7ItemRegenBtn('charGlobal', '', f) +
+      '<button type="button" class="btn btn-sm f7-copy-btn" data-act="f7-copy" data-f7-copy="global">' + ic('link') + ' 复制全局风格</button></div></div>' +
+    '<textarea class="f7-textarea f7-global-style" data-f7="globalStyle" rows="3" placeholder="生成脚本时会一并产出全局风格与画幅定调，也可手动填写或单独点「重新生成」…" ' + (locked ? 'readonly' : '') + '>' + esc(f.globalStyle) + '</textarea>' +
+  '</section>';
 }
 
 function renderFsChar(f) {
@@ -787,7 +848,7 @@ function renderFsChar(f) {
   const actions = '<button type="button" class="btn btn-sm" data-act="f7-regen" data-f7-stage="char"' + (!hasScript || f.busy ? ' disabled' : '') + '>' + ic('refresh') + ' 按当前剧本重新生成角色提示词</button>';
   let cards = '';
   if (!f.charPrompts.length) {
-    cards = f7EmptyState('users', '还没有角色提示词', hasScript ? '剧本已就绪：点下方按钮调用 DSH 模型生成全局风格与画幅定调 + 各角色生图提示词（或回「剧本」点「剧本定稿」自动生成）。' : '请先到「剧本」模块完成剧本并定稿，系统会自动生成角色提示词。',
+    cards = f7EmptyState('users', '还没有角色提示词', hasScript ? '剧本已就绪：点下方按钮调用模型生成各角色生图提示词（或回「剧本」点「剧本定稿」自动生成；全局风格与画幅定调在「脚本」模块生成）。' : '请先到「剧本」模块完成剧本并定稿，系统会自动生成角色提示词。',
       '<button type="button" class="btn btn-primary" data-act="f7-regen" data-f7-stage="char"' + (!hasScript || f.busy ? ' disabled' : '') + '>' + ic('spark') + ' 生成角色提示词</button>');
   } else {
     cards = '<div class="f7-char-grid">' + f.charPrompts.map(function (cp) {
@@ -798,7 +859,7 @@ function renderFsChar(f) {
               '<img class="f7-thumb" src="' + esc(im.url) + '" alt="' + esc(im.name) + '" loading="lazy"></button>' +
               '<div class="f7-slot-meta"><span>' + (im.bound ? (im.slot === 'ref' ? '已绑定参考' : '角色图') : '按名称匹配') + '</span>' + f7BoundUnbindBtn(im) + '</div></div>';
           }).join('') + '</div>'
-        : '<div class="f7-empty-media">' + ic('image') + '<span>还没有角色图片 · 直接拖图片到这张卡上，或点下方「导入图片」/「粘贴」，会自动存进 <code>02.角色</code></span></div>';
+        : '<div class="f7-empty-media">' + ic('image') + '<span>还没有角色图片 · 直接拖图片到这张卡上、点下方「导入图片」，或点选本卡后按 Ctrl+V 粘贴，会自动存进 <code>02.角色</code></span></div>';
       return '<article class="panel f7-card f7-char-card" data-f7-char="' + esc(cp.key) + '" data-drop-type="char" data-drop-key="' + esc(cp.key) + '" data-drop-slot="main">' +
         '<div class="f7-card-head"><h3><span class="f7-char-key">' + esc(cp.key) + '</span> ' + esc(cp.name) + '</h3>' +
           '<div class="f7-head-tools">' + f7ItemRegenBtn('char', cp.key, f) + '<button type="button" class="btn btn-sm f7-copy-btn" data-act="f7-copy" data-f7-copy="char:' + esc(cp.key) + '">' + ic('link') + ' 复制提示词</button></div></div>' +
@@ -811,29 +872,22 @@ function renderFsChar(f) {
   return '<div class="f7-page f7-page-char">' +
     f7PageHead('char', f, actions) +
     f7StatusHtml('char', f, '') +
-    '<section class="panel f7-card f7-global-card">' +
-      '<div class="f7-card-head"><h3>' + ic('layers') + ' 全局风格与画幅定调</h3>' +
-        '<div class="f7-head-tools"><label class="f7-inline-field">画幅 <input class="f7-input f7-aspect-input" data-f7="aspect" value="' + esc(f.aspect || '16:9') + '" ' + (locked ? 'readonly' : '') + '></label>' +
-        f7ItemRegenBtn('charGlobal', '', f) +
-        '<button type="button" class="btn btn-sm f7-copy-btn" data-act="f7-copy" data-f7-copy="global">' + ic('link') + ' 复制全局风格</button></div></div>' +
-      '<textarea class="f7-textarea f7-global-style" data-f7="globalStyle" rows="3" placeholder="全局美术风格、色调、质感与画幅定调…" ' + (locked ? 'readonly' : '') + '>' + esc(f.globalStyle) + '</textarea>' +
-    '</section>' +
     cards +
-    '<div class="f7-tip">定稿前可反复把外部平台调试后的提示词贴回各角色框；角色定稿后自动保存 <code>02.角色/角色提示词.md</code>，并在「脚本」为空时自动生成脚本（脚本已有内容则保留不自动覆盖）。</div>' +
+    '<div class="f7-tip">定稿前可反复把外部平台调试后的提示词贴回各角色框；角色定稿后自动保存 <code>02.角色/角色提示词.md</code>，并在「脚本」为空时自动生成全局风格定调与脚本（脚本已有内容则保留不自动覆盖）。</div>' +
   '</div>';
 }
 
 function renderFsStoryboard(f) {
   const locked = f.done.storyboard || !!f.busy;
   const actions = '<button type="button" class="btn btn-sm f7-copy-script-btn" data-act="f7-copy" data-f7-copy="storyboard-all">' + ic('link') + ' 复制整份脚本（综合提示词）</button>' +
-    '<button type="button" class="btn btn-sm" data-act="f7-regen" data-f7-stage="storyboard" title="按当前剧本与角色提示词重新生成整份脚本（覆盖全部脚本行）"' + (f.busy ? ' disabled' : '') + '>' + ic('refresh') + ' 重新生成整份脚本</button>';
+    '<button type="button" class="btn btn-sm" data-act="f7-regen" data-f7-stage="storyboard" title="按当前剧本与角色提示词重新生成全局风格定调与整份脚本（覆盖全部脚本行）"' + (f.busy ? ' disabled' : '') + '>' + ic('refresh') + ' 重新生成整份脚本</button>';
   let body = '';
   if (!f.storyboard.length) {
-    body = f7EmptyState('board', '还没有脚本', '角色定稿后会自动生成分镜脚本；也可以点下方按钮按当前剧本与角色提示词生成。',
+    body = f7EmptyState('board', '还没有脚本', '角色定稿后会自动生成全局风格与画幅定调及分镜脚本；也可以点下方按钮按当前剧本与角色提示词生成。',
       '<button type="button" class="btn btn-primary" data-act="f7-regen" data-f7-stage="storyboard"' + (f.busy ? ' disabled' : '') + '>' + ic('spark') + ' 生成脚本</button>');
   } else {
     body = '<section class="panel f7-card f7-scriptboard-card">' +
-      '<div class="f7-card-head"><h3>' + ic('board') + ' 分镜脚本表（' + f.storyboard.length + ' 镜） ' + (f.done.storyboard ? '<span class="f7-readonly-tag">已定稿 · 只读</span>' : '<span class="f7-draft-tag">可自行修改 · 支持 Ctrl+V 粘贴</span>') + '</h3>' +
+      '<div class="f7-card-head"><h3>' + ic('board') + ' 分镜脚本表（' + f.storyboard.length + ' 镜 · 合计 ' + flow7StoryboardTotalSec(f.storyboard) + 's / 目标 ' + flow7Duration(f) + 's） ' + (f.done.storyboard ? '<span class="f7-readonly-tag">已定稿 · 只读</span>' : '<span class="f7-draft-tag">可自行修改 · 支持 Ctrl+V 粘贴</span>') + '</h3>' +
         '<div class="f7-head-tools"><span class="f7-card-sub">右上角可一键复制整份综合提示词去外部平台</span></div></div>' +
       '<div class="f7-script-table' + (locked ? ' f7-readonly' : '') + '">' +
         '<div class="f7-script-row f7-script-thead"><span>镜号</span><span>建议秒数</span><span>景别与运镜：画面与角色动作：转场（综合提示词）</span><span>操作</span></div>' +
@@ -851,8 +905,9 @@ function renderFsStoryboard(f) {
   return '<div class="f7-page f7-page-storyboard">' +
     f7PageHead('storyboard', f, actions) +
     f7StatusHtml('storyboard', f, '') +
+    flow7GlobalStyleCardHtml(f, locked) +
     body +
-    '<div class="f7-tip">脚本定稿后自动保存 <code>03.脚本/分镜脚本.md</code>，并在「关键帧」为空时自动生成分镜关键帧提示词（关键帧已有内容则保留不自动覆盖）。</div>' +
+    '<div class="f7-tip">全局风格与画幅定调及脚本定稿后自动保存 <code>03.脚本/分镜脚本.md</code>，并在「关键帧」为空时自动生成分镜关键帧提示词（关键帧已有内容则保留不自动覆盖）。</div>' +
   '</div>';
 }
 
@@ -886,7 +941,7 @@ function renderFsKeyframe(f) {
           '<textarea class="f7-textarea f7-kf-prompt f7-kf-last-prompt" data-f7="lastKeyframePrompt" data-f7-key="' + esc(kf.label) + '" rows="4" placeholder="本镜终点静止画面提示词：自动生成首帧时会配套给出，也可手写或点上方「重新生成」单独补写" ' + (locked ? 'readonly' : '') + '>' + esc(lp) + '</textarea>' +
         '</div>' +
         f7KfRefsHtml(f, kf.label, kst) +
-        f7ImportRowHtml('keyframe', kf.label, 'ref', '参考图', '拖到上方槽位精确归档，或直接 Ctrl+V 粘贴', 'first') +
+        f7ImportRowHtml('keyframe', kf.label, 'ref', '参考图', '拖到上方槽位精确归档；点选首/尾帧槽位后按 Ctrl+V 可精准粘贴') +
       '</article>';
     }).join('') + '</div>';
   }
@@ -1116,26 +1171,25 @@ function buildFlow7HandmadeNotes() {
 
 // ---------------- Actions ----------------
 function flow7ApplyGenerated(stage, result, f, skipSave) {
-  f.error = '';
+  f.error = ''; f.errorStage = '';
   if (stage === 'script') {
     f.scriptText = result.scriptText || '';
-    if (result.globalStyle) f.globalStyle = result.globalStyle;
+    if (result.globalStyle) f.styleHint = result.globalStyle;
     if (result.aspect) f.aspect = result.aspect;
     if (Array.isArray(result.characters)) f.characters = result.characters;
     f.ver.script++;
     f.done.script = false;
     f.scriptGeneratedOnce = true;
     if (!skipSave) flow7SaveGenerated('script', f);
-    if (f.globalStyle) flow7ScheduleSave('char');
   } else if (stage === 'char') {
-    if (result.globalStyle) f.globalStyle = result.globalStyle;
-    if (result.aspect) f.aspect = result.aspect;
     f.charPrompts = (result.items || []).map(function (it) { return { key: it.key, name: it.name, prompt: it.prompt, edited: false }; });
     f.ver.char++;
     f.builtVer.char = f.ver.script;
     f.done.char = false;
     if (!skipSave) flow7SaveGenerated('char', f);
   } else if (stage === 'storyboard') {
+    if (result.globalStyle) f.globalStyle = result.globalStyle;
+    if (result.aspect) f.aspect = result.aspect;
     f.storyboard = (result.shots || []).map(function (s) { return { label: s.label, dur: s.dur, combined: s.combined, sound: s.sound || '', edited: false }; });
     f.ver.storyboard++;
     f.builtVer.storyboard = f.ver.char;
@@ -1166,9 +1220,10 @@ function flow7ApplyGenerated(stage, result, f, skipSave) {
   }
 }
 function flow7GenerateData(stage, f, p) {
-  if (stage === 'script') return { idea: f.idea, existingScript: f.scriptText, projectName: p.name, rootDir: f.rootDir, styleHint: f.globalStyle, aspect: f.aspect };
-  if (stage === 'char') return { scriptText: f.scriptText, aspect: f.aspect, globalStyle: f.globalStyle, projectName: p.name, rootDir: f.rootDir, charactersHint: f.characters };
-  if (stage === 'storyboard') return { scriptText: f.scriptText, globalStyle: f.globalStyle, aspect: f.aspect, charPrompts: f.charPrompts, projectName: p.name, rootDir: f.rootDir, existingShots: f.storyboard };
+  const dur = flow7Duration(f);
+  if (stage === 'script') return { idea: String(f.idea || '').trim() + '\n\n【成片总时长设定】视频总时长严格为 ' + dur + ' 秒，故事容量、情节密度与台词体量必须能在该时长内自然演完（短时长只保留核心微情节，勿写超篇幅剧情）；请输出一整段或连续几段连贯的叙事故事正文，不要分场标题、时间段落或分镜脚本格式。', duration: dur, existingScript: f.scriptText, projectName: p.name, rootDir: f.rootDir, styleHint: f.globalStyle, aspect: f.aspect };
+  if (stage === 'char') return { scriptText: f.scriptText, aspect: f.aspect, globalStyle: f.globalStyle, styleHint: f.styleHint || f.globalStyle || '', projectName: p.name, rootDir: f.rootDir, charactersHint: f.characters };
+  if (stage === 'storyboard') return { scriptText: f.scriptText, duration: dur, globalStyle: f.globalStyle, aspect: f.aspect, charPrompts: f.charPrompts, projectName: p.name, rootDir: f.rootDir, existingShots: f.storyboard };
   if (stage === 'keyframe') return { scriptText: f.scriptText, globalStyle: f.globalStyle, aspect: f.aspect, charPrompts: f.charPrompts, shots: f.storyboard, projectName: p.name, rootDir: f.rootDir };
   if (stage === 'shot') return { scriptText: f.scriptText, globalStyle: f.globalStyle, aspect: f.aspect, shots: f.storyboard, keyframes: f.keyframes, projectName: p.name, rootDir: f.rootDir };
   if (stage === 'sound') return { scriptText: f.scriptText, shots: f.storyboard, soundCues: f.soundCues, bgm: f.soundBgm, projectName: p.name, rootDir: f.rootDir };
@@ -1182,16 +1237,16 @@ function flow7RunGenerate(stage) {
     const msg = (f.done.script ? '当前剧本已定稿。' : '') + '重新生成会按当前视频描述替换剧本正文并恢复为未定稿（不会自动覆盖下游已有内容，上游更新会提示），是否继续？';
     if (!window.confirm(msg)) return;
   }
-  f.busy = 'generate:' + stage; f.busyText = FLOW7_BUSY_TEXT[stage] || '正在调用 DSH 模型生成…'; f.error = '';
+  f.busy = 'generate:' + stage; f.busyStage = stage; f.busyText = FLOW7_BUSY_TEXT[stage] || '正在调用模型生成…'; f.error = ''; f.errorStage = '';
   renderAll();
   flow7CallGenerate(stage, flow7GenerateData(stage, f, p)).then(function (res) {
-    f.busy = ''; f.busyText = '';
-    if (!res.ok) { f.error = '模型生成失败：' + (res.error || '未知错误'); toast(f.error, 'warn'); renderAll(); return; }
+    f.busy = ''; f.busyStage = ''; f.busyText = '';
+    if (!res.ok) { f.error = '模型生成失败：' + (res.error || '未知错误'); f.errorStage = stage; toast(f.error, 'warn'); renderAll(); return; }
     flow7ApplyGenerated(stage, res.result, f);
     toast(FLOW7_DONE_TEXT[stage] || '生成完成', 'spark');
     renderAll();
   }).catch(function (err) {
-    f.busy = ''; f.busyText = ''; f.error = '模型请求失败：' + String(err && err.message || err); renderAll();
+    f.busy = ''; f.busyStage = ''; f.busyText = ''; f.error = '模型请求失败：' + String(err && err.message || err); f.errorStage = stage; renderAll();
   });
 }
 
@@ -1216,7 +1271,7 @@ function flow7ApplyItemResult(kind, key, r, f) {
     f.done.char = false; f.ver.char++;
   } else if (kind === 'charGlobal') {
     f.globalStyle = r.globalStyle;
-    f.done.char = false; f.ver.char++;
+    f.done.storyboard = false; f.ver.storyboard++;
   } else if (kind === 'storyboard') {
     const row = (f.storyboard || []).find(function (x) { return String(x.label) === String(key); });
     if (row) { row.dur = r.shot.dur || row.dur; row.combined = r.shot.combined; row.sound = r.shot.sound || ''; row.edited = false; }
@@ -1260,22 +1315,24 @@ function flow7RegenerateItem(kind, key) {
     msg = '依据' + m.basisLabel + '生成「' + m.title + '」吗？只填入这一条，其他条目不变。';
   }
   if (!window.confirm(msg)) return;
-  f.busy = 'regen-item:' + kind + ':' + m.key;
+  f.busy = 'regen-item:' + kind + ':' + m.key; f.busyStage = m.stage;
   f.busyText = '正在依据当前上游重新生成「' + m.title + '」…（只替换这一条，其他条目不动）';
-  f.error = '';
+  f.error = ''; f.errorStage = '';
   renderAll();
   const data = flow7GenerateData(m.stage, f, p);
   data.target = m.target;
   flow7CallGenerate(m.stage, data).then(function (res) {
-    f.busy = ''; f.busyText = '';
+    f.busy = ''; f.busyStage = ''; f.busyText = '';
     if (!res || !res.ok) {
       f.error = '重新生成「' + m.title + '」失败：' + ((res && res.error) || '未知错误');
+      f.errorStage = m.stage;
       toast(f.error, 'warn');
       renderAll();
       return;
     }
     if (!flow7SingleResultValid(kind, res.result)) {
       f.error = '重新生成「' + m.title + '」返回了非单条结果：请完全退出并重新打开 DSH 加载新版插件后端后再试（原内容未改动）';
+      f.errorStage = m.stage;
       toast('返回结果格式不符，原内容未改动；请重启 DSH 后重试', 'warn');
       renderAll();
       return;
@@ -1284,16 +1341,18 @@ function flow7RegenerateItem(kind, key) {
     flow7WriteToDisk(m.stage, true).then(function (wr) {
       if (!wr.ok) {
         f.error = '新提示词已生成，但' + flow7SaveFailText(m.stage, wr);
+        f.errorStage = m.stage;
         toast('新内容已生成，但写入项目文件夹失败', 'warn');
       } else {
-        f.error = '';
+        f.error = ''; f.errorStage = '';
         toast('已重新生成「' + m.title + '」，其他条目未改动', 'spark');
       }
       renderAll();
     });
   }).catch(function (err) {
-    f.busy = ''; f.busyText = '';
+    f.busy = ''; f.busyStage = ''; f.busyText = '';
     f.error = '重新生成「' + m.title + '」请求失败：' + String(err && err.message || err);
+    f.errorStage = m.stage;
     toast(f.error, 'warn');
     renderAll();
   });
@@ -1301,8 +1360,8 @@ function flow7RegenerateItem(kind, key) {
 function flow7Regenerate(stage) {
   const f = flow7State();
   if (!f || f.busy) return;
-  const hasExisting = stage === 'char' ? (f.charPrompts.length > 0 || !!f.globalStyle)
-    : stage === 'storyboard' ? f.storyboard.length > 0
+  const hasExisting = stage === 'char' ? (f.charPrompts.length > 0)
+    : stage === 'storyboard' ? (f.storyboard.length > 0 || !!String(f.globalStyle || '').trim())
     : stage === 'keyframe' ? f.keyframes.length > 0
     : stage === 'shot' ? f.shotPrompts.length > 0
     : stage === 'sound' ? (!!f.soundBgm || f.soundCues.length > 0) : false;
@@ -1320,35 +1379,38 @@ function flow7Regenerate(stage) {
 function flow7AutoGenerateNext(nextStage, f, p) {
   const specs = {
     char: {
-      busy: '剧本已定稿并保存，正在调用 DSH 模型生成角色提示词…（通常 10–60 秒）',
+      busy: '剧本已定稿并保存，正在调用模型生成角色提示词…（通常 10–60 秒）',
       errPrefix: '剧本已定稿，但生成角色提示词失败：', saveLabel: '角色提示词已生成，但保存失败：',
-      data: function () { return { scriptText: f.scriptText, aspect: f.aspect, globalStyle: f.globalStyle, projectName: p.name, rootDir: f.rootDir, charactersHint: f.characters }; }
+      data: function () { return { scriptText: f.scriptText, aspect: f.aspect, globalStyle: f.globalStyle, styleHint: f.styleHint || f.globalStyle || '', projectName: p.name, rootDir: f.rootDir, charactersHint: f.characters }; }
     },
     storyboard: {
-      busy: '角色已定稿并保存，正在调用 DSH 模型生成脚本…（通常 20–90 秒）',
+      busy: '角色已定稿并保存，正在调用模型生成脚本…（通常 20–90 秒）',
       errPrefix: '角色已定稿，但生成脚本失败：', saveLabel: '脚本已生成，但保存失败：',
-      data: function () { return { scriptText: f.scriptText, globalStyle: f.globalStyle, aspect: f.aspect, charPrompts: f.charPrompts, projectName: p.name, rootDir: f.rootDir, existingShots: f.storyboard }; }
+      data: function () { return { scriptText: f.scriptText, duration: flow7Duration(f), globalStyle: f.globalStyle, aspect: f.aspect, charPrompts: f.charPrompts, projectName: p.name, rootDir: f.rootDir, existingShots: f.storyboard }; }
     },
     keyframe: {
-      busy: '脚本已定稿并保存，正在调用 DSH 模型生成关键帧提示词…（通常 20–90 秒）',
+      busy: '脚本已定稿并保存，正在调用模型生成关键帧提示词…（通常 20–90 秒）',
       errPrefix: '脚本已定稿，但生成关键帧提示词失败：', saveLabel: '关键帧提示词已生成，但保存失败：',
       data: function () { return { scriptText: f.scriptText, globalStyle: f.globalStyle, aspect: f.aspect, charPrompts: f.charPrompts, shots: f.storyboard, projectName: p.name, rootDir: f.rootDir }; }
     },
     shot: {
-      busy: '关键帧提示词已定稿并保存，正在调用 DSH 模型生成各镜头分镜提示词…（通常 20–90 秒）',
+      busy: '关键帧提示词已定稿并保存，正在调用模型生成各镜头分镜提示词…（通常 20–90 秒）',
       errPrefix: '关键帧提示词已定稿，但生成分镜提示词失败：', saveLabel: '分镜提示词已生成，但保存失败：',
       data: function () { return { scriptText: f.scriptText, globalStyle: f.globalStyle, aspect: f.aspect, shots: f.storyboard, keyframes: f.keyframes, projectName: p.name, rootDir: f.rootDir }; }
     }
   };
   const spec = specs[nextStage];
   if (!spec) return Promise.resolve();
-  f.busyText = spec.busy; renderAll();
+  f.busyStage = nextStage; f.busyText = spec.busy; renderAll();
   return flow7CallGenerate(nextStage, spec.data()).then(function (r) {
     if (!r.ok) throw new Error(spec.errPrefix + r.error);
     flow7ApplyGenerated(nextStage, r.result, f, true);
     return flow7WriteToDisk(nextStage, true).then(function (wr2) {
       if (!wr2.ok) throw new Error(spec.saveLabel + (wr2.error || '未知错误'));
     });
+  }).catch(function (err) {
+    f.errorStage = nextStage;
+    throw err;
   });
 }
 function flow7Confirm(stage) {
@@ -1360,7 +1422,9 @@ function flow7Confirm(stage) {
   if (stage === 'keyframe' && (!f.keyframes.length || f.keyframes.some(function (k) { return !String(k.prompt || '').trim(); }))) { toast('请先生成并补全所有镜头关键帧提示词再定稿', 'info'); return; }
   if (stage === 'sound' && !String(f.soundBgm || '').trim() && !f.soundCues.length) { toast('还没有声音建议，请先生成或填写', 'info'); return; }
   if (stage === 'final' && !flow7FallbackFinalVideos(f, p).length) { toast('07.成品 文件夹里还没有成片视频，请先放入最终合成视频', 'info'); return; }
-  f.busy = 'confirm:' + stage; f.busyText = FLOW7_CONFIRM_BUSY[stage] || '正在保存定稿…'; f.error = '';
+  f.busy = 'confirm:' + stage;
+  f.busyStage = ({ script: 'char', char: 'storyboard', storyboard: 'keyframe', keyframe: 'shot' })[stage] || stage;
+  f.busyText = FLOW7_CONFIRM_BUSY[stage] || '正在保存定稿…'; f.error = ''; f.errorStage = stage;
   let skippedNext = '';
   renderAll();
   Promise.resolve().then(function () {
@@ -1375,7 +1439,7 @@ function flow7Confirm(stage) {
       return flow7AutoGenerateNext(nextStage, f, p);
     });
   }).then(function () {
-    f.busy = ''; f.busyText = ''; f.error = '';
+    f.busy = ''; f.busyStage = ''; f.busyText = ''; f.error = ''; f.errorStage = '';
     if (skippedNext) {
       toast(FLOW7_META[stage].name + '已定稿并保存；「' + FLOW7_META[skippedNext].name + '」已有内容，已保留未自动覆盖（可在「' + FLOW7_META[skippedNext].name + '」模块点「重新生成」手动更新）', 'checkCircle');
     } else {
@@ -1383,7 +1447,7 @@ function flow7Confirm(stage) {
     }
     renderAll();
   }).catch(function (err) {
-    f.busy = ''; f.busyText = '';
+    f.busy = ''; f.busyStage = ''; f.busyText = '';
     const msg = String(err && err.message || err);
     f.error = /保存|写入项目文件夹失败/.test(msg) ? msg : msg + '（可稍后在下一模块点「重新生成」重试）';
     toast('定稿未完成，请查看页面顶部提示', 'warn');
@@ -1411,10 +1475,10 @@ function flow7ConfirmShot(label, all) {
   if (!f || f.busy) return;
   if (all) {
     if (!f.shotPrompts.length || f.shotPrompts.some(function (it) { return !String(it.prompt || '').trim(); })) { toast('请先补全所有镜头的分镜提示词', 'info'); return; }
-    f.busy = 'confirm-all-shot'; f.busyText = '正在保存全部分镜提示词定稿…'; renderAll();
+    f.busy = 'confirm-all-shot'; f.busyStage = 'shot'; f.busyText = '正在保存全部分镜提示词定稿…'; renderAll();
     flow7WriteToDisk('shot', true).then(function (wr) {
-      f.busy = ''; f.busyText = '';
-      if (!wr.ok) { f.error = flow7SaveFailText('shot', wr); toast('保存失败：' + (wr.error || '未知错误'), 'warn'); renderAll(); return; }
+      f.busy = ''; f.busyStage = ''; f.busyText = '';
+      if (!wr.ok) { f.error = flow7SaveFailText('shot', wr); f.errorStage = 'shot'; toast('保存失败：' + (wr.error || '未知错误'), 'warn'); renderAll(); return; }
       f.shotPrompts.forEach(function (it) { f.shotDone[it.label] = true; });
       f.error = '';
       toast(FLOW7_CONFIRM_DONE.shot, 'checkCircle');
@@ -1424,10 +1488,10 @@ function flow7ConfirmShot(label, all) {
   }
   const it = (f.shotPrompts || []).find(function (x) { return String(x.label) === String(label); });
   if (!it || !String(it.prompt || '').trim()) { toast('该镜分镜提示词为空，请先补全', 'info'); return; }
-  f.busy = 'shot:' + label; f.busyText = '正在保存镜头 ' + label + ' 的分镜定稿…'; renderAll();
+  f.busy = 'shot:' + label; f.busyStage = 'shot'; f.busyText = '正在保存镜头 ' + label + ' 的分镜定稿…'; renderAll();
   flow7WriteToDisk('shot', true).then(function (wr) {
-    f.busy = ''; f.busyText = '';
-    if (!wr.ok) { f.error = flow7SaveFailText('shot', wr); toast('保存失败：' + (wr.error || '未知错误'), 'warn'); renderAll(); return; }
+    f.busy = ''; f.busyStage = ''; f.busyText = '';
+    if (!wr.ok) { f.error = flow7SaveFailText('shot', wr); f.errorStage = 'shot'; toast('保存失败：' + (wr.error || '未知错误'), 'warn'); renderAll(); return; }
     f.shotDone[label] = true;
     f.error = '';
     const pr = flow7ShotProgress(f);
@@ -1494,10 +1558,11 @@ function exportFlow7Snapshot() {
   const out = {};
   Object.keys(flow7ByProject).forEach(function (pid) {
     const f = flow7ByProject[pid];
-    if (!f || typeof f !== 'object') return;
+    if (!f || typeof f !== 'object' || !state.projects[pid]) return;
     out[pid] = {
       rootDir: f.rootDir || '',
       idea: f.idea || '',
+      duration: flow7Duration(f),
       scriptText: f.scriptText || '',
       globalStyle: f.globalStyle || '',
       aspect: f.aspect || '16:9',
@@ -1524,7 +1589,7 @@ const flow7Inbox = { rootDir: '', open: false, filter: 'all', items: [], busy: f
 const flow7UndoBatches = {};
 let flow7UndoSeq = 0;
 let flow7PickerTarget = null;
-let flow7PasteTarget = null;
+let flow7ClickedPasteTarget = null;
 let flow7DirectUploads = 0;
 let flow7DragHideTimer = null;
 let flow7InboxLayer = null;
@@ -2484,8 +2549,27 @@ function flow7ZoneTargetFromEl(el) {
   };
 }
 
+function flow7ClearClickedPasteTarget() {
+  flow7ClickedPasteTarget = null;
+  Array.prototype.forEach.call(root.querySelectorAll('.f7-paste-clicked'), function (el) { el.classList.remove('f7-paste-clicked'); });
+}
+
 function flow7BindMediaEvents() {
   root.__vsCleanups = root.__vsCleanups || [];
+  root.addEventListener('pointerdown', function (e) {
+    if (root.__vsDestroyed) return;
+    const t = e.target;
+    const inDrawer = t && t.closest && t.closest('#f7-inbox-layer');
+    const zone = !inDrawer && t && t.closest ? t.closest('[data-drop-type]') : null;
+    if (zone && root.contains(zone)) {
+      flow7ClearClickedPasteTarget();
+      const st = flow7State();
+      flow7ClickedPasteTarget = Object.assign(flow7ZoneTargetFromEl(zone), { rootDir: st && st.rootDir });
+      zone.classList.add('f7-paste-clicked');
+    } else if (!inDrawer) {
+      flow7ClearClickedPasteTarget();
+    }
+  });
   root.addEventListener('dragstart', function (e) {
     const dragEl = e.target && e.target.closest ? e.target.closest('[data-inbox-drag]') : null;
     if (dragEl && e.dataTransfer) {
@@ -2603,10 +2687,12 @@ function flow7BindMediaEvents() {
     const inWorkbench = root.contains(e.target) || path.indexOf(root) >= 0 || (!!host && path.indexOf(host) >= 0);
     const activeEl = root.querySelector(':focus');
     const isEditable = activeEl && /^(TEXTAREA|INPUT|SELECT)$/.test(activeEl.tagName);
+    const pasteState = flow7State();
+    if (!pasteState || !pasteState.rootDir) return;
     let target = null;
-    if (flow7PasteTarget && flow7PasteTarget.rootDir === flow7State().rootDir) {
-      target = flow7PasteTarget;
-      flow7PasteTarget = null;
+    if (flow7ClickedPasteTarget && flow7ClickedPasteTarget.rootDir === pasteState.rootDir) {
+      target = flow7ClickedPasteTarget;
+      flow7ClearClickedPasteTarget();
     } else if (activeEl && activeEl.closest) {
       const zone = activeEl.closest('[data-drop-type]');
       if (zone) target = flow7ZoneTargetFromEl(zone);
@@ -2701,11 +2787,6 @@ function flow7BindMediaEvents() {
     if (act === 'f7-pick-media') {
       e.preventDefault();
       flow7OpenFilePicker({ targetType: btn.getAttribute('data-target-type') || '', targetKey: btn.getAttribute('data-target-key') || '', slot: btn.getAttribute('data-slot') || '' });
-    } else if (act === 'f7-paste-media') {
-      e.preventDefault();
-      const t = { targetType: btn.getAttribute('data-target-type') || '', targetKey: btn.getAttribute('data-target-key') || '', slot: btn.getAttribute('data-slot') || '', rootDir: f.rootDir };
-      flow7PasteTarget = t;
-      toast('已锁定粘贴目标：' + flow7TargetLabelText(t) + ' —— 现在按 Ctrl+V 粘贴剪贴板里的图片/文件', 'info');
     } else if (act === 'f7-inbox-open') {
       e.preventDefault();
       if (flow7Inbox.open && btn.hasAttribute('aria-expanded')) flow7OpenInbox(false);
@@ -2752,9 +2833,34 @@ function flow7BindMediaEvents() {
       }
     } else if (act === 'f7-unbind-media') {
       e.preventDefault();
-      flow7MediaUpdate({ action: 'unbind', itemId: btn.getAttribute('data-media-id') }).then(function () {
-        renderAll(); toast('已解除绑定，文件仍保留在项目目录中', 'info');
-      }).catch(function (err) { toast('解除绑定失败：' + (err.message || err), 'warn'); });
+      e.stopPropagation();
+      const id = btn.getAttribute('data-media-id') || '';
+      if (!id) return;
+      const mb = f.mediaBindings && Array.isArray(f.mediaBindings.items) ? f.mediaBindings : null;
+      const rec = mb ? mb.items.find(function (x) { return x.id === id; }) : null;
+      const prevItems = mb ? mb.items.slice() : null;
+      const prevSelected = mb && mb.selected ? Object.assign({}, mb.selected) : {};
+      const rel = rec && rec.rel;
+      if (mb) {
+        mb.items = mb.items.filter(function (x) { return x.id !== id; });
+        Object.keys(mb.selected || {}).forEach(function (k) { if (mb.selected[k] === id) delete mb.selected[k]; });
+      }
+      if (rel) {
+        ['charImages', 'keyframeImages', 'shotVideos'].forEach(function (pool) {
+          if (Array.isArray(f[pool])) f[pool] = f[pool].filter(function (x) { return x.rel !== rel; });
+        });
+      }
+      renderAll();
+      flow7MediaUpdate({ action: 'unbind', itemId: id }).then(function (res) {
+        if (flow7Inbox.open) flow7RenderInbox();
+        flow7RenderInboxBadge();
+        renderAll();
+        toast(res && res.movedToInbox ? '已解除绑定并移入「素材收件箱」（文件未删除）' : '已解除绑定', 'checkCircle');
+      }).catch(function (err) {
+        if (mb && prevItems) { mb.items = prevItems; mb.selected = prevSelected; }
+        flow7LoadDisk({ force: true });
+        toast('解除绑定失败：' + (err.message || err), 'warn');
+      });
     } else if (act === 'f7-select-media') {
       e.preventDefault();
       flow7MediaUpdate({
@@ -2820,6 +2926,25 @@ function flow7BindMediaEvents() {
 flow7BindMediaEvents();
 
 // ---------------- Event listeners (attached once per boot) ----------------
+function flow7SyncDurationControls(dur, sourceEl) {
+  const pct = (((dur - FLOW7_MIN_DURATION) / (FLOW7_MAX_DURATION - FLOW7_MIN_DURATION)) * 100).toFixed(2) + '%';
+  root.querySelectorAll('[data-f7="duration"]').forEach(function (r) {
+    if (r !== sourceEl) r.value = String(dur);
+    r.style.setProperty('--f7-dur-pct', pct);
+  });
+  root.querySelectorAll('[data-f7="durationInput"]').forEach(function (n) {
+    if (n !== sourceEl) n.value = String(dur);
+  });
+}
+root.addEventListener('change', function (e) {
+  const el = e.target;
+  if (!el || !el.getAttribute || el.getAttribute('data-f7') !== 'durationInput') return;
+  const f = flow7State();
+  if (!f) return;
+  f.duration = flow7NormDuration(el.value);
+  el.value = String(f.duration);
+  flow7SyncDurationControls(f.duration, el);
+});
 root.addEventListener('input', function (e) {
   const el = e.target;
   if (!el || !el.getAttribute) return;
@@ -2829,17 +2954,48 @@ root.addEventListener('input', function (e) {
   if (!f || f.busy) return;
   const key = el.getAttribute('data-f7-key') || '';
   if (fld === 'idea') { f.idea = el.value; return; }
+  if (fld === 'duration') {
+    const dur = flow7NormDuration(el.value);
+    f.duration = dur;
+    flow7SyncDurationControls(dur, el);
+    if (bridge && typeof bridge.onChange === 'function') bridge.onChange();
+    return;
+  }
+  if (fld === 'durationInput') {
+    const raw = String(el.value).trim();
+    if (raw !== '') {
+      const n = Number(raw);
+      if (Number.isFinite(n)) {
+        const dur = flow7NormDuration(n);
+        f.duration = dur;
+        flow7SyncDurationControls(dur, el);
+        if (bridge && typeof bridge.onChange === 'function') bridge.onChange();
+      }
+    }
+    return;
+  }
   if (fld === 'scriptText') {
     if (f.done.script) return;
     f.scriptText = el.value; f.ver.script++; flow7ScheduleSave('script'); flow7ScheduleChromeRefresh(); return;
   }
   if (fld === 'globalStyle') {
-    if (f.done.char) return;
-    f.globalStyle = el.value; f.ver.char++; flow7ScheduleSave('char'); flow7ScheduleChromeRefresh(); return;
+    if (f.done.storyboard) return;
+    f.globalStyle = el.value; f.ver.storyboard++; flow7ScheduleSave('storyboard'); flow7ScheduleChromeRefresh(); return;
   }
   if (fld === 'aspect') {
-    if (f.done.char) return;
-    f.aspect = el.value; f.ver.char++; flow7ScheduleSave('char'); flow7ScheduleChromeRefresh(); return;
+    if (f.done.storyboard) return;
+    f.aspect = el.value;
+    f.globalStyle = flow7SyncGlobalStyleAspect(f.globalStyle, f.aspect);
+    const gsTa = root.querySelector('[data-f7="globalStyle"]');
+    if (gsTa) gsTa.value = f.globalStyle;
+    (f.storyboard || []).forEach(function (row) {
+      const next = flow7SyncRowAspect(row.combined, f.aspect);
+      if (next === row.combined) return;
+      row.combined = next;
+      const ta = root.querySelector('[data-f7="sbCombined"][data-f7-key="' + String(row.label).replace(/"/g, '') + '"]');
+      if (ta) ta.value = next;
+    });
+    f.ver.storyboard++; flow7ScheduleSave('storyboard'); flow7ScheduleChromeRefresh(); return;
   }
   if (fld === 'charPrompt') {
     if (f.done.char) return;
@@ -2918,7 +3074,7 @@ root.addEventListener('click', function (e) {
   if (act === 'f7-unlock-shot') { e.preventDefault(); flow7UnlockShot(btn.getAttribute('data-f7-label')); return; }
   if (act === 'f7-refresh-disk') { e.preventDefault(); flow7LoadDisk({ force: true }); return; }
   if (act === 'f7-reset') { e.preventDefault(); flow7Reset(); return; }
-  if (act === 'f7-dismiss-error') { e.preventDefault(); f.error = ''; renderAll(); return; }
+  if (act === 'f7-dismiss-error') { e.preventDefault(); f.error = ''; f.errorStage = ''; renderAll(); return; }
   if (act === 'f7-play-video') {
     e.preventDefault();
     const url = btn.getAttribute('data-f7-url') || '';
