@@ -20,7 +20,7 @@ export const VID_EXT = new Set(['.mp4', '.mov', '.webm', '.m4v', '.mkv']);
 export const AUD_EXT = new Set(['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac']);
 export const DOC_EXT = new Set(['.md', '.markdown', '.txt']);
 
-const SKIP_DIRS = new Set(['node_modules', '.git', '.svn', '__macosx', '@eadir', '.idea', '.vscode', '.thumbs', 'thumbnails']);
+const SKIP_DIRS = new Set(['node_modules', '.git', '.svn', '__macosx', '@eadir', '.idea', '.vscode', '.thumbs', 'thumbnails', '素材收件箱']);
 const MAX_SCAN_FILES = 12000;
 const MAX_DEPTH = 4;
 const FLOW7_MODULE_DIRS = ['01.剧本', '02.角色', '03.脚本', '04.关键帧', '05.分镜', '06.声音', '07.成品'];

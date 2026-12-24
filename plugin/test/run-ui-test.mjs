@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import zlib from 'node:zlib';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -55,8 +56,10 @@ const legacyMdName = '圣诞短剧_剧本与分镜脚本.md';
 const legacyMdFixturePath = path.join(fixtureRoot, '01.剧本', legacyMdName);
 linkOrCopy(path.join(REAL_XMAS_DIR, '01.剧本', legacyMdName), legacyMdFixturePath);
 const legacyMdOriginal = fs.readFileSync(legacyMdFixturePath, 'utf8');
-for (const f of fs.readdirSync(path.join(REAL_XMAS_DIR, '02.角色'))) linkOrCopy(path.join(REAL_XMAS_DIR, '02.角色', f), path.join(fixtureRoot, '02.角色', f));
-for (const f of fs.readdirSync(path.join(REAL_XMAS_DIR, '05.分镜'))) linkOrCopy(path.join(REAL_XMAS_DIR, '05.分镜', f), path.join(fixtureRoot, '05.分镜', f));
+// Link ONLY media/non-fixed files: plugin-managed fixed .md files in the real project must NOT leak into
+// the fresh test fixture (otherwise "downstream already has content, never auto-overwrite" skips mock generation).
+for (const f of fs.readdirSync(path.join(REAL_XMAS_DIR, '02.角色'))) { if (!/\.md$/i.test(f)) linkOrCopy(path.join(REAL_XMAS_DIR, '02.角色', f), path.join(fixtureRoot, '02.角色', f)); }
+for (const f of fs.readdirSync(path.join(REAL_XMAS_DIR, '05.分镜'))) { if (!/\.md$/i.test(f)) linkOrCopy(path.join(REAL_XMAS_DIR, '05.分镜', f), path.join(fixtureRoot, '05.分镜', f)); }
 for (const f of fs.readdirSync(path.join(REAL_XMAS_DIR, '07.成品'))) linkOrCopy(path.join(REAL_XMAS_DIR, '07.成品', f), path.join(fixtureRoot, '07.成品', f));
 
 // Snapshot real folder state to prove tests never touch it.
@@ -82,9 +85,23 @@ const realFolderBefore = JSON.stringify(dirSnapshot(REAL_XMAS_DIR));
 // ---------------------------------------------------------------------------
 // Deterministic mock LLM (only the ctx.llm.stream boundary is mocked)
 // ---------------------------------------------------------------------------
-const mock = { calls: [], delayMs: 0, failStages: new Set() };
-function mockPayload(stage, callNo) {
+const mock = { calls: [], delayMs: 0, failStages: new Set(), badJsonCount: 0 };
+function mockPayload(stage, callNo, singleKind, userText) {
   const v = 'v' + callNo;
+  if (singleKind) {
+    const keyMatch = /角色 key="([^"]+)"/.exec(userText || '');
+    const labelMatch = /镜头 label="([^"]+)"/.exec(userText || '');
+    const sKey = keyMatch ? keyMatch[1] : 'A';
+    const sLabel = labelMatch ? labelMatch[1] : '1';
+    if (singleKind === 'char') return { key: sKey, name: '角色' + sKey, prompt: 'MOCK-' + v + ' 单条角色重生成：角色' + sKey + ' 银白发饰限定造型，全身纯色背景（依据当前剧本）' };
+    if (singleKind === 'charGlobal') return { globalStyle: 'MOCK-' + v + ' 单条重生成全局风格：清透暖调胶片质感，画幅保持一致' };
+    if (singleKind === 'storyboard') return { dur: '7', combined: '景别与运镜：MOCK-' + v + ' 单镜重生成近景横移\n画面与角色动作：角色C单条重生成转身抛礼盒（镜头' + sLabel + '）\n转场：光影叠化', sound: 'MOCK-' + v + ' 单镜重生成八音盒音效' };
+    if (singleKind === 'keyframe') return { prompt: 'MOCK-' + v + ' 单条关键帧重生成：镜头' + sLabel + ' 首帧逆光特写，角色C转身，胶片颗粒', lastPrompt: 'MOCK-' + v + ' 单条配套尾帧：镜头' + sLabel + ' 角色C转身完成面向镜头停稳，同机位逆光' };
+    if (singleKind === 'keyframeLast') return { lastPrompt: 'MOCK-' + v + ' 单条尾帧重生成：镜头' + sLabel + ' 礼盒落桌停稳、角色C双手收回身侧，构图与首帧连续' };
+    if (singleKind === 'shot') return { prompt: 'MOCK-' + v + ' 单条分镜重生成：镜头' + sLabel + ' 镜头横移6秒，角色C抛礼盒慢动作，首尾帧衔接' };
+    if (singleKind === 'soundBgm') return { bgm: 'MOCK-' + v + ' 单条重生成整体BGM：温暖弦乐与钢琴 96BPM，结尾渐弱' };
+    if (singleKind === 'soundCue') return { sfx: 'MOCK-' + v + ' 镜头' + sLabel + ' 单条重生成音效：丝带撕裂与铜铃轻响' };
+  }
   if (stage === 'script') {
     return {
       scriptText: '【MOCK-' + v + '】四位少女在奶油色老公寓里开启圣诞送礼派对。' + '镜头推进，彩带飞舞，暖黄逆光与青灰阴影交织，全片无对白。'.repeat(12),
@@ -115,7 +132,7 @@ function mockPayload(stage, callNo) {
     };
   }
   if (stage === 'keyframe') {
-    return { items: [1, 2, 3].map((i) => ({ label: String(i), prompt: 'MOCK-' + v + ' 关键帧' + i + ' 首帧：奶油色客厅暖黄逆光，角色A抱着红色礼盒，中景' })) };
+    return { items: [1, 2, 3].map((i) => ({ label: String(i), prompt: 'MOCK-' + v + ' 关键帧' + i + ' 首帧：奶油色客厅暖黄逆光，角色A抱着红色礼盒，中景', lastPrompt: 'MOCK-' + v + ' 关键帧' + i + ' 尾帧：红色礼盒落桌停稳，角色A双手收回身侧，同机位中景暖黄逆光' })) };
   }
   if (stage === 'shot') {
     return { items: [1, 2, 3].map((i) => ({ label: String(i), prompt: 'MOCK-' + v + ' 分镜' + i + ' 视频提示词：镜头缓慢前推，角色A抱礼盒冲进画面，5秒，结尾彩带遮挡转场' })) };
@@ -129,10 +146,14 @@ const mockLlm = {
   stream(opts) {
     const stage = ['script', 'char', 'storyboard', 'keyframe', 'shot', 'sound'].find((s) => String(opts.system || '').includes('[flow7-stage:' + s + ']'));
     const userText = (opts.messages && opts.messages[0] && opts.messages[0].content && opts.messages[0].content[0] && opts.messages[0].content[0].text) || '';
-    const rec = { stage, provider: opts.provider, model: opts.model, maxTokens: opts.maxTokens, sessionId: opts.sessionId, system: opts.system || '', user: userText, hasSignal: !!opts.signal };
+    const singleMatch = /\[flow7-single:([a-zA-Z]+)\]/.exec(String(opts.system || ''));
+    const singleKind = singleMatch ? singleMatch[1] : '';
+    const rec = { stage, singleKind, provider: opts.provider, model: opts.model, reasoningEffort: opts.reasoningEffort || '', maxTokens: opts.maxTokens, sessionId: opts.sessionId, system: opts.system || '', user: userText, hasSignal: !!opts.signal };
     mock.calls.push(rec);
     const callNo = mock.calls.length;
     const fail = mock.failStages.has(stage);
+    const badJson = mock.badJsonCount > 0;
+    if (badJson) mock.badJsonCount--;
     const delay = mock.delayMs;
     return (async function* () {
       if (delay) await new Promise((r) => setTimeout(r, delay));
@@ -140,7 +161,8 @@ const mockLlm = {
         yield { type: 'finish', reason: { kind: 'error', failure: { message: 'mock 模型服务不可用', code: 'MOCK_FAIL' } } };
         return;
       }
-      const text = '```json\n' + JSON.stringify(mockPayload(stage, callNo)) + '\n```';
+      const payload = badJson ? (stage === 'char' ? { prompt: '' } : { prompt: '' }) : mockPayload(stage, callNo, singleKind, userText);
+      const text = badJson ? '这不是 JSON 输出' : ('```json\n' + JSON.stringify(payload) + '\n```');
       const step = Math.max(40, Math.ceil(text.length / 3));
       for (let i = 0; i < text.length; i += step) yield { type: 'text-delta', text: text.slice(i, i + step) };
       yield { type: 'finish', reason: { kind: 'stop' } };
@@ -149,8 +171,27 @@ const mockLlm = {
 };
 function mockCallsOf(stage) { return mock.calls.filter((c) => c.stage === stage); }
 
+// Mirror DSH modelController.catalog() shape (provider groups + default selection).
+const mockModelCatalog = {
+  default: { provider: 'mock-provider', model: 'mock-model' },
+  routableProviders: ['mock-provider', 'other-provider'],
+  groups: [
+    {
+      id: 'mock-provider', name: 'Mock 默认提供方',
+      models: [
+        { id: 'mock-model', name: 'Mock 默认模型' },
+        { id: 'mock-alt', name: 'Mock 备选模型', description: '备选', reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'high' } }
+      ]
+    },
+    { id: 'other-provider', name: '另一家提供方', models: [{ id: 'm2-flash', name: 'M2 Flash' }] }
+  ],
+  failures: []
+};
+const mockModelController = { async catalog() { return JSON.parse(JSON.stringify(mockModelCatalog)); } };
+
 const apiHandler = createHandler({
   getLlm: () => mockLlm,
+  getModelController: () => mockModelController,
   getModelSelection: () => ({ provider: 'mock-provider', model: 'mock-model' }),
   flow7RootResolver: (root) => (root === REAL_XMAS_DIR ? fixtureRoot : root)
 });
@@ -235,12 +276,152 @@ console.log('\n[0] Node-level flow7 unit & API checks');
   check('GET /api/flow7/disk (mapped to fixture) returns ok, 10 shot videos, 4 char images, 1 final', diskJson.ok === true && diskJson.media.shotVideos.length === 10 && diskJson.media.charImages.length === 4 && diskJson.media.finalVideos.length === 1 && diskJson.text.storyboardShots.length === 10, JSON.stringify({ ok: diskJson.ok, sv: diskJson.media && diskJson.media.shotVideos && diskJson.media.shotVideos.length }));
   const badStage = await fetch(base + '/video-workbench/api/flow7/generate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ stage: 'evil' }) });
   check('POST /api/flow7/generate rejects unknown stage with 400 JSON', badStage.status === 400 && (await badStage.json()).ok === false);
+  // Single-item prompt normalization & generation boundary checks
+  const nsChar = flow7.normalizeSingleStageResult('char', { key: 'WRONG', name: '模型乱写的名字', prompt: '红裙全身照' }, { kind: 'char', key: 'A', name: '角色A' });
+  let nsThrew = false; try { flow7.normalizeSingleStageResult('keyframe', { prompt: '' }, { kind: 'keyframe', label: '2' }); } catch (e) { nsThrew = true; }
+  let nsMismatch = false; try { flow7.normalizeSingleStageResult('char', { prompt: 'x' }, { kind: 'shot', label: '1' }); } catch (e) { nsMismatch = true; }
+  check('normalizeSingleStageResult forces target key/label, rejects empty prompt & mismatched target kind', nsChar.item.key === 'A' && nsChar.item.prompt === '红裙全身照' && nsThrew && nsMismatch, JSON.stringify(nsChar));
+  mock.calls.length = 0; mock.badJsonCount = 1;
+  const singleHttp = await fetch(base + '/video-workbench/api/flow7/generate', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ stage: 'char', data: { scriptText: '已定稿剧本正文：少女拆礼盒', aspect: '16:9', globalStyle: '日系手绘', target: { kind: 'char', key: 'B', name: '角色B' } } })
+  });
+  const singleHttpJson = await singleHttp.json();
+  check('POST /api/flow7/generate with data.target retries bad output once and returns ONLY the single target item from real upstream basis',
+    singleHttp.status === 200 && singleHttpJson.ok === true && singleHttpJson.result.item && singleHttpJson.result.item.key === 'B' && !singleHttpJson.result.items &&
+    mock.calls.length === 2 && mock.calls.every((c) => c.singleKind === 'char' && c.user.includes('已定稿剧本正文：少女拆礼盒')) && /本次单项重生成目标/.test(mock.calls[0].user),
+    JSON.stringify({ status: singleHttp.status, result: singleHttpJson.result, calls: mock.calls.length }));
+  mock.badJsonCount = 2;
+  const singleBad = await fetch(base + '/video-workbench/api/flow7/generate', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ stage: 'shot', data: { scriptText: '剧本', shots: [{ label: '3', dur: '5', combined: '中景' }], keyframes: [{ label: '3', prompt: '首帧' }], target: { kind: 'shot', label: '3' } } })
+  });
+  const singleBadJson = await singleBad.json();
+  mock.badJsonCount = 0;
+  check('POST /api/flow7/generate single-item malformed outputs twice → clean 502 without partial result', singleBad.status === 502 && singleBadJson.ok === false && /格式校验/.test(singleBadJson.error || ''), JSON.stringify({ status: singleBad.status, error: singleBadJson.error }));
+  mock.calls.length = 0;
+  // Curated stage prompt packs + keyframe first/last + auto shot reference hints
+  {
+    const kfPayload = { items: [{ label: '1', prompt: '首帧静态画面A', lastPrompt: '尾帧静态画面B' }, { label: '2', prompt: '只有首帧C' }] };
+    const kfSer = flow7.serializeStageContent('keyframe', kfPayload);
+    const kfPar = flow7.parseStageContent('keyframe', kfSer);
+    const kfLegacySer = flow7.serializeStageContent('keyframe', { items: [{ label: '3', prompt: '旧版无小标题首帧' }] });
+    const kfLegacyPar = flow7.parseStageContent('keyframe', kfLegacySer);
+    check('keyframe markdown round-trips 首/尾帧 prompts via ### subsections and stays compatible with legacy format',
+      kfPar.items[0].prompt === '首帧静态画面A' && kfPar.items[0].lastPrompt === '尾帧静态画面B' && kfPar.items[1].lastPrompt === '' &&
+      kfSer.includes('### 首帧提示词') && kfSer.includes('### 尾帧提示词') && !kfLegacySer.includes('###') &&
+      kfLegacyPar.items[0].prompt === '旧版无小标题首帧' && kfLegacyPar.items[0].lastPrompt === '', JSON.stringify(kfPar.items[0]));
+    let lastThrew = false;
+    try { flow7.normalizeSingleStageResult('keyframeLast', { lastPrompt: '' }, { kind: 'keyframeLast', label: '2' }); } catch (e) { lastThrew = true; }
+    const okKf = flow7.normalizeStageResult('keyframe', { items: [{ label: '1', prompt: '首帧' }] });
+    check('normalizeStageResult keeps first prompt required and tail optional; keyframeLast requires non-empty lastPrompt', lastThrew && okKf.items[0].prompt === '首帧' && okKf.items[0].lastPrompt === '');
+
+    mock.calls.length = 0;
+    const flHttp = await fetch(base + '/video-workbench/api/flow7/generate', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        stage: 'keyframe',
+        data: {
+          scriptText: '剧本：少女拆礼物', aspect: '16:9', globalStyle: '暖黄胶片',
+          charPrompts: [{ key: 'A', name: '角色A', prompt: '高马尾少女' }], shots: [{ label: '1', dur: '5', combined: '景别与运镜：中景固定\n画面与角色动作：角色A拆礼盒\n转场：硬切' }]
+        }
+      })
+    });
+    const flJson = await flHttp.json();
+    check('POST generate keyframe injects keyframe-image pack (首尾成对) without any model/mode selector requirement',
+      flHttp.status === 200 && flJson.ok === true && flJson.promptMeta && Array.isArray(flJson.promptMeta.files) && flJson.promptMeta.files.join(',') === 'keyframe-image.md' &&
+      flJson.result.items[0].prompt && flJson.result.items[0].lastPrompt && mock.calls.length === 1 &&
+      mock.calls[0].system.includes('内置专业技能规则') && mock.calls[0].system.includes('首尾成对') && !mock.calls[0].system.includes('[flow7-prefs:'),
+      JSON.stringify({ status: flHttp.status, calls: mock.calls.length, meta: flJson.promptMeta }));
+
+    mock.calls.length = 0;
+    const autoShotHttp = await fetch(base + '/video-workbench/api/flow7/generate', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        stage: 'shot',
+        data: {
+          scriptText: '剧本', shots: [{ label: '1', dur: '5', combined: '景别与运镜：中景' }, { label: '2', dur: '5', combined: '景别与运镜：近景' }, { label: '3', dur: '5', combined: '景别与运镜：全景' }, { label: '4', dur: '5', combined: '景别与运镜：特写' }],
+          keyframes: [{ label: '1', prompt: '首帧1' }],
+          shotRefs: [
+            { label: '1', hasFirst: true, hasLast: true, refCount: 0 },
+            { label: '2', hasFirst: true, hasLast: false, refCount: 0 },
+            { label: '3', hasFirst: false, hasLast: false, refCount: 2 },
+            { label: '4', hasFirst: false, hasLast: false, refCount: 0 }
+          ]
+        }
+      })
+    });
+    const autoShotJson = await autoShotHttp.json();
+    check('shot generation auto-adapts per-shot writing case from slot shotRefs (no manual mode selector)',
+      autoShotJson.ok === true && mock.calls.length === 1 &&
+      mock.calls[0].system.includes('@图片1作为首帧') && mock.calls[0].system.includes('不响应') &&
+      mock.calls[0].user.includes('各镜头槽位参考图实况') &&
+      mock.calls[0].user.includes('镜头 1：已导入首帧图与尾帧图') && mock.calls[0].user.includes('镜头 2：已导入首帧图，无其他参考图') &&
+      mock.calls[0].user.includes('镜头 3：未导入首帧图，但有 2 张参考候选图') && mock.calls[0].user.includes('镜头 4：未导入任何参考图'),
+      JSON.stringify({ calls: mock.calls.length, userTail: mock.calls[0] && mock.calls[0].user.slice(-420) }));
+
+    // Sound pack injection check
+    mock.calls.length = 0;
+    const sndHttp = await fetch(base + '/video-workbench/api/flow7/generate', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ stage: 'sound', data: { scriptText: '剧本：无对白温馨短片', shots: [{ label: '1', dur: '5', combined: '景别与运镜：中景', sound: '环境声' }] } })
+    });
+    const sndJson = await sndHttp.json();
+    check('sound generation injects sound-prompt pack (MiniMax 编配 + voice-gen 音效五要素 + BGM 时间线分离)',
+      sndHttp.status === 200 && sndJson.ok === true && sndJson.promptMeta.files.join(',') === 'sound-prompt.md' &&
+      mock.calls[0].system.includes('music-caption-rewriter') && mock.calls[0].system.includes('音效五要素') && mock.calls[0].system.includes('Global Metadata'));
+    mock.calls.length = 0;
+  }
   const badKey = await fetch(base + '/video-workbench/api/flow7/write', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ rootDir: fixtureRoot, fileKey: '../evil', content: 'x' }) });
   check('POST /api/flow7/write rejects non-whitelisted fileKey (../evil) with 400', badKey.status === 400 && (await badKey.json()).ok === false);
   const noFile = await fetch(base + '/video-workbench/api/flow7/write', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ rootDir: fixtureRoot, fileKey: 'final', content: 'x' }) });
   check('POST /api/flow7/write refuses to write to read-only final stage', noFile.status === 400);
   const missing = await fetch(base + '/video-workbench/api/flow7/disk?rootDir=' + encodeURIComponent('Z:\\no\\such\\flow7-folder'));
   check('GET /api/flow7/disk on missing folder returns clean 404 JSON', missing.status === 404 && (await missing.json()).ok === false);
+  // Model settings API: catalog from modelController, override validation, snapshot protection, restore default.
+  const getModelSettings = async () => (await fetch(base + '/video-workbench/api/model-settings')).json();
+  const postModelSettings = async (body) => {
+    const r = await fetch(base + '/video-workbench/api/model-settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: r.status, json: await r.json() };
+  };
+  const ms0 = await getModelSettings();
+  check('GET /api/model-settings returns DSH model catalog groups + default with null override initially',
+    ms0.ok === true && ms0.selected === null && ms0.groups.length === 2 && ms0.groups[0].models.length === 2 && ms0.defaultSelection.model === 'mock-model' && ms0.effectiveSelection.model === 'mock-model',
+    JSON.stringify({ groups: ms0.groups && ms0.groups.length, def: ms0.defaultSelection }));
+  const msMissingField = await postModelSettings({});
+  const msBadModel = await postModelSettings({ selection: { provider: 'mock-provider', model: 'not-in-catalog' } });
+  const stAfterBadMs = await getState();
+  check('POST /api/model-settings rejects missing field (400) and model outside DSH catalog (400) without saving',
+    msMissingField.status === 400 && msBadModel.status === 400 && !(stAfterBadMs && stAfterBadMs.modelSelection), 's=' + msMissingField.status + '/' + msBadModel.status);
+  const msCustom = await postModelSettings({ selection: { provider: 'mock-provider', model: 'mock-alt', reasoningEffort: 'low' } });
+  check('POST /api/model-settings saves a valid catalog model + reasoningEffort override',
+    msCustom.status === 200 && msCustom.json.selected && msCustom.json.selected.model === 'mock-alt' && msCustom.json.selected.reasoningEffort === 'low' && msCustom.json.effectiveSelection.model === 'mock-alt',
+    JSON.stringify(msCustom.json.selected));
+  mock.calls.length = 0;
+  const genCustom = await (await fetch(base + '/video-workbench/api/flow7/generate', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ stage: 'script', data: { idea: '插件指定模型测试' } })
+  })).json();
+  check('flow7 generate uses plugin-selected model and reasoningEffort (modelSource=plugin)',
+    genCustom.ok === true && genCustom.modelSource === 'plugin' && genCustom.model.provider === 'mock-provider' && genCustom.model.model === 'mock-alt' && mock.calls[0] && mock.calls[0].reasoningEffort === 'low',
+    JSON.stringify({ model: genCustom.model, src: genCustom.modelSource, eff: mock.calls[0] && mock.calls[0].reasoningEffort }));
+  // Workbench snapshot POST (omits modelSelection, or tries to spoof it) must not clobber server-managed override.
+  await fetch(base + '/video-workbench/api/state', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ version: 1, skin: 'paper', projects: {}, modelSelection: { provider: 'evil', model: 'evil' } }) });
+  const stAfterSnap = await getState();
+  check('POST /api/state snapshot preserves server-managed modelSelection and ignores spoofed client modelSelection',
+    stAfterSnap && stAfterSnap.skin === 'paper' && stAfterSnap.modelSelection && stAfterSnap.modelSelection.model === 'mock-alt', JSON.stringify(stAfterSnap && stAfterSnap.modelSelection));
+  const msBadEff = await postModelSettings({ selection: { provider: 'mock-provider', model: 'mock-alt', reasoningEffort: 'turbo' } });
+  const stAfterBadEff = await getState();
+  check('POST /api/model-settings rejects unsupported reasoningEffort with 400', msBadEff.status === 400 && stAfterBadEff.modelSelection.reasoningEffort === 'low');
+  const msClear = await postModelSettings({ selection: null });
+  const stAfterClearMs = await getState();
+  mock.calls.length = 0;
+  const genDefault = await (await fetch(base + '/video-workbench/api/flow7/generate', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ stage: 'script', data: { idea: '恢复默认模型测试' } })
+  })).json();
+  check('POST selection:null restores DSH default model for generation (modelSource=default)',
+    msClear.status === 200 && msClear.json.selected === null && !(stAfterClearMs && stAfterClearMs.modelSelection) && genDefault.ok === true && genDefault.modelSource === 'default' && mock.calls[0] && mock.calls[0].model === 'mock-model' && mock.calls[0].provider === 'mock-provider',
+    JSON.stringify({ selected: msClear.json.selected, model: genDefault.model, src: genDefault.modelSource }));
+  mock.calls.length = 0;
   // runFlow7Generate error paths
   let noLlmErr = null; try { await flow7.runFlow7Generate({ llm: null, selection: { provider: 'p', model: 'm' }, stage: 'script', data: { idea: 'x' } }); } catch (e) { noLlmErr = e; }
   check('runFlow7Generate without ctx.llm fails cleanly with 503 (no fake template fallback)', noLlmErr && noLlmErr.status === 503 && /llm/i.test(noLlmErr.message), noLlmErr && noLlmErr.message);
@@ -252,9 +433,175 @@ console.log('\n[0] Node-level flow7 unit & API checks');
   check('existing folder scanner still recognizes the 7-folder layout (10 shots / 4 chars / 1 output)', scanned.shots.length === 10 && scanned.chars.length === 4 && scanned.outputs.length === 1, JSON.stringify({ s: scanned.shots.length, c: scanned.chars.length, o: scanned.outputs.length }));
 }
 
+console.log('\n[0c] 第一期媒体导入 API：非覆盖复制、去重、白名单流、绑定与撤销安全');
+{
+  const mRoot = path.join(fixtureParent, 'media-api-project');
+  fs.mkdirSync(path.join(mRoot, '04.关键帧'), { recursive: true });
+  fs.mkdirSync(path.join(mRoot, '05.分镜'), { recursive: true });
+  const preexisting = Buffer.from('PRE-EXISTING-USER-KEYFRAME-BYTES');
+  fs.writeFileSync(path.join(mRoot, '04.关键帧', '镜头5-1-首帧.png'), preexisting);
+  const bufA = Buffer.from('IMPORTED-A-' + 'x'.repeat(200));
+  const bufB = Buffer.from('IMPORTED-B-' + 'y'.repeat(350));
+  const uploadRaw = async (buf, target, name) => {
+    const qs = new URLSearchParams(Object.assign({ rootDir: mRoot, name: name || 'random-export.png' }, target));
+    const r = await fetch(base + '/video-workbench/api/flow7/media/upload?' + qs.toString(), { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: buf });
+    return { status: r.status, json: await r.json() };
+  };
+  const postMediaJson = async (p, body) => {
+    const r = await fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: r.status, json: await r.json() };
+  };
+  const tKf = { targetType: 'keyframe', targetKey: '5-1', slot: 'first' };
+  const r1 = await uploadRaw(bufA, tKf);
+  const r2 = await uploadRaw(bufB, tKf, 'jimeng-other.png');
+  const rDup = await uploadRaw(bufA, tKf, 'duplicate-of-a.png');
+  const kfFiles = fs.readdirSync(path.join(mRoot, '04.关键帧')).filter((n) => !n.endsWith('.json')).sort();
+  check('upload copies new bytes without overwriting pre-existing canonical file; collisions get -v2/-v3 suffixes',
+    r1.status === 200 && r1.json.ok && r2.json.ok && r1.json.item.rel !== r2.json.item.rel && r1.json.item.targetKey === '5-1' && r1.json.item.slot === 'first' &&
+      /-v2\.png$/.test(r1.json.item.rel) && /-v3\.png$/.test(r2.json.item.rel) &&
+      fs.readFileSync(path.join(mRoot, '04.关键帧', '镜头5-1-首帧.png')).equals(preexisting) && fs.readFileSync(path.join(mRoot, r1.json.item.rel)).equals(bufA),
+    JSON.stringify({ rel1: r1.json.item && r1.json.item.rel, rel2: r2.json.item && r2.json.item.rel, files: kfFiles }));
+  check('byte-identical duplicate upload in same slot is deduplicated (no extra file or binding)',
+    rDup.json.ok === true && rDup.json.duplicate === true && rDup.json.item.id === r1.json.item.id && rDup.json.manifest.items.length === 2 && kfFiles.length === 3 && fs.readFileSync(path.join(mRoot, '04.关键帧', '镜头5-1-首帧.png')).equals(preexisting),
+    JSON.stringify({ dup: rDup.json.duplicate, items: rDup.json.manifest && rDup.json.manifest.items.length, files: kfFiles }));
+  const served = await fetch(base + r1.json.url, { headers: { range: 'bytes=0-7' } });
+  const servedBuf = Buffer.from(await served.arrayBuffer());
+  check('imported file is immediately playable via /folder-media Range stream', served.status === 206 && servedBuf.equals(bufA.subarray(0, 8)), JSON.stringify({ status: served.status, len: servedBuf.length }));
+
+  const outsideDir = path.join(fixtureParent, 'media-api-external-source');
+  fs.mkdirSync(outsideDir, { recursive: true });
+  const srcV1 = path.join(outsideDir, 'external-clip-a.mp4');
+  const srcV2 = path.join(outsideDir, 'external-clip-b.mp4');
+  const vA = Buffer.from('VIDEO-A-CONTENT-0123456789');
+  const vB = Buffer.from('VIDEO-B-CONTENT-9876543210-MORE');
+  fs.writeFileSync(srcV1, vA); fs.writeFileSync(srcV2, vB);
+  const srcStatBefore = fs.statSync(srcV1);
+  const imp = await postMediaJson('/video-workbench/api/flow7/media/import', {
+    rootDir: mRoot, items: [
+      { sourcePath: srcV1, targetType: 'shot', targetKey: '2', slot: 'video' },
+      { sourcePath: srcV2, targetType: 'shot', targetKey: '2', slot: 'video' },
+      { sourcePath: path.join(outsideDir, 'missing.mp4'), targetType: 'shot', targetKey: '2', slot: 'video' }
+    ]
+  });
+  const impManifest = imp.json.manifest || { items: [], selected: {} };
+  const shot2Items = impManifest.items.filter((i) => i.targetType === 'shot' && i.targetKey === '2');
+  check('import by local path copies source (source file & mtime untouched), first video auto-selected, second stays candidate, missing reported per item',
+    imp.status === 200 && imp.json.imported === 2 && imp.json.failed === 1 && shot2Items.length === 2 && impManifest.selected['shot:2:video'] === shot2Items[0].id &&
+    fs.existsSync(srcV1) && fs.readFileSync(srcV1).equals(vA) && fs.statSync(srcV1).mtimeMs === srcStatBefore.mtimeMs,
+    JSON.stringify({ imported: imp.json.imported, failed: imp.json.failed, selected: impManifest.selected['shot:2:video'], first: shot2Items[0] && shot2Items[0].id }));
+
+  const badType = await uploadRaw(Buffer.from('x'), { targetType: 'keyframe', targetKey: '5', slot: 'first' }, 'evil.mp4');
+  const badKey = await uploadRaw(Buffer.from('x'), { targetType: 'shot', targetKey: '../evil', slot: 'video' }, 'ok.mp4');
+  const badBind = await postMediaJson('/video-workbench/api/flow7/media/update', { rootDir: mRoot, action: 'bind', rel: '../outside.mp4', targetType: 'shot', targetKey: '2', slot: 'video' });
+  check('media endpoints reject wrong extension, path-traversal targetKey and traversal rel with clean 4xx JSON and no outside write',
+    badType.status === 400 && badKey.status === 400 && badBind.status >= 400 && badBind.status < 500 && !fs.existsSync(path.join(path.dirname(mRoot), 'evil.mp4')),
+    JSON.stringify({ t: badType.status, k: badKey.status, b: badBind.status }));
+
+  const unbindRes = await postMediaJson('/video-workbench/api/flow7/media/update', { rootDir: mRoot, action: 'unbind', itemId: r2.json.item.id });
+  const r2DiskPath = path.join(mRoot, r2.json.item.rel);
+  const unbindKeepsFile = fs.existsSync(r2DiskPath) && unbindRes.json.ok;
+  const moved = await postMediaJson('/video-workbench/api/flow7/media/update', { rootDir: mRoot, action: 'bind', rel: path.relative(mRoot, r2DiskPath).replace(/\\/g, '/'), targetType: 'keyframe', targetKey: '5-1', slot: 'ref', select: true });
+  const moveBack = await postMediaJson('/video-workbench/api/flow7/media/update', { rootDir: mRoot, action: 'move', itemId: moved.json.item && moved.json.item.id, targetType: 'keyframe', targetKey: '5-1', slot: 'last', select: true });
+  check('unbind never deletes disk file; bind existing disk file and move between slots work',
+    unbindKeepsFile && moved.json.ok && moveBack.json.ok && moveBack.json.item.slot === 'last' && !moveBack.json.manifest.selected['keyframe:5-1:ref'] && moveBack.json.manifest.selected['keyframe:5-1:last'] === moved.json.item.id);
+
+  const rMod = await uploadRaw(Buffer.from('FRESH-UNMODIFIED-TO-MODIFY'), tKf);
+  const rClean = await uploadRaw(Buffer.from('FRESH-UNMODIFIED-TO-CLEAN'), tKf);
+  const modPath = path.join(mRoot, rMod.json.item.rel);
+  fs.writeFileSync(modPath, Buffer.from('EXTERNALLY-MODIFIED-AFTER-IMPORT'));
+  const undoModified = await postMediaJson('/video-workbench/api/flow7/media/update', { rootDir: mRoot, action: 'undoImport', itemId: rMod.json.item.id });
+  const undoClean = await postMediaJson('/video-workbench/api/flow7/media/update', { rootDir: mRoot, action: 'undoImport', itemId: rClean.json.item.id });
+  const leftoverTmp = [];
+  for (const d of fs.readdirSync(mRoot)) {
+    try { fs.readdirSync(path.join(mRoot, d)).forEach((n) => { if (n.endsWith('.tmp')) leftoverTmp.push(d + '/' + n); }); } catch {}
+  }
+  check('undoImport deletes unmodified new copy but NEVER deletes a file modified externally; no temp files left behind',
+    undoModified.json.ok && undoModified.json.deletedCopy === false && fs.existsSync(modPath) && undoClean.json.ok && undoClean.json.deletedCopy === true && !fs.existsSync(path.join(mRoot, rClean.json.item.rel)) && leftoverTmp.length === 0,
+    JSON.stringify({ modifiedDeleted: undoModified.json.deletedCopy, cleanDeleted: undoClean.json.deletedCopy, leftoverTmp }));
+
+  const preExistingCopyBuf = Buffer.from('ALREADY-IN-FOLDER-IDENTICAL-BYTES');
+  fs.writeFileSync(path.join(mRoot, '04.关键帧', '镜头6-首帧.png'), preExistingCopyBuf);
+  const reuseUp = await uploadRaw(preExistingCopyBuf, { targetType: 'keyframe', targetKey: '6', slot: 'first' }, 'same-as-existing.png');
+  const undoReused = await postMediaJson('/video-workbench/api/flow7/media/update', { rootDir: mRoot, action: 'undoImport', itemId: reuseUp.json.item && reuseUp.json.item.id });
+  check('import matching pre-existing disk bytes reuses the file, and undoing that import removes only binding and NEVER deletes the pre-existing file',
+    reuseUp.json.ok && reuseUp.json.item.copiedNew !== true && undoReused.json.ok && undoReused.json.deletedCopy === false &&
+    fs.existsSync(path.join(mRoot, '04.关键帧', '镜头6-首帧.png')) && fs.readFileSync(path.join(mRoot, '04.关键帧', '镜头6-首帧.png')).equals(preExistingCopyBuf));
+
+  // Disk-backed 素材收件箱: stage to folder first -> assign moves file -> undo returns file to inbox
+  {
+    const { listFlow7Media } = await import(pathToFileURL(path.join(pluginDir, 'lib', 'flow7.js')).href);
+    const { scanProjectFolder } = await import(pathToFileURL(path.join(pluginDir, 'lib', 'folder-scan.js')).href);
+    const inboxUp = async (name, buf) => {
+      const qs = new URLSearchParams({ rootDir: mRoot, name });
+      const r = await fetch(base + '/video-workbench/api/flow7/media/inbox/upload?' + qs.toString(), { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: buf });
+      return { status: r.status, json: await r.json() };
+    };
+    const inboxDir = path.join(mRoot, '素材收件箱');
+    const b1 = Buffer.from('DISK-INBOX-IMAGE-A-' + 'a'.repeat(300));
+    const b2 = Buffer.from('DISK-INBOX-IMAGE-B-' + 'b'.repeat(200));
+    const up1 = await inboxUp('外部随手存图.png', b1);
+    const up1Dup = await inboxUp('同名不同字节也行.png', b1);
+    const up2 = await inboxUp('冲突名测试.png', b2);
+    const up3 = await inboxUp('冲突名测试.png', Buffer.from('CONFLICT-DIFFERENT-' + 'c'.repeat(210)));
+    check('收件箱上传立即把外部图片字节复制写入项目「素材收件箱」文件夹（保留原名、同字节去重、不同字节 -v2 不覆盖），且未动模块目录',
+      up1.status === 200 && up1.json.ok && up1.json.rel === '素材收件箱/外部随手存图.png' &&
+      up1Dup.json.duplicate === true && up1Dup.json.name === '外部随手存图.png' &&
+      up2.json.name === '冲突名测试.png' && up3.json.name === '冲突名测试-v2.png' &&
+      fs.readFileSync(path.join(inboxDir, '外部随手存图.png')).equals(b1) &&
+      !fs.existsSync(path.join(mRoot, '04.关键帧', '外部随手存图.png')),
+      JSON.stringify({ n1: up1.json.name, dup: up1Dup.json.duplicate, n2: up2.json.name, n3: up3.json.name }));
+
+    const explorerName = '角色B-手动放进收件箱.png';
+    fs.writeFileSync(path.join(inboxDir, explorerName), Buffer.from('EXPLORER-DROP-IN-INBOX-' + 'd'.repeat(180)));
+    const flowMedia = listFlow7Media(mRoot);
+    const scanned = scanProjectFolder(mRoot);
+    const leakedIntoModuleMedia = flowMedia.charImages.concat(flowMedia.keyframeImages).some((x) => x.rel.indexOf('素材收件箱/') === 0) ||
+      JSON.stringify(scanned.chars || []).indexOf(explorerName) !== -1;
+    const diskGet = await (await fetch(base + '/video-workbench/api/flow7/disk?rootDir=' + encodeURIComponent(mRoot))).json();
+    check('收件箱上传落盘时自动创建「素材收件箱」目录；里面的未归属图片（哪怕名叫角色B…）不会出现在角色/关键帧卡片媒体池，只出现在 inboxFiles',
+      Array.isArray(diskGet.inboxFiles) && diskGet.inboxFiles.some((x) => x.name === explorerName) && !leakedIntoModuleMedia &&
+      !diskGet.media.charImages.some((x) => x.name === explorerName), JSON.stringify({ inboxCount: (diskGet.inboxFiles || []).length, leaked: leakedIntoModuleMedia }));
+
+    const tSave = await postMediaJson('/video-workbench/api/flow7/media/inbox', { rootDir: mRoot, action: 'targets', targets: { '外部随手存图.png': { targetType: 'keyframe', targetKey: '9', slot: 'first' } } });
+    const decoyOutside = path.join(fixtureParent, 'outside-decoy-keep.png');
+    fs.writeFileSync(decoyOutside, 'DECOY-OUTSIDE-PROJECT');
+    const assignRes = await postMediaJson('/video-workbench/api/flow7/media/inbox', {
+      rootDir: mRoot, action: 'assign',
+      items: [
+        { name: '外部随手存图.png', targetType: 'keyframe', targetKey: '9', slot: 'first' },
+        { name: explorerName, targetType: 'shot', targetKey: '2', slot: 'video' },
+        { name: '../outside-decoy-keep.png', targetType: 'keyframe', targetKey: '1', slot: 'first' },
+        { name: '不存在的文件.png', targetType: 'keyframe', targetKey: '9', slot: 'first' }
+      ]
+    });
+    const movedItem = (assignRes.json.results || []).find((r) => r.ok) || {};
+    const movedRec = movedItem.item || {};
+    const badRemove = await postMediaJson('/video-workbench/api/flow7/media/inbox', { rootDir: mRoot, action: 'remove', name: '../outside-decoy-keep.png' });
+    check('确认归档/归属移动：文件从 素材收件箱/ 物理移动到 04.关键帧（源位置不再存在），记录 fromInbox 并绑定；类型不符/路径穿越/不存在项失败且留在收件箱',
+      tSave.json.ok && tSave.json.manifest.inboxTargets['外部随手存图.png'] && tSave.json.manifest.inboxTargets['外部随手存图.png'].targetKey === '9' &&
+      assignRes.json.imported === 1 && assignRes.json.failed === 3 &&
+      !fs.existsSync(path.join(inboxDir, '外部随手存图.png')) && movedRec.rel && movedRec.rel.indexOf('04.关键帧/') === 0 && fs.readFileSync(path.join(mRoot, movedRec.rel)).equals(b1) &&
+      movedRec.fromInbox === true && assignRes.json.manifest.inboxTargets['外部随手存图.png'] === undefined &&
+      fs.existsSync(path.join(inboxDir, explorerName)) &&
+      badRemove.status >= 400 && badRemove.status < 500 && fs.existsSync(decoyOutside),
+      JSON.stringify({ imported: assignRes.json.imported, failed: assignRes.json.failed, movedRel: movedRec.rel, badRemove: badRemove.status }));
+
+    const undoMove = await postMediaJson('/video-workbench/api/flow7/media/update', { rootDir: mRoot, action: 'undoImport', itemId: movedRec.id });
+    const filesNowInInbox = fs.readdirSync(inboxDir);
+    check('撤销从收件箱移入的素材：解除槽位绑定，并把文件移回「素材收件箱」文件夹而不是删除',
+      undoMove.json.ok && undoMove.json.movedBackToInbox === true && !fs.existsSync(path.join(mRoot, movedRec.rel)) &&
+      filesNowInInbox.some((n) => fs.readFileSync(path.join(inboxDir, n)).equals(b1)),
+      JSON.stringify({ movedBackToInbox: undoMove.json.movedBackToInbox, stillInModule: fs.existsSync(path.join(mRoot, movedRec.rel || 'none')) }));
+
+    const rmRes = await postMediaJson('/video-workbench/api/flow7/media/inbox', { rootDir: mRoot, action: 'remove', name: explorerName });
+    check('收件箱 × 移除会删除 素材收件箱/ 中的暂存副本并移出列表（不影响外部原文件），路径含子目录的移除被拒绝',
+      rmRes.json.ok && rmRes.json.removed === 1 && !fs.existsSync(path.join(inboxDir, explorerName)) && !rmRes.json.inboxFiles.some((x) => x.name === explorerName));
+  }
+}
+
 console.log('\n[0b] 开始造梦：创建接口、目录校验与空工作区');
 {
-  const moduleDirs = ['01.剧本', '02.角色', '03.脚本', '04.关键帧', '05.分镜', '06.声音', '07.成品'];
+  const moduleDirs = ['01.剧本', '02.角色', '03.脚本', '04.关键帧', '05.分镜', '06.声音', '07.成品', '素材收件箱'];
   const postJson = async (pathname, body) => {
     const r = await fetch(base + pathname, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
     const j = await r.json().catch(() => null);
@@ -266,16 +613,19 @@ console.log('\n[0b] 开始造梦：创建接口、目录校验与空工作区');
 
   const emptyOpen = await postJson('/video-workbench/api/folder/open', { path: apiWorkspace });
   check('选择文件夹 accepts an empty outer folder as a future dream workspace', emptyOpen.status === 200 && emptyOpen.json && emptyOpen.json.ok === true && emptyOpen.json.project.dreamRoot === apiWorkspaceReal && emptyOpen.json.project.shots.length === 0, JSON.stringify({ status: emptyOpen.status, err: emptyOpen.json && emptyOpen.json.error }));
+  await (await fetch(base + '/video-workbench/api/flow7/disk?rootDir=' + encodeURIComponent(apiWorkspaceReal))).json();
+  await postJson('/video-workbench/api/flow7/media/inbox', { rootDir: apiWorkspaceReal, action: 'list' });
+  check('纯扫描空文件夹 / 查询收件箱列表保持只读，不会在磁盘乱建「素材收件箱」目录', fs.readdirSync(apiWorkspace).length === 0, JSON.stringify(fs.readdirSync(apiWorkspace)));
 
   const created = await postJson('/video-workbench/api/dream/create', { rootDir: apiWorkspace, name: '夜航测试' });
   const projectDir = path.join(apiWorkspace, '夜航测试');
   const childNames = fs.existsSync(projectDir) ? fs.readdirSync(projectDir).sort() : [];
-  check('POST /api/dream/create creates a new child folder with exactly the seven reference module folders', created.status === 201 && created.json && created.json.ok === true && childNames.join('|') === moduleDirs.slice().sort().join('|') && childNames.every((n) => fs.statSync(path.join(projectDir, n)).isDirectory() && fs.readdirSync(path.join(projectDir, n)).length === 0), JSON.stringify({ status: created.status, dirs: childNames }));
-  check('created project is returned empty/editable and remembers the outer workspace A', created.json && created.json.project && created.json.project.dir === fs.realpathSync(projectDir) && created.json.project.dreamRoot === apiWorkspaceReal && created.json.project.createdByDream === true && created.json.project.flow7Structured === true && created.json.project.scriptText === '' && created.json.project.shots.length === 0 && created.json.workspaceRoot === apiWorkspaceReal && Array.isArray(created.json.folders) && created.json.folders.length === 7, JSON.stringify(created.json && { workspaceRoot: created.json.workspaceRoot, scriptText: created.json.project && created.json.project.scriptText, shots: created.json.project && created.json.project.shots && created.json.project.shots.length }));
+  check('POST /api/dream/create creates a new child folder with the seven module folders plus 素材收件箱', created.status === 201 && created.json && created.json.ok === true && childNames.join('|') === moduleDirs.slice().sort().join('|') && childNames.every((n) => fs.statSync(path.join(projectDir, n)).isDirectory() && fs.readdirSync(path.join(projectDir, n)).length === 0), JSON.stringify({ status: created.status, dirs: childNames }));
+  check('created project is returned empty/editable and remembers the outer workspace A (folders list includes 素材收件箱)', created.json && created.json.project && created.json.project.dir === fs.realpathSync(projectDir) && created.json.project.dreamRoot === apiWorkspaceReal && created.json.project.createdByDream === true && created.json.project.flow7Structured === true && created.json.project.scriptText === '' && created.json.project.shots.length === 0 && created.json.workspaceRoot === apiWorkspaceReal && Array.isArray(created.json.folders) && created.json.folders.length === 8 && created.json.folders.includes('素材收件箱'), JSON.stringify(created.json && { workspaceRoot: created.json.workspaceRoot, scriptText: created.json.project && created.json.project.scriptText, shots: created.json.project && created.json.project.shots && created.json.project.shots.length }));
 
   fs.writeFileSync(path.join(projectDir, '01.剧本', 'keep.txt'), 'keep', 'utf8');
   const dup = await postJson('/video-workbench/api/dream/create', { rootDir: apiWorkspace, name: '夜航测试' });
-  check('a duplicate project name is rejected with 409 (field=name) and leaves the existing project untouched', dup.status === 409 && dup.json && dup.json.ok === false && dup.json.field === 'name' && /同名文件夹已存在/.test(dup.json.error || '') && fs.readFileSync(path.join(projectDir, '01.剧本', 'keep.txt'), 'utf8') === 'keep' && fs.readdirSync(projectDir).length === 7, JSON.stringify(dup));
+  check('a duplicate project name is rejected with 409 (field=name) and leaves the existing project untouched', dup.status === 409 && dup.json && dup.json.ok === false && dup.json.field === 'name' && /同名文件夹已存在/.test(dup.json.error || '') && fs.readFileSync(path.join(projectDir, '01.剧本', 'keep.txt'), 'utf8') === 'keep' && fs.readdirSync(projectDir).length === 8, JSON.stringify(dup));
 
   const badNames = ['../越界项目', 'a/b', 'A:B', 'CON', '   '];
   const badResults = [];
@@ -398,9 +748,22 @@ try {
       rootRect: (() => { const r = sr.querySelector('.vs-root').getBoundingClientRect(); return { left: Math.round(r.left), width: Math.round(r.width) }; })(),
       statusTodo: status && status.classList.contains('f7-state-todo'), statusText: status ? status.textContent : '',
       scriptLen: ta.value.length, scriptIncludes: ta.value.includes('四位卡通少女'), scriptReadOnly: ta.readOnly,
-      layoutTag: (sr.querySelector('#layout-tag') || {}).textContent || '',
+      layoutTag: !!sr.querySelector('#layout-tag'),
+      hasPathChip: !!sr.querySelector('#btn-folder-path'),
+      hasProjectPath: !!sr.querySelector('#project-path'),
+      pillActs: Array.from(sr.querySelectorAll('#project-pills [data-act]')).map((n) => n.getAttribute('data-act')),
+      pillTags: Array.from(sr.querySelectorAll('#project-pills .tag')).map((n) => n.textContent.trim()),
+      legacyRefreshBtns: sr.querySelectorAll('#btn-folder-refresh, .folder-refresh-btn, [data-act="folder-refresh"]').length,
+      refreshDiskBtns: sr.querySelectorAll('[data-act="f7-refresh-disk"]').length,
+      headInboxBtns: sr.querySelectorAll('.f7-view-head .f7-head-actions [data-act="f7-inbox-open"]').length,
+      headRefreshBtns: sr.querySelectorAll('.f7-view-head .f7-head-actions [data-act="f7-refresh-disk"]').length,
       hasOldSkinBtn: !!sr.querySelector('#btn-skin'), hasSettingsView: !!sr.querySelector('[data-view="settings"]'),
-      title: sr.querySelector('#vs-st-title') ? sr.querySelector('#vs-st-title').textContent : '',
+      titlebarText: Array.from(sr.querySelector('.dsh-titlebar').querySelectorAll('*')).filter((el) => {
+        const cs = getComputedStyle(el); const r = el.getBoundingClientRect();
+        return cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0 &&
+          Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim());
+      }).map((el) => el.textContent.trim()).join('|'),
+      titlebarExtras: sr.querySelectorAll('.dsh-titlebar .tb-crumb, .dsh-titlebar .proto-pill, .dsh-titlebar .vs-studio-brand, .dsh-titlebar .vs-studio-title, .dsh-titlebar #vs-st-title, .dsh-titlebar #vs-st-sub').length,
       rootFs: rootCs.fontSize, textareaFs: cs.fontSize, fontFamily: rootCs.fontFamily
     };
   });
@@ -421,10 +784,30 @@ try {
   check('script module status bar is red todo with 未定稿 + 解锁 hint', initInfo.statusTodo && initInfo.statusText.includes('未定稿') && initInfo.statusText.includes('剧本定稿') && !initInfo.statusText.includes('已定稿 · 只读'));
   check('legacy combined md is imported read-only into editable script textarea', initInfo.scriptLen > 800 && initInfo.scriptIncludes && initInfo.scriptReadOnly === false, 'len=' + initInfo.scriptLen);
   check('workbench hides old skin button & settings view (no #btn-skin / data-view=settings)', !initInfo.hasOldSkinBtn && !initInfo.hasSettingsView);
-  check('topbar title shows module name 剧本', initInfo.title === '剧本', initInfo.title);
-  check('layout tag reflects 01–07 seven-folder layout', initInfo.layoutTag === '01–07 七目录结构', initInfo.layoutTag);
+  check('顶栏仅保留「造梦工厂」品牌文字，副标题、提示胶囊和模块标题均已移除', initInfo.titlebarText === '造梦工厂' && initInfo.titlebarExtras === 0, JSON.stringify({ text: initInfo.titlebarText, extras: initInfo.titlebarExtras }));
+  check('顶部路径标签、项目路径文字与 01–07 目录结构标签都已移除', !initInfo.layoutTag && !initInfo.hasPathChip && !initInfo.hasProjectPath, JSON.stringify({ layoutTag: initInfo.layoutTag, hasPathChip: initInfo.hasPathChip, hasProjectPath: initInfo.hasProjectPath }));
+  check('顶部胶囊区去掉项目名标签，刷新项目素材紧跟在素材收件箱右侧', initInfo.pillActs.join(',') === 'f7-inbox-open,f7-refresh-disk,f7-reset' && initInfo.pillTags.length === 2 && initInfo.pillTags.every((t) => !t.includes('今晚，把快乐拆开')), JSON.stringify({ acts: initInfo.pillActs, tags: initInfo.pillTags }));
+  check('顶部只保留一个「刷新项目素材」入口，旧的项目目录重扫按钮已移除', initInfo.legacyRefreshBtns === 0 && initInfo.refreshDiskBtns === 1, JSON.stringify({ legacy: initInfo.legacyRefreshBtns, refresh: initInfo.refreshDiskBtns }));
+  check('模块页头不再有批量导入 / 刷新项目素材按钮', initInfo.headInboxBtns === 0 && initInfo.headRefreshBtns === 0, JSON.stringify({ inbox: initInfo.headInboxBtns, refresh: initInfo.headRefreshBtns }));
   check('fonts bumped +2px (root 15px, f7 textarea 15px)', initInfo.rootFs === '15px' && initInfo.textareaFs === '15px', JSON.stringify({ r: initInfo.rootFs, t: initInfo.textareaFs }));
   await page.screenshot({ path: shot('20-flow7-script-initial-paper.png') });
+
+  // Every module keeps the same clean header: no per-module 批量导入 / 刷新项目素材;
+  // the single refresh action lives in the top pill row right after 素材收件箱.
+  const headerAudit = [];
+  for (const view of ['fs-script', 'fs-char', 'fs-storyboard', 'fs-keyframe', 'fs-shot', 'fs-sound', 'fs-final']) {
+    await nav(view);
+    headerAudit.push(await page.evaluate(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const acts = Array.from(sr.querySelectorAll('#content .f7-view-head .f7-head-actions [data-act]')).map((b) => b.getAttribute('data-act'));
+      const topActs = Array.from(sr.querySelectorAll('#project-pills [data-act]')).map((b) => b.getAttribute('data-act'));
+      return { view: sr.querySelector('.vs-root').getAttribute('data-view'), headInbox: acts.filter((a) => a === 'f7-inbox-open').length, headRefresh: acts.filter((a) => a === 'f7-refresh-disk').length, topOrderOk: topActs.join(',') === 'f7-inbox-open,f7-refresh-disk,f7-reset', batchImportText: sr.querySelector('#content .f7-view-head').textContent.includes('批量导入') };
+    }));
+  }
+  check('7 个模块页头都没有批量导入 / 刷新项目素材，顶部刷新按钮始终紧跟素材收件箱',
+    headerAudit.length === 7 && headerAudit.every((x) => x.headInbox === 0 && x.headRefresh === 0 && x.topOrderOk && !x.batchImportText),
+    JSON.stringify(headerAudit));
+  await nav('fs-script');
 
   // legacy storyboard imported in the 脚本 module
   await nav('fs-storyboard');
@@ -432,9 +815,9 @@ try {
     const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
     const rows = Array.from(sr.querySelectorAll('#content .f7-script-row:not(.f7-script-thead)'));
     const r1 = rows[0];
-    return { count: rows.length, label: r1.getAttribute('data-f7-label'), combined: r1.querySelector('[data-f7="sbCombined"]').value, dur: r1.querySelector('[data-f7="sbDur"]').value, sound: r1.querySelector('[data-f7="sbSound"]').value, readonly: r1.querySelector('[data-f7="sbCombined"]').readOnly };
+    return { count: rows.length, label: r1.getAttribute('data-f7-label'), combined: r1.querySelector('[data-f7="sbCombined"]').value, dur: r1.querySelector('[data-f7="sbDur"]').value, cellCount: r1.children.length, hasSoundCol: !!r1.querySelector('[data-f7="sbSound"]'), headText: (sr.querySelector('.f7-script-thead') || {}).textContent || '', readonly: r1.querySelector('[data-f7="sbCombined"]').readOnly };
   });
-  check('legacy storyboard imports 10 editable rows with 景别与运镜/画面与角色动作/转场', sbInit.count === 10 && sbInit.label === '1' && sbInit.combined.includes('景别与运镜') && sbInit.combined.includes('画面与角色动作') && sbInit.combined.includes('转场') && sbInit.sound.length > 5 && sbInit.readonly === false, JSON.stringify({ count: sbInit.count, dur: sbInit.dur }));
+  check('legacy storyboard imports 10 editable rows with 景别与运镜/画面与角色动作/转场（脚本表无音乐与音效列）', sbInit.count === 10 && sbInit.label === '1' && sbInit.combined.includes('景别与运镜') && sbInit.combined.includes('画面与角色动作') && sbInit.combined.includes('转场') && sbInit.cellCount === 4 && !sbInit.hasSoundCol && !sbInit.headText.includes('音乐与音效') && sbInit.readonly === false, JSON.stringify({ count: sbInit.count, dur: sbInit.dur }));
   check('storyboard module is still red todo before any confirm', await page.evaluate(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-statusbar[data-f7-stage="storyboard"]').classList.contains('f7-state-todo')));
   await nav('fs-script');
 
@@ -459,6 +842,61 @@ try {
   await setSkinLive('paper');
   check('switching back to paper skin works', (await page.evaluate(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.vs-root').getAttribute('data-skin'))) === 'paper');
   await waitForState((s) => s.skin === 'paper');
+
+  console.log('\n[2b] model selector in DSH plugin settings (models from modelController.catalog)');
+  {
+    const mp = await context.newPage();
+    const merrs = [];
+    mp.on('pageerror', (e) => merrs.push(String(e)));
+    mp.on('console', (m) => { if (m.type() === 'error') merrs.push(m.text()); });
+    await mp.goto(base + '/?bundle=1', { waitUntil: 'load' });
+    await mp.waitForSelector('.vs-bmodel [data-vs-model-select]', { timeout: 15000 });
+    await mp.waitForFunction(() => {
+      const s = document.querySelector('[data-vs-model-select]');
+      return s && s.querySelectorAll('option').length === 4 && document.querySelectorAll('.vs-bskin .vs-bskin-card').length === 3;
+    }, null, { timeout: 10000 });
+    const initModelUi = await mp.evaluate(() => {
+      const sel = document.querySelector('[data-vs-model-select]');
+      return {
+        value: sel.value,
+        optgroups: sel.querySelectorAll('optgroup').length,
+        firstLabel: sel.querySelector('option').textContent,
+        badge: document.querySelector('.vs-bmodel-badge').textContent,
+        effective: document.querySelector('.vs-bmodel-effective code').textContent,
+        skinMsgCount: document.querySelectorAll('.vs-bskin-msg').length
+      };
+    });
+    check('settings page renders grouped DSH model dropdown + default-follow option alongside skin cards',
+      initModelUi.value === '' && initModelUi.optgroups === 2 && initModelUi.firstLabel.includes('跟随 DSH 默认模型') && initModelUi.badge === '跟随 DSH 默认' && initModelUi.effective === 'mock-provider/mock-model' && initModelUi.skinMsgCount === 1,
+      JSON.stringify(initModelUi));
+    await mp.selectOption('[data-vs-model-select]', JSON.stringify(['other-provider', 'm2-flash']));
+    await mp.waitForFunction(() => { const m = document.querySelector('.vs-bmodel-msg'); return m && m.getAttribute('data-kind') === 'ok' && m.textContent.includes('m2-flash'); }, null, { timeout: 8000 });
+    await waitForState((s) => s.modelSelection && s.modelSelection.provider === 'other-provider' && s.modelSelection.model === 'm2-flash');
+    const customUi = await mp.evaluate(() => ({
+      badge: document.querySelector('.vs-bmodel-badge').textContent,
+      effective: document.querySelector('.vs-bmodel-effective code').textContent
+    }));
+    const stCustomUi = await getState();
+    check('selecting a DSH model in settings saves immediately and updates badge + effective model line',
+      customUi.badge === '插件指定模型' && customUi.effective === 'other-provider/m2-flash' && stCustomUi.skin === 'paper' && stCustomUi.modelSelection.model === 'm2-flash',
+      JSON.stringify(customUi));
+    // Switch to a model with reasoning efforts → effort dropdown appears, can select effort.
+    await mp.selectOption('[data-vs-model-select]', JSON.stringify(['mock-provider', 'mock-alt']));
+    await mp.waitForSelector('[data-vs-effort-select]', { timeout: 8000 });
+    await mp.selectOption('[data-vs-effort-select]', 'low');
+    await mp.waitForFunction(() => { const m = document.querySelector('.vs-bmodel-msg'); return m && m.getAttribute('data-kind') === 'ok' && m.textContent.includes('mock-alt'); }, null, { timeout: 8000 });
+    await waitForState((s) => s.modelSelection && s.modelSelection.model === 'mock-alt' && s.modelSelection.reasoningEffort === 'low');
+    check('reasoning effort dropdown appears for capable model and saves chosen effort', true);
+    await mp.screenshot({ path: shot('model-settings-selected.png'), fullPage: true });
+    // Back to follow default.
+    await mp.selectOption('[data-vs-model-select]', '');
+    await mp.waitForFunction(() => { const m = document.querySelector('.vs-bmodel-msg'); return m && m.getAttribute('data-kind') === 'ok' && m.textContent.includes('已恢复跟随 DSH 默认模型'); }, null, { timeout: 8000 });
+    await waitForState((s) => !s.modelSelection);
+    check('switching back to empty option restores DSH default and clears saved override without errors',
+      merrs.length === 0 && !(await getState()).modelSelection && (await mp.evaluate(() => document.querySelector('[data-vs-model-select]').value)) === '',
+      JSON.stringify(merrs));
+    await mp.close();
+  }
 
   // =========================================================================
   console.log('\n[3] 剧本：generate via DSH model → edit → confirm → auto-generate char prompts');
@@ -495,12 +933,11 @@ try {
       scriptReadOnly: sr.querySelector('#f7-script-text').readOnly,
       unlock: !!st.querySelector('[data-act="f7-unlock"][data-f7-stage="script"]'),
       pipeDone: sr.querySelector('#pipeline-bar [data-view="fs-script"]').classList.contains('f7-step-done'),
-      pipeSub: sr.querySelector('#pipeline-bar [data-view="fs-script"] .pipe-sub').textContent,
-      title: sr.querySelector('#vs-st-sub') ? sr.querySelector('#vs-st-sub').textContent : ''
+      pipeSub: sr.querySelector('#pipeline-bar [data-view="fs-script"] .pipe-sub').textContent
     };
   });
   check('剧本定稿 turns module status green 已定稿, locks textarea readonly and offers 解锁修改', afterScriptConfirm.done && afterScriptConfirm.text.includes('已定稿') && afterScriptConfirm.scriptReadOnly === true && afterScriptConfirm.unlock, JSON.stringify({ done: afterScriptConfirm.done, ro: afterScriptConfirm.scriptReadOnly, unlock: afterScriptConfirm.unlock }));
-  check('pipeline step + topbar status show green 已定稿 for 剧本', afterScriptConfirm.pipeDone && afterScriptConfirm.pipeSub.includes('已定稿') && afterScriptConfirm.title === '已定稿', JSON.stringify({ pipeDone: afterScriptConfirm.pipeDone, sub: afterScriptConfirm.pipeSub }));
+  check('pipeline step + module status show green 已定稿 for 剧本', afterScriptConfirm.pipeDone && afterScriptConfirm.pipeSub.includes('已定稿'), JSON.stringify({ pipeDone: afterScriptConfirm.pipeDone, sub: afterScriptConfirm.pipeSub }));
   check('剧本定稿 saves edited text to 01.剧本/剧本.md without touching legacy md', readFixture('01.剧本/剧本.md').trim() === scriptEdited.trim() && fs.readFileSync(legacyMdFixturePath, 'utf8') === legacyMdOriginal);
   const charCalls = mockCallsOf('char');
   check('剧本定稿 automatically calls DSH model to generate 角色提示词 (char stage)', charCalls.length === 1 && charCalls[0].user.includes('【手改剧本】') && charCalls[0].system.includes('[flow7-stage:char]'), 'char calls=' + charCalls.length);
@@ -572,11 +1009,28 @@ try {
   await page.locator('[data-act="f7-confirm"][data-f7-stage="char"]').click();
   await page.waitForFunction(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; const st = sr.querySelector('.f7-statusbar[data-f7-stage="char"]'); return st && st.classList.contains('f7-state-done') && !sr.querySelector('.f7-busybar'); }, null, { timeout: 20000 });
   await page.waitForTimeout(250);
-  const sbCalls = mockCallsOf('storyboard');
   check('角色定稿 writes edited prompt to 02.角色/角色提示词.md', readFixture('02.角色/角色提示词.md').includes('【手改角色】MOCK-角色A 定妆'));
-  check('角色定稿 automatically calls DSH model for 脚本 (storyboard stage) with edited prompt', sbCalls.length === 1 && sbCalls[0].user.includes('【手改角色】') && sbCalls[0].system.includes('[flow7-stage:storyboard]'), 'calls=' + sbCalls.length);
-  check('自动生成的 03.脚本/分镜脚本.md 已写入 3 镜表格', existsFixture('03.脚本/分镜脚本.md') && readFixture('03.脚本/分镜脚本.md').includes('| 镜号 | 建议秒数 |') && (readFixture('03.脚本/分镜脚本.md').match(/^\| \d+ \|/gm) || []).length === 3);
   check('角色定稿后 textarea readonly + 解锁按钮 + 角色 pipeline 步骤绿色', await page.evaluate(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; return sr.querySelector('.f7-char-card textarea').readOnly && !!sr.querySelector('[data-act="f7-unlock"][data-f7-stage="char"]') && sr.querySelector('#pipeline-bar [data-view="fs-char"]').classList.contains('f7-step-done'); }));
+  // NEW RULE: script already has 10 imported rows → 角色定稿 must NOT auto-overwrite them.
+  const skipSbToast = await page.evaluate(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#toast-wrap').textContent);
+  const sbAutoCalls = mockCallsOf('storyboard');
+  await nav('fs-storyboard');
+  const sbPreserved = await page.evaluate(() => {
+    const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+    const rows = Array.from(sr.querySelectorAll('#content .f7-script-row:not(.f7-script-thead)'));
+    return { count: rows.length, first: rows[0].querySelector('[data-f7="sbCombined"]').value, todo: sr.querySelector('.f7-statusbar[data-f7-stage="storyboard"]').classList.contains('f7-state-todo'), headRegen: !!sr.querySelector('.f7-view-head [data-act="f7-regen"][data-f7-stage="storyboard"]') };
+  });
+  check('NEW RULE 角色定稿: 剧本与角色已定稿但脚本已有 10 行内容 → 不调用模型、不覆盖旧脚本（保留内容与未定稿状态）并提示未自动覆盖',
+    sbAutoCalls.length === 0 && sbPreserved.count === 10 && sbPreserved.first.indexOf('MOCK-') === -1 && sbPreserved.todo && !existsFixture('03.脚本/分镜脚本.md') && /未自动覆盖/.test(skipSbToast) && sbPreserved.headRegen,
+    JSON.stringify({ sbCalls: sbAutoCalls.length, preservedCount: sbPreserved.count, toast: skipSbToast.slice(-90) }));
+  // Manual whole-script regenerate button DOES overwrite on explicit user click.
+  await page.locator('.f7-view-head [data-act="f7-regen"][data-f7-stage="storyboard"]').click();
+  await page.waitForFunction(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; return sr.querySelectorAll('#content .f7-script-row:not(.f7-script-thead)').length === 3 && !sr.querySelector('.f7-busybar'); }, null, { timeout: 20000 });
+  await page.waitForTimeout(250);
+  const sbManualCalls = mockCallsOf('storyboard');
+  check('手动点击「重新生成整份脚本」才调用模型覆盖全部脚本行并写入 03.脚本/分镜脚本.md（依据含已定稿角色提示词）',
+    sbManualCalls.length === 1 && sbManualCalls[0].user.includes('【手改角色】') && sbManualCalls[0].system.includes('[flow7-stage:storyboard]') && existsFixture('03.脚本/分镜脚本.md') && (readFixture('03.脚本/分镜脚本.md').match(/^\| \d+ \|/gm) || []).length === 3,
+    'manual storyboard calls=' + sbManualCalls.length);
 
   // =========================================================================
   console.log('\n[5] 脚本：table edit, copy-all shortcut, confirm → auto keyframe prompts');
@@ -587,13 +1041,14 @@ try {
     const rows = Array.from(sr.querySelectorAll('#content .f7-script-row:not(.f7-script-thead)'));
     const st = sr.querySelector('.f7-statusbar[data-f7-stage="storyboard"]');
     return {
-      rows: rows.map((r) => ({ label: r.getAttribute('data-f7-label'), combined: r.querySelector('[data-f7="sbCombined"]').value, dur: r.querySelector('[data-f7="sbDur"]').value, sound: r.querySelector('[data-f7="sbSound"]').value })),
+      rows: rows.map((r) => ({ label: r.getAttribute('data-f7-label'), combined: r.querySelector('[data-f7="sbCombined"]').value, dur: r.querySelector('[data-f7="sbDur"]').value, cells: r.children.length, hasSoundCol: !!r.querySelector('[data-f7="sbSound"]') })),
       todo: st.classList.contains('f7-state-todo'),
       headActions: Array.from(sr.querySelectorAll('.f7-view-head .f7-head-actions [data-act]')).map((b) => b.getAttribute('data-act') + ':' + (b.getAttribute('data-f7-copy') || b.getAttribute('data-f7-stage') || '')),
       copyAllTopRight: !!sr.querySelector('.f7-view-head .f7-head-actions [data-act="f7-copy"][data-f7-copy="storyboard-all"]')
     };
   });
-  check('脚本 page shows 3 model-generated storyboard rows (未定稿 red, editable)', sbInfo.rows.length === 3 && sbInfo.rows.map((r) => r.label).join('') === '123' && sbInfo.rows.every((r) => r.combined.includes('景别与运镜：MOCK-') && r.combined.includes('画面与角色动作：') && r.combined.includes('转场：') && r.sound.includes('MOCK-')) && sbInfo.todo, JSON.stringify(sbInfo.rows.map((r) => r.dur)));
+  const sbSavedShots = flow7.parseStageContent('storyboard', readFixture('03.脚本/分镜脚本.md')).storyboardShots;
+  check('脚本 page shows 3 model-generated storyboard rows without 音乐与音效 column (未定稿 red, editable; 音效仍落盘供声音模块使用)', sbInfo.rows.length === 3 && sbInfo.rows.map((r) => r.label).join('') === '123' && sbInfo.rows.every((r) => r.cells === 4 && !r.hasSoundCol && r.combined.includes('景别与运镜：MOCK-') && r.combined.includes('画面与角色动作：') && r.combined.includes('转场：')) && sbInfo.todo && sbSavedShots.length === 3 && sbSavedShots.every((r) => r.sound.includes('MOCK-')), JSON.stringify(sbInfo.rows.map((r) => r.dur)));
   check('右上角有「复制整份脚本（综合提示词）」快捷复制按钮', sbInfo.copyAllTopRight, JSON.stringify(sbInfo.headActions));
   const expectedAll = sbInfo.rows.map((r) => '镜头' + r.label + '（建议 ' + r.dur + 's）\n' + r.combined.trim()).join('\n\n');
   await copyAndCheck('[data-act="f7-copy"][data-f7-copy="storyboard-all"]', expectedAll, '脚本页右上角 复制整份脚本');
@@ -766,6 +1221,20 @@ try {
     await setSkinLive(skin);
     await nav('fs-shot');
     await page.waitForTimeout(250);
+    const header = await page.evaluate(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const bar = sr.querySelector('.dsh-titlebar');
+      return {
+        text: Array.from(bar.querySelectorAll('*')).filter((el) => {
+          const cs = getComputedStyle(el); const r = el.getBoundingClientRect();
+          return cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0 &&
+            Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim());
+        }).map((el) => el.textContent.trim()).join('|'),
+        extras: bar.querySelectorAll('.tb-crumb, .proto-pill, .vs-studio-brand, .vs-studio-logo, .vs-studio-title, #vs-st-title, #vs-st-sub').length,
+        brandVisible: getComputedStyle(bar.querySelector('.tb-brand')).display !== 'none'
+      };
+    });
+    check(skin + ': first row shows only the「造梦工厂」brand text, with no subtitle, pill, logo or module caption', header.text === '造梦工厂' && header.extras === 0 && header.brandVisible, JSON.stringify(header));
     const contrast = await page.evaluate(() => {
       const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
       function rgb(str) { const m = String(str).match(/rgba?\(([^)]+)\)/); if (!m) return null; const p = m[1].split(',').map((x) => parseFloat(x)); return p.length === 4 ? p.slice(0, 3).concat([p[3]]) : p.slice(0, 3).concat([1]); }
@@ -795,6 +1264,33 @@ try {
     check(skin + ': reference-style neutral surfaces — status bar & shot card use --panel, badge/pill backgrounds are transparent or panel-2, only the small done icons are green', neutral.statusbarBg === neutral.panelBg && neutral.shotCardBg === neutral.panelBg && neutral.badgeBg === 'rgba(0, 0, 0, 0)' && stepNeutral && isGreenish(neutral.doneStepIcon) && isGreenish(neutral.badgeIcon) && isGreenish(neutral.pillIcon) && neutral.badgeText !== neutral.badgeIcon && neutral.pillText !== neutral.pillIcon, JSON.stringify(neutral));
     const layout = await page.evaluate(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; const studio = sr.querySelector('.studio').getBoundingClientRect(); const c = sr.querySelector('#content').getBoundingClientRect(); const notes = sr.querySelector('.vs-journal-notes'); return { subnav: sr.querySelectorAll('.subnav, #subnav').length, contentLeft: Math.round(c.left - studio.left), contentWidth: Math.round(c.width), studioWidth: Math.round(studio.width), notesVisible: !!notes && getComputedStyle(notes).display !== 'none', overflow: sr.querySelector('#content').scrollWidth - sr.querySelector('#content').clientWidth }; });
     check(skin + ': no sidebar in DOM, content starts at left edge (no blank column) and uses the freed width', layout.subnav === 0 && layout.contentLeft <= (skin === 'handmade' ? 40 : 3) && layout.contentWidth >= layout.studioWidth * (skin === 'handmade' ? 0.7 : 0.94) && layout.overflow <= 4, JSON.stringify(layout));
+    const chromeOrder = await page.evaluate(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const pipeEl = sr.querySelector('#pipeline-bar'); const projEl = sr.querySelector('.project-bar');
+      const pipe = pipeEl.getBoundingClientRect(); const proj = projEl.getBoundingClientRect();
+      return { pipeTop: Math.round(pipe.top), pipeBottom: Math.round(pipe.bottom), projTop: Math.round(proj.top), projBottom: Math.round(proj.bottom), domPipelineFirst: !!(pipeEl.compareDocumentPosition(projEl) & Node.DOCUMENT_POSITION_FOLLOWING) };
+    });
+    check(skin + ': chrome order unified — 7-step pipeline sits above the project bar and comes first in DOM/tab order', chromeOrder.pipeTop < chromeOrder.projTop && chromeOrder.pipeBottom <= chromeOrder.projTop + 1 && chromeOrder.domPipelineFirst, JSON.stringify(chromeOrder));
+    const toolbar = await page.evaluate(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const bar = sr.querySelector('.project-bar');
+      const dream = sr.querySelector('#btn-start-dream');
+      const controls = Array.from(bar.querySelectorAll('.project-title-select, .folder-pick-group, #btn-start-dream, #project-pills .tag, #project-pills button'));
+      const textControls = Array.from(bar.querySelectorAll('.project-title-select, .folder-pick-main, #btn-start-dream, #project-pills .tag, #project-pills button'));
+      const icons = Array.from(bar.querySelectorAll('.ic'));
+      return {
+        skin: sr.querySelector('.vs-root').getAttribute('data-skin'),
+        dreamHeight: +dream.getBoundingClientRect().height.toFixed(2),
+        dreamFont: getComputedStyle(dream).fontSize,
+        heights: controls.map((el) => +el.getBoundingClientRect().height.toFixed(2)),
+        fonts: textControls.map((el) => getComputedStyle(el).fontSize),
+        iconSizes: icons.map((el) => { const r = el.getBoundingClientRect(); return Math.round(r.width) + 'x' + Math.round(r.height); })
+      };
+    });
+    check(skin + ': 项目栏下拉、文件夹、开始造梦、状态标签与右侧操作全部等高 30px，同字号 14px，图标 14px',
+      toolbar.dreamHeight === 30 && toolbar.dreamFont === '14px' && toolbar.heights.length >= 8 && toolbar.heights.every((h) => h === 30) &&
+        toolbar.fonts.length >= 7 && toolbar.fonts.every((f) => f === '14px') && toolbar.iconSizes.length >= 7 && toolbar.iconSizes.every((s) => s === '14x14'),
+      JSON.stringify(toolbar));
     await page.screenshot({ path: shot('32-flow7-all-done-' + skin + '.png') });
     await nav('fs-storyboard');
     await page.waitForTimeout(200);
@@ -826,13 +1322,26 @@ try {
   const afterRegen = await page.evaluate(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; return { prompt: sr.querySelector('.f7-kf-card[data-f7-label="1"] textarea').value, ro: sr.querySelector('.f7-kf-card[data-f7-label="1"] textarea').readOnly, shotDone: sr.querySelector('#pipeline-bar [data-view="fs-shot"]').classList.contains('f7-step-done'), shotChip: sr.querySelector('#pipeline-bar [data-view="fs-shot"] .pipe-sub').textContent }; });
   check('manual 按最新上游重新生成 overwrites keyframe prompts (new model version), makes 关键帧 red editable again; 分镜 stays green but becomes 上游已更新', mockCallsOf('keyframe').length === kfCallsBefore + 1 && afterRegen.prompt !== oldKfPrompt && afterRegen.prompt.includes('MOCK-') && afterRegen.ro === false && afterRegen.shotDone && afterRegen.shotChip.includes('上游已更新'), JSON.stringify({ same: afterRegen.prompt === oldKfPrompt, shotDone: afterRegen.shotDone }));
   const oldShotPrompt = shotInit.prompts[0];
-  // re-confirm keyframe → auto-regenerate shot prompts (clears per-shot done)
+  // re-confirm keyframe → shot prompts ALREADY have content, so auto-chain must NOT overwrite or clear shotDone
+  const shotCallsBeforeRe = mockCallsOf('shot').length;
   await page.locator('[data-act="f7-confirm"][data-f7-stage="keyframe"]').click();
   await page.waitForFunction(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; const st = sr.querySelector('.f7-statusbar[data-f7-stage="keyframe"]'); return st && st.classList.contains('f7-state-done') && !sr.querySelector('.f7-busybar'); }, null, { timeout: 15000 });
   await page.waitForTimeout(300);
+  const skipShotToast = await page.evaluate(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#toast-wrap').textContent);
   await nav('fs-shot');
-  const shotAfterKf = await page.evaluate(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; const cards = Array.from(sr.querySelectorAll('.f7-shot-card')); const st = sr.querySelector('.f7-statusbar[data-f7-stage="shot"]'); return { states: cards.map((c) => c.getAttribute('data-f7-state')), prompt: cards[0].querySelector('textarea').value, statusText: st.textContent, todo: st.classList.contains('f7-state-todo'), pipeTodo: sr.querySelector('#pipeline-bar [data-view="fs-shot"]').classList.contains('f7-step-todo'), pill: sr.querySelector('#pipeline-bar [data-view="fs-shot"] .pipe-sub').textContent }; });
-  check('关键帧重新定稿 auto-regenerates 分镜提示词; 分镜 resets to 未定稿 0/3 with new prompts (old confirmed shots cleared)', shotAfterKf.states.join(',') === 'todo,todo,todo' && shotAfterKf.prompt !== oldShotPrompt && shotAfterKf.prompt.includes('MOCK-') && shotAfterKf.todo && /0\/3/.test(shotAfterKf.statusText) && shotAfterKf.pipeTodo && shotAfterKf.pill.includes('0/3'), JSON.stringify({ states: shotAfterKf.states, pill: shotAfterKf.pill }));
+  const shotAfterKf = await page.evaluate(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; const cards = Array.from(sr.querySelectorAll('.f7-shot-card')); const st = sr.querySelector('.f7-statusbar[data-f7-stage="shot"]'); return { states: cards.map((c) => c.getAttribute('data-f7-state')), prompt: cards[0].querySelector('textarea').value, statusText: st.textContent, doneAll: st.classList.contains('f7-state-done'), pill: sr.querySelector('#pipeline-bar [data-view="fs-shot"] .pipe-sub').textContent }; });
+  check('NEW RULE 关键帧重新定稿: 分镜已有内容 → 不自动重生成覆盖分镜提示词、不清空已定稿镜头，并提示保留未覆盖',
+    mockCallsOf('shot').length === shotCallsBeforeRe && shotAfterKf.states.join(',') === 'done,done,done' && shotAfterKf.prompt === oldShotPrompt && shotAfterKf.doneAll && shotAfterKf.pill.includes('已定稿') && /未自动覆盖/.test(skipShotToast),
+    JSON.stringify({ shotCalls: mockCallsOf('shot').length - shotCallsBeforeRe, states: shotAfterKf.states }));
+  await page.locator('.f7-view-head [data-act="f7-regen"][data-f7-stage="shot"]').click();
+  await page.waitForFunction((oldP) => {
+    const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+    const c = sr.querySelector('.f7-shot-card textarea');
+    return c && c.value !== oldP && c.value.includes('MOCK-') && !sr.querySelector('.f7-busybar');
+  }, oldShotPrompt, { timeout: 15000 });
+  await page.waitForTimeout(250);
+  const shotAfterManual = await page.evaluate(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; const st = sr.querySelector('.f7-statusbar[data-f7-stage="shot"]'); return { todo: st.classList.contains('f7-state-todo'), text: st.textContent }; });
+  check('手动点击「重新生成分镜提示词」才覆盖全部分镜提示词并恢复为未定稿 0/3', shotAfterManual.todo && /0\/3/.test(shotAfterManual.text), JSON.stringify(shotAfterManual));
   check('upstream 脚本 was NOT overwritten by downstream regeneration', readFixture('03.脚本/分镜脚本.md').includes('【上游变更】角色A推门而入') && await page.evaluate(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#pipeline-bar [data-view="fs-storyboard"] .pipe-sub').textContent.includes('未定稿')));
 
   // mixed-state screenshots across skins (script todo, char done, storyboard todo, keyframe done, shot todo, sound done, final done)
@@ -890,9 +1399,80 @@ try {
 
   // =========================================================================
   console.log('\n[14] reset project progress → re-import from fixed files on disk (legacy md untouched)');
+  await setSkinLive('paper');
+  const progressBeforeResetDialog = await page.evaluate(() => {
+    const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+    return { done: sr.querySelectorAll('#pipeline-bar .pipe-step.f7-step-done').length, script: sr.querySelector('#f7-script-text').value };
+  });
+  const resetDialogSkins = {};
+  for (const skin of ['paper', 'handmade', 'studio']) {
+    const nativeDialogsBefore = dialogs.length;
+    await setSkinLive(skin);
+    await page.locator('[data-act="f7-reset"]').click();
+    await page.waitForFunction(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#dlg-flow7-reset').open);
+    await page.waitForTimeout(80);
+    const info = await page.evaluate(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const dlg = sr.querySelector('#dlg-flow7-reset');
+      const root = sr.querySelector('.vs-root');
+      const cs = getComputedStyle(dlg);
+      const confirmBtn = dlg.querySelector('.f7-reset-confirm');
+      const cancelBtn = dlg.querySelector('.f7-reset-cancel');
+      function rgb(str) { const m = String(str).match(/rgba?\(([^)]+)\)/); if (!m) return null; const p = m[1].split(',').map((x) => parseFloat(x)); return p.slice(0, 3); }
+      function lum(color) { const a = color.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * a[0] + 0.7152 * a[1] + 0.0722 * a[2]; }
+      const l1 = lum(rgb(getComputedStyle(confirmBtn).backgroundColor));
+      const l2 = lum(rgb(getComputedStyle(confirmBtn).color));
+      return {
+        open: dlg.open, skin: root.getAttribute('data-skin'), bg: cs.backgroundColor, radius: parseFloat(cs.borderRadius),
+        width: Math.round(dlg.getBoundingClientRect().width), vw: window.innerWidth,
+        overflow: dlg.scrollWidth - dlg.clientWidth,
+        title: dlg.querySelector('#f7-reset-title').textContent,
+        desc: dlg.querySelector('#f7-reset-desc').textContent,
+        safe: dlg.querySelector('#f7-reset-safe').textContent,
+        project: dlg.querySelector('#f7-reset-project-name').textContent,
+        cancel: cancelBtn.textContent.trim(), confirm: confirmBtn.textContent.trim(),
+        focusIsCancel: sr.activeElement === cancelBtn,
+        labelledby: dlg.getAttribute('aria-labelledby'), describedby: dlg.getAttribute('aria-describedby'),
+        confirmContrast: (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
+      };
+    });
+    resetDialogSkins[skin] = info;
+    check(skin + ': 重置进度 uses the in-workbench skin dialog with full context instead of native window.confirm',
+      dialogs.length === nativeDialogsBefore && info.open && info.skin === skin && info.title.includes('重置当前项目') &&
+      info.desc.includes('7 模块文本') && info.desc.includes('未定稿的改动会丢失') &&
+      info.safe.includes('不会删除项目文件夹里的任何文件') && info.project === '今晚，把快乐拆开！' &&
+      info.cancel === '取消' && info.confirm === '确认重置' && info.width <= info.vw - 32 && info.overflow <= 1 &&
+      info.labelledby === 'f7-reset-title' && info.describedby.includes('f7-reset-desc') && info.describedby.includes('f7-reset-safe'),
+      JSON.stringify(info));
+    check(skin + ': reset dialog uses that skin’s surface + corners, safe default focus, and readable danger action',
+      info.focusIsCancel && info.confirmContrast >= 4.5 &&
+      (skin === 'paper' ? info.bg === 'rgb(255, 255, 255)' && info.radius >= 14 : skin === 'handmade' ? info.bg === 'rgb(244, 236, 216)' && info.radius <= 6 : info.bg === 'rgb(29, 31, 36)' && info.radius <= 10),
+      JSON.stringify({ bg: info.bg, radius: info.radius, focusIsCancel: info.focusIsCancel, confirmContrast: +info.confirmContrast.toFixed(2) }));
+    await page.screenshot({ path: shot('51-reset-dialog-' + skin + '.png') });
+    if (skin === 'studio') await page.keyboard.press('Escape');
+    else await page.locator('#dlg-flow7-reset .f7-reset-cancel').click();
+    await page.waitForFunction(() => !document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#dlg-flow7-reset').open);
+    await page.waitForTimeout(120);
+    if (skin !== 'handmade') {
+      const dismissed = await page.evaluate(() => {
+        const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+        const active = sr.activeElement;
+        return { open: sr.querySelector('#dlg-flow7-reset').open, openDialogs: sr.querySelectorAll('dialog[open]').length, activeAct: active && active.getAttribute('data-act'), done: sr.querySelectorAll('#pipeline-bar .pipe-step.f7-step-done').length, script: sr.querySelector('#f7-script-text').value };
+      });
+      check(skin + ': ' + (skin === 'studio' ? 'Escape' : '取消') + ' closes the reset dialog, restores focus to the reset trigger, and changes nothing',
+        !dismissed.open && dismissed.openDialogs === 0 && dismissed.activeAct === 'f7-reset' && dismissed.done === progressBeforeResetDialog.done && dismissed.script === progressBeforeResetDialog.script,
+        JSON.stringify({ open: dismissed.open, activeAct: dismissed.activeAct, done: dismissed.done }));
+    }
+  }
+
+  await setSkinLive('paper');
+  const nativeDialogsBeforeConfirmReset = dialogs.length;
   await page.locator('[data-act="f7-reset"]').click();
+  await page.waitForFunction(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#dlg-flow7-reset').open);
+  await page.locator('#dlg-flow7-reset .f7-reset-confirm').click();
   await page.waitForFunction(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; return sr.querySelectorAll('#pipeline-bar .pipe-step.f7-step-todo').length === 7 && sr.querySelector('#f7-script-text') && sr.querySelector('#f7-script-text').value.length > 100; }, null, { timeout: 10000 });
   await page.waitForTimeout(400);
+  check('确认重置 closes the custom dialog and performs the reset without opening a native confirm', dialogs.length === nativeDialogsBeforeConfirmReset && await page.evaluate(() => !document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#dlg-flow7-reset').open), JSON.stringify(dialogs.slice(nativeDialogsBeforeConfirmReset)));
   const afterReset = await page.evaluate(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; return { todos: sr.querySelectorAll('#pipeline-bar .pipe-step.f7-step-todo').length, script: sr.querySelector('#f7-script-text').value, subs: Array.from(sr.querySelectorAll('#pipeline-bar .pipe-step')).map((n) => ((n.querySelector('.pipe-sub') || {}).textContent || '').trim()), toast: sr.querySelector('#toast-wrap').textContent }; });
   check('重置当前项目进度 clears all 7 statuses back to red (no green left; shot 0/3, final 1 个成片)', afterReset.todos === 7 && afterReset.subs.every((p, i) => (i === 4 ? p.includes('0/3') : i === 6 ? p === '1 个成片' : p === '未定稿')), JSON.stringify(afterReset.subs));
   check('after reset, texts re-hydrate from plugin fixed files on disk (剧本.md / 角色提示词.md / 关键帧提示词.md), not legacy md', afterReset.script.includes('【手改剧本】') && afterReset.script.length > 300, 'len=' + afterReset.script.length);
@@ -919,6 +1499,314 @@ try {
   await page.waitForTimeout(600);
 
   // =========================================================================
+  console.log('\n[14c] 各模块单条提示词/文本重生成（同一上游依据、只替换本条）+ 全链定稿不自动覆盖已有内容');
+  await setSkinLive('paper');
+  // Ensure sound text exists from disk (声音方案.md saved in [8]); regenerate batch only if absent.
+  await nav('fs-sound');
+  await page.waitForTimeout(350);
+  if (!(await page.evaluate(() => !!document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('[data-f7="soundBgm"]')))) {
+    await page.locator('[data-act="f7-regen"][data-f7-stage="sound"]').first().click();
+    await page.waitForFunction(() => !document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-busybar') && !!document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('[data-f7="soundBgm"]'), null, { timeout: 12000 });
+  }
+
+  // 1. 剧本定稿 → 角色已有提示词：不自动覆盖角色（全链保护）
+  await nav('fs-char');
+  const charBeforeScriptConfirm = await page.evaluate(() => Array.from(document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelectorAll('.f7-char-card textarea')).map((t) => t.value));
+  await nav('fs-script');
+  const scriptBasisText = await page.locator('#f7-script-text').inputValue();
+  const charCallsBeforeScriptConfirm = mockCallsOf('char').length;
+  await page.locator('[data-act="f7-confirm"][data-f7-stage="script"]').click();
+  await page.waitForFunction(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; const st = sr.querySelector('.f7-statusbar[data-f7-stage="script"]'); return st && st.classList.contains('f7-state-done') && !sr.querySelector('.f7-busybar'); }, null, { timeout: 8000 });
+  await page.waitForTimeout(200);
+  const scriptSkipToast = await page.evaluate(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#toast-wrap').textContent);
+  await nav('fs-char');
+  const charAfterScriptConfirm = await page.evaluate(() => ({
+    vals: Array.from(document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelectorAll('.f7-char-card textarea')).map((t) => t.value),
+    todo: document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-statusbar[data-f7-stage="char"]').classList.contains('f7-state-todo')
+  }));
+  check('全链保护 剧本定稿: 角色已有 4 条提示词 → 剧本与角色都定稿，但不自动重生成覆盖角色提示词',
+    mockCallsOf('char').length === charCallsBeforeScriptConfirm && charAfterScriptConfirm.vals.join('\n---\n') === charBeforeScriptConfirm.join('\n---\n') && charAfterScriptConfirm.todo && /角色/.test(scriptSkipToast) && /未自动覆盖/.test(scriptSkipToast),
+    JSON.stringify({ newCharCalls: mockCallsOf('char').length - charCallsBeforeScriptConfirm }));
+
+  // 2. 未定稿角色B 单独重新生成：只改 B，其他角色不动，依据包含当前剧本
+  await page.locator('[data-f7-kind="char"][data-f7-key="B"]').click();
+  await page.waitForFunction(() => { const t = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-char-card[data-f7-char="B"] textarea'); return t && t.value.includes('单条角色重生成') && !document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-busybar'); }, null, { timeout: 12000 });
+  const charBOnly = await page.evaluate(() => ({
+    vals: Array.from(document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelectorAll('.f7-char-card textarea')).map((t) => t.value),
+    todo: document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-statusbar[data-f7-stage="char"]').classList.contains('f7-state-todo')
+  }));
+  const lastCharCall = mockCallsOf('char')[mockCallsOf('char').length - 1];
+  const basisSnippet = scriptBasisText.trim().slice(0, 24);
+  check('角色B 单条重生成：只替换角色B提示词，其他角色与全局风格不变，上游依据包含当前剧本（弹确认文案说明只替换本条）',
+    charBOnly.vals[1].includes('单条角色重生成') && charBOnly.vals[0] === charAfterScriptConfirm.vals[0] && charBOnly.vals[2] === charAfterScriptConfirm.vals[2] && charBOnly.vals[3] === charAfterScriptConfirm.vals[3] && charBOnly.todo &&
+    lastCharCall.singleKind === 'char' && lastCharCall.user.includes(basisSnippet) && dialogs.some((d) => /只替换这一条/.test(d)),
+    JSON.stringify({ singleKind: lastCharCall.singleKind, hasBasis: lastCharCall.user.includes(basisSnippet) }));
+
+  // 3. 角色定稿后角色A 直接点「重新生成」→ 弹确认后自动解锁本模块，只改 A，磁盘同步更新
+  await page.locator('[data-act="f7-confirm"][data-f7-stage="char"]').click();
+  await page.waitForFunction(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; const st = sr.querySelector('.f7-statusbar[data-f7-stage="char"]'); return st && st.classList.contains('f7-state-done') && !sr.querySelector('.f7-busybar'); }, null, { timeout: 8000 });
+  const charDoneState = await page.evaluate(() => ({
+    readonly: document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-char-card[data-f7-char="A"] textarea').readOnly,
+    btnDisabled: document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('[data-f7-kind="char"][data-f7-key="A"]').disabled,
+    vals: Array.from(document.querySelectorAll('[data-dsh-video-workbench]')[0].shadowRoot.querySelectorAll('.f7-char-card textarea')).map((t) => t.value),
+    global: document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('[data-f7="globalStyle"]').value
+  }));
+  check('角色已定稿时：文本只读但角色A的「重新生成」按钮仍可直接点击（无需先手动解锁）', charDoneState.readonly === true && charDoneState.btnDisabled === false);
+  const dialogsBeforeADone = dialogs.length;
+  await page.locator('[data-f7-kind="char"][data-f7-key="A"]').click();
+  await page.waitForFunction(() => { const t = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-char-card[data-f7-char="A"] textarea'); return t && t.value.includes('单条角色重生成') && !document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-busybar'); }, null, { timeout: 12000 });
+  await page.waitForTimeout(300);
+  const charAAfter = await page.evaluate(() => {
+    const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+    return {
+      vals: Array.from(sr.querySelectorAll('.f7-char-card textarea')).map((t) => t.value),
+      global: sr.querySelector('[data-f7="globalStyle"]').value,
+      todo: sr.querySelector('.f7-statusbar[data-f7-stage="char"]').classList.contains('f7-state-todo'),
+      editable: !sr.querySelector('.f7-char-card[data-f7-char="A"] textarea').readOnly
+    };
+  });
+  const charDiskParsed = flow7.parseStageContent('char', readFixture('02.角色/角色提示词.md'));
+  const aDialogs = dialogs.slice(dialogsBeforeADone);
+  check('角色A 定稿态直接重生成：确认文案说明恢复未定稿；确认后只改 A、其他角色与全局风格不变，模块自动恢复未定稿并写入角色提示词.md',
+    aDialogs.length >= 1 && /当前已定稿/.test(aDialogs[0]) && /恢复为未定稿/.test(aDialogs[0]) && /角色A/.test(aDialogs[0]) &&
+    charAAfter.vals[0] !== charDoneState.vals[0] && charAAfter.vals[1] === charDoneState.vals[1] && charAAfter.vals[2] === charDoneState.vals[2] && charAAfter.vals[3] === charDoneState.vals[3] &&
+    charAAfter.global === charDoneState.global && charAAfter.todo && charAAfter.editable &&
+    charDiskParsed.items.length === 4 && charDiskParsed.items[0].prompt === charAAfter.vals[0] && charDiskParsed.items[1].prompt === charDoneState.vals[1],
+    JSON.stringify({ diskCount: charDiskParsed.items.length, todo: charAAfter.todo }));
+  await page.screenshot({ path: shot('45-item-regen-char.png') });
+
+  // 全局风格单条重生成（不动各角色提示词）
+  await page.locator('[data-f7-kind="charGlobal"]').click();
+  await page.waitForFunction(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('[data-f7="globalStyle"]').value.includes('单条重生成全局风格') && !document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-busybar'), null, { timeout: 12000 });
+  const afterGlobalOnly = await page.evaluate(() => ({ vals: Array.from(document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelectorAll('.f7-char-card textarea')).map((t) => t.value), global: document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('[data-f7="globalStyle"]').value }));
+  check('全局风格单条重生成只更新全局风格文本，不改动角色A–D提示词', afterGlobalOnly.global !== charAAfter.global && afterGlobalOnly.vals.join('|') === charAAfter.vals.join('|'));
+
+  // 4. 脚本单镜重生成 + 顶部整份重生成入口可见
+  await nav('fs-storyboard');
+  const sbRowsBeforeSingle = await page.evaluate(() => Array.from(document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelectorAll('#content .f7-script-row:not(.f7-script-thead)')).map((r) => ({ label: r.getAttribute('data-f7-label'), dur: r.querySelector('[data-f7="sbDur"]').value, combined: r.querySelector('[data-f7="sbCombined"]').value })));
+  await page.locator('[data-f7-kind="storyboard"][data-f7-key="2"]').click();
+  await page.waitForFunction(() => { const el = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-script-row[data-f7-label="2"] [data-f7="sbCombined"]'); return el && el.value.includes('单镜重生成') && !document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-busybar'); }, null, { timeout: 12000 });
+  await page.waitForTimeout(300);
+  const sbAfterSingle = await page.evaluate(() => Array.from(document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelectorAll('#content .f7-script-row:not(.f7-script-thead)')).map((r) => ({ label: r.getAttribute('data-f7-label'), dur: r.querySelector('[data-f7="sbDur"]').value, combined: r.querySelector('[data-f7="sbCombined"]').value })));
+  const sbDiskSingle = flow7.parseStageContent('storyboard', readFixture('03.脚本/分镜脚本.md')).storyboardShots;
+  const flat = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+  check('脚本镜头2 单独重生成：只替换镜头2的综合提示词/秒数/音效，镜头1、3完全不动，并同步写入分镜脚本.md',
+    sbRowsBeforeSingle.length >= 3 && sbAfterSingle.length >= 3 && sbAfterSingle[1].combined.includes('单镜重生成') && sbAfterSingle[1].combined.includes('镜头2') && sbAfterSingle[1].dur === '7' &&
+    sbAfterSingle[0].combined === sbRowsBeforeSingle[0].combined && sbAfterSingle[2].combined === sbRowsBeforeSingle[2].combined &&
+    sbDiskSingle.length === sbAfterSingle.length && flat(sbDiskSingle[1].combined) === flat(sbAfterSingle[1].combined) && flat(sbDiskSingle[0].combined) === flat(sbAfterSingle[0].combined) &&
+    readFixture('03.脚本/分镜脚本.md').includes('角色C单条重生成转身抛礼盒') && readFixture('03.脚本/分镜脚本.md').includes('| 2 | 7 |'),
+    JSON.stringify({ dur: sbAfterSingle[1].dur, diskRows: sbDiskSingle.length }));
+  check('脚本页顶部提供「重新生成整份脚本」按钮且每行有独立「重新生成」按钮',
+    await page.evaluate(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; const top = sr.querySelector('.f7-view-head [data-act="f7-regen"][data-f7-stage="storyboard"]'); return !!top && /重新生成整份脚本/.test(top.textContent) && sr.querySelectorAll('[data-f7-kind="storyboard"][data-act="f7-regen-item"]').length === sr.querySelectorAll('#content .f7-script-row:not(.f7-script-thead)').length; }));
+  await page.screenshot({ path: shot('46-item-regen-storyboard.png') });
+  await page.locator('.f7-view-head [data-act="f7-regen"][data-f7-stage="storyboard"]').click();
+  await page.waitForFunction(() => { const rows = Array.from(document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelectorAll('#content .f7-script-row:not(.f7-script-thead) [data-f7="sbCombined"]')); return rows.length > 0 && rows.every((t) => !t.value.includes('单镜重生成')) && !document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-busybar'); }, null, { timeout: 12000 });
+  check('脚本顶部「重新生成整份脚本」手动确认后覆盖整份脚本（回到模型整批草稿）', await page.evaluate(() => Array.from(document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelectorAll('[data-f7="sbCombined"]')).every((t) => t.value.includes('景别与运镜：MOCK-'))));
+
+  // 5. 关键帧单条重生成
+  await nav('fs-keyframe');
+  const kfBeforeSingle = await page.evaluate(() => Array.from(document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelectorAll('[data-f7="keyframePrompt"]')).map((t) => t.value));
+  await page.locator('[data-f7-kind="keyframe"][data-f7-key="2"]').click();
+  await page.waitForFunction(() => { const t = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('[data-f7-key="2"][data-f7="keyframePrompt"]'); return t && t.value.includes('单条关键帧重生成') && !document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-busybar'); }, null, { timeout: 12000 });
+  await page.waitForTimeout(250);
+  const kfAfterSingle = await page.evaluate(() => Array.from(document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelectorAll('[data-f7="keyframePrompt"]')).map((t) => t.value));
+  const kfDiskParsed = flow7.parseStageContent('keyframe', readFixture('04.关键帧/关键帧提示词.md')).items;
+  check('关键帧镜头2 单条重生成：只改镜头2关键帧提示词，镜头1、3不变，落盘关键帧提示词.md同步更新',
+    kfAfterSingle.length >= 3 && kfDiskParsed.length >= 3 && kfAfterSingle[1].includes('单条关键帧重生成') && kfAfterSingle[0] === kfBeforeSingle[0] && kfAfterSingle[2] === kfBeforeSingle[2] && kfDiskParsed[1].prompt === kfAfterSingle[1] && kfDiskParsed[0].prompt === kfBeforeSingle[0]);
+
+  // 6. 分镜单镜重生成：已定稿镜头1直接重生成 → 只把镜头1恢复未定稿，镜头3的定稿状态与文本完全不动
+  await nav('fs-shot');
+  await page.locator('[data-act="f7-confirm-shot"][data-f7-label="1"]').click();
+  await page.waitForFunction(() => { const c = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-shot-card[data-f7-label="1"]'); return c && c.getAttribute('data-f7-state') === 'done'; }, null, { timeout: 8000 });
+  await page.locator('[data-act="f7-confirm-shot"][data-f7-label="3"]').click();
+  await page.waitForFunction(() => { const c = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-shot-card[data-f7-label="3"]'); return c && c.getAttribute('data-f7-state') === 'done' && !document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-busybar'); }, null, { timeout: 8000 });
+  const shotBeforeSingle = await page.evaluate(() => {
+    const cards = Array.from(document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelectorAll('.f7-shot-card'));
+    return { prompts: cards.map((c) => c.querySelector('textarea').value), states: cards.map((c) => c.getAttribute('data-f7-state')), btn1Disabled: cards[0].querySelector('[data-f7-kind="shot"][data-f7-key="1"]').disabled };
+  });
+  const dialogsBeforeShot1 = dialogs.length;
+  await page.locator('[data-f7-kind="shot"][data-f7-key="1"]').click();
+  await page.waitForFunction(() => { const c = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-shot-card[data-f7-label="1"]'); return c && c.getAttribute('data-f7-state') === 'todo' && c.querySelector('textarea').value.includes('单条分镜重生成') && !document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-busybar'); }, null, { timeout: 12000 });
+  await page.waitForTimeout(250);
+  const shotAfterSingle = await page.evaluate(() => {
+    const cards = Array.from(document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelectorAll('.f7-shot-card'));
+    return { prompts: cards.map((c) => c.querySelector('textarea').value), states: cards.map((c) => c.getAttribute('data-f7-state')), pill: document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#pipeline-bar [data-view="fs-shot"] .pipe-sub').textContent };
+  });
+  const shotDiskParsed = flow7.parseStageContent('shot', readFixture('05.分镜/分镜提示词.md')).items;
+  check('分镜逐镜隔离：已定稿的镜头1可直接点重生成，确认后仅镜头1恢复未定稿并换新提示词，镜头3保持已定稿且内容不变、镜头2不变',
+    shotBeforeSingle.states.length >= 3 && shotDiskParsed.length >= 3 && shotBeforeSingle.states.join(',') === 'done,todo,done' && shotBeforeSingle.btn1Disabled === false &&
+    dialogs.slice(dialogsBeforeShot1).some((d) => /仅将本镜恢复为未定稿/.test(d)) &&
+    shotAfterSingle.states.join(',') === 'todo,todo,done' && shotAfterSingle.prompts[0].includes('单条分镜重生成') && shotAfterSingle.prompts[1] === shotBeforeSingle.prompts[1] && shotAfterSingle.prompts[2] === shotBeforeSingle.prompts[2] &&
+    shotAfterSingle.pill.includes('1/3') && shotDiskParsed[0].prompt === shotAfterSingle.prompts[0] && shotDiskParsed[2].prompt === shotBeforeSingle.prompts[2],
+    JSON.stringify({ states: shotAfterSingle.states, pill: shotAfterSingle.pill }));
+
+  // 7. 声音 BGM 与单镜音效分别重生成
+  await nav('fs-sound');
+  const soundBeforeSingle = await page.evaluate(() => ({ bgm: document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('[data-f7="soundBgm"]').value, cues: Array.from(document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelectorAll('.f7-sound-row textarea')).map((t) => t.value) }));
+  await page.locator('[data-f7-kind="soundBgm"]').click();
+  await page.waitForFunction(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('[data-f7="soundBgm"]').value.includes('单条重生成整体BGM') && !document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-busybar'), null, { timeout: 12000 });
+  const bgmOnlyAfter = await page.evaluate(() => ({ bgm: document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('[data-f7="soundBgm"]').value, cues: Array.from(document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelectorAll('.f7-sound-row textarea')).map((t) => t.value) }));
+  check('声音 BGM 单条重生成：只替换整体背景音乐建议，不改各镜音效建议', bgmOnlyAfter.bgm.includes('单条重生成整体BGM') && bgmOnlyAfter.cues.join('|') === soundBeforeSingle.cues.join('|'));
+  const firstCueLabel = await page.evaluate(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-sound-row').getAttribute('data-f7-label'));
+  await page.locator('[data-f7-kind="soundCue"][data-f7-key="' + firstCueLabel + '"]').click();
+  await page.waitForFunction((lbl) => {
+    const r = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-sound-row[data-f7-label="' + lbl + '"] textarea');
+    return r && r.value.includes('单条重生成音效') && !document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-busybar');
+  }, firstCueLabel, { timeout: 12000 });
+  await page.waitForTimeout(250);
+  const cueAfterSingle = await page.evaluate(() => ({ bgm: document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('[data-f7="soundBgm"]').value, cues: Array.from(document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelectorAll('.f7-sound-row textarea')).map((t) => t.value) }));
+  check('声音单镜音效建议重生成：只替换目标镜头音效，新 BGM 与其他镜头音效均保持不变',
+    cueAfterSingle.cues[0].includes('单条重生成音效') && cueAfterSingle.bgm === bgmOnlyAfter.bgm && cueAfterSingle.cues.slice(1).join('|') === bgmOnlyAfter.cues.slice(1).join('|') && readFixture('06.声音/声音方案.md').includes('单条重生成音效'));
+
+  // 8. 单条重生成失败不破坏原文；模型偶发坏输出自动重试一次后成功
+  await nav('fs-char');
+  const cPromptBeforeFail = await page.evaluate(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-char-card[data-f7-char="C"] textarea').value);
+  mock.failStages.add('char');
+  await page.locator('[data-f7-kind="char"][data-f7-key="C"]').click();
+  await page.waitForFunction(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; return !!sr.querySelector('.f7-errorbar') && !sr.querySelector('.f7-busybar'); }, null, { timeout: 10000 });
+  const charCFailState = await page.evaluate(() => ({ val: document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-char-card[data-f7-char="C"] textarea').value, err: document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-errorbar').textContent, global: document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('[data-f7="globalStyle"]').value }));
+  check('单条重生成模型失败：显示错误条且原角色C提示词与其他角色内容完全不被破坏',
+    charCFailState.val === cPromptBeforeFail && charCFailState.err.includes('角色C') && charCFailState.err.includes('mock 模型服务不可用'));
+  mock.failStages.delete('char');
+  await page.locator('[data-act="f7-dismiss-error"]').click();
+  mock.badJsonCount = 1;
+  const charCallsBeforeRetry = mockCallsOf('char').length;
+  await page.locator('[data-f7-kind="char"][data-f7-key="C"]').click();
+  await page.waitForFunction(() => { const t = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-char-card[data-f7-char="C"] textarea'); return t && t.value.includes('单条角色重生成') && !document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-busybar'); }, null, { timeout: 12000 });
+  const retryCalls = mockCallsOf('char').slice(charCallsBeforeRetry);
+  check('单条重生成遇到一次坏输出自动重试：第 1 次坏 JSON 后第 2 次成功写入新提示词', retryCalls.length === 2 && retryCalls.every((c) => c.singleKind === 'char'));
+
+  // =========================================================================
+  // =========================================================================
+  console.log('\n[14a] 内置高分技能规则包自动生效（无模型/模式选择条）+ 首/尾帧提示词 + 槽位参考图自动检测');
+  for (const v of ['fs-storyboard', 'fs-keyframe', 'fs-shot']) {
+    await nav(v);
+    const clean = await page.evaluate(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      return {
+        specBars: sr.querySelectorAll('.f7-specbar').length,
+        prefSelects: sr.querySelectorAll('[data-f7-pref], .f7-model-select, .f7-mode-select').length,
+        labels: Array.from(sr.querySelectorAll('label, span')).some((el) => el.textContent && el.textContent.trim() === '目标视频模型')
+      };
+    });
+    check(v + ': 页面上不再有「目标视频模型 / 生成方式」选择器区域（选择器已彻底移除）', clean.specBars === 0 && clean.prefSelects === 0 && !clean.labels, JSON.stringify(clean));
+  }
+
+  await nav('fs-keyframe');
+  const kfUiInit = await page.evaluate(() => {
+    const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+    return {
+      lastBoxes: sr.querySelectorAll('[data-f7="lastKeyframePrompt"]').length,
+      firstBoxes: sr.querySelectorAll('[data-f7="keyframePrompt"]').length,
+      tailRegenBtns: sr.querySelectorAll('[data-f7-kind="keyframeLast"]').length,
+      firstRegenBtns: sr.querySelectorAll('[data-f7-kind="keyframe"]').length
+    };
+  });
+  check('关键帧页保留成对的首/尾帧提示词编辑块与各自独立重生成按钮（无需选模式）',
+    kfUiInit.lastBoxes === kfUiInit.firstBoxes && kfUiInit.firstBoxes >= 3 && kfUiInit.tailRegenBtns === kfUiInit.firstBoxes && kfUiInit.firstRegenBtns === kfUiInit.firstBoxes,
+    JSON.stringify(kfUiInit));
+
+  const kfBatchBeforeCalls = mockCallsOf('keyframe').length;
+  await page.locator('.f7-view-head [data-act="f7-regen"][data-f7-stage="keyframe"]').click();
+  await page.waitForFunction(() => {
+    const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+    const tails = Array.from(sr.querySelectorAll('[data-f7="lastKeyframePrompt"]'));
+    return tails.length >= 3 && tails.every((t) => t.value.trim().length > 4 && t.value.includes('尾帧')) && !sr.querySelector('.f7-busybar');
+  }, null, { timeout: 15000 });
+  const kfBatchLastCall = mockCallsOf('keyframe')[mockCallsOf('keyframe').length - 1];
+  check('直接整批生成关键帧自动产出首帧+尾帧成对提示词，并注入 keyframe-image 规则包（system 无模式选择参数）',
+    mockCallsOf('keyframe').length === kfBatchBeforeCalls + 1 && kfBatchLastCall.system.includes('内置专业技能规则') && kfBatchLastCall.system.includes('首尾成对') && !kfBatchLastCall.system.includes('[flow7-prefs:'));
+
+  // Single tail-prompt regen isolation
+  const tailSnapBefore = await page.evaluate(() => {
+    const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+    return {
+      firsts: Array.from(sr.querySelectorAll('[data-f7="keyframePrompt"]')).map((t) => t.value),
+      lasts: Array.from(sr.querySelectorAll('[data-f7="lastKeyframePrompt"]')).map((t) => t.value)
+    };
+  });
+  await page.locator('[data-f7-kind="keyframeLast"][data-f7-key="2"]').click();
+  await page.waitForFunction(() => {
+    const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+    const t = sr.querySelector('[data-f7="lastKeyframePrompt"][data-f7-key="2"]');
+    return t && t.value.includes('单条尾帧重生成') && !sr.querySelector('.f7-busybar');
+  }, null, { timeout: 12000 });
+  await page.waitForTimeout(250);
+  const tailSnapAfter = await page.evaluate(() => {
+    const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+    return {
+      firsts: Array.from(sr.querySelectorAll('[data-f7="keyframePrompt"]')).map((t) => t.value),
+      lasts: Array.from(sr.querySelectorAll('[data-f7="lastKeyframePrompt"]')).map((t) => t.value)
+    };
+  });
+  const tailDiskText = readFixture('04.关键帧/关键帧提示词.md');
+  const tailDiskItems = flow7.parseStageContent('keyframe', tailDiskText).items;
+  check('尾帧提示词单条重生成只改镜头2尾帧（首帧与其他镜头完全不动），落盘可无损读回',
+    tailSnapAfter.firsts.join('|') === tailSnapBefore.firsts.join('|') &&
+    tailSnapAfter.lasts[0] === tailSnapBefore.lasts[0] && tailSnapAfter.lasts[2] === tailSnapBefore.lasts[2] &&
+    tailSnapAfter.lasts[1] !== tailSnapBefore.lasts[1] && tailSnapAfter.lasts[1].includes('单条尾帧重生成') &&
+    tailDiskItems.length === tailSnapAfter.lasts.length && tailDiskItems.every((it, i) => it.prompt === tailSnapAfter.firsts[i] && it.lastPrompt === tailSnapAfter.lasts[i]));
+
+  // End-to-end auto reference detection: give shot 2 BOTH first and last image files on disk, shot 3 stays empty
+  const kfDirReal = path.join(fixtureRoot, '04.关键帧');
+  const sampleImg = path.join(fixtureRoot, '04.关键帧', '镜头1.png');
+  const autoFirstFile = path.join(kfDirReal, '镜头2-首帧.png');
+  const autoLastFile = path.join(kfDirReal, '镜头2-尾帧.png');
+  fs.copyFileSync(sampleImg, autoFirstFile);
+  fs.copyFileSync(sampleImg, autoLastFile);
+  await nav('fs-keyframe');
+  await page.locator('[data-act="f7-refresh-disk"]').first().click();
+  await page.waitForTimeout(600);
+  await nav('fs-shot');
+  await page.waitForFunction(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelectorAll('[data-f7-kind="shot"]').length >= 3, null, { timeout: 6000 });
+
+  await page.locator('[data-f7-kind="shot"][data-f7-key="2"]').click();
+  await page.waitForFunction(() => {
+    const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+    const t = sr.querySelector('[data-f7="shotPrompt"][data-f7-key="2"]');
+    return t && t.value.includes('单条分镜重生成') && !sr.querySelector('.f7-busybar');
+  }, null, { timeout: 12000 });
+  const autoShot2Call = mockCallsOf('shot')[mockCallsOf('shot').length - 1];
+  check('前端自动读取镜头2槽位已导入首帧+尾帧图片，Host 自动按首尾帧写法提示模型（无需手选生成方式）',
+    autoShot2Call && autoShot2Call.user.includes('镜头 2：已导入首帧图与尾帧图') && autoShot2Call.user.includes('情况 B') && !autoShot2Call.user.includes('镜头 1：已导入'), autoShot2Call && autoShot2Call.user.slice(-300));
+
+  await page.locator('[data-f7-kind="shot"][data-f7-key="3"]').click();
+  await page.waitForFunction(() => {
+    const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+    const t = sr.querySelector('[data-f7="shotPrompt"][data-f7-key="3"]');
+    return t && t.value.includes('单条分镜重生成') && !sr.querySelector('.f7-busybar');
+  }, null, { timeout: 12000 });
+  const autoShot3Call = mockCallsOf('shot')[mockCallsOf('shot').length - 1];
+  check('镜头3未导入参考图时自动按文生视频写法提示（不写 @图片 引用），不同镜头互不干扰',
+    autoShot3Call && (autoShot3Call.user.includes('镜头 3：未导入任何参考图') || autoShot3Call.user.includes('镜头 3：未导入首帧图，但有')) && !autoShot3Call.user.includes('镜头 2：已导入首帧图与尾帧图'), autoShot3Call && autoShot3Call.user.slice(-300));
+  try { fs.unlinkSync(autoFirstFile); fs.unlinkSync(autoLastFile); } catch (e) {}
+
+  await page.waitForTimeout(3200);
+  for (const skin of ['paper', 'handmade', 'studio']) {
+    await setSkinLive(skin);
+    await nav('fs-keyframe');
+    await page.waitForTimeout(150);
+    const lay = await page.evaluate(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const root = sr.querySelector('.vs-root');
+      const card1 = sr.querySelector('.f7-kf-card[data-f7-label="1"]');
+      const cr = card1.getBoundingClientRect();
+      const ta = card1.querySelector('[data-f7="lastKeyframePrompt"]');
+      const r = ta.getBoundingClientRect();
+      return {
+        skin: root.getAttribute('data-skin'),
+        noSpecBar: !sr.querySelector('.f7-specbar') && !sr.querySelector('[data-f7-pref]'),
+        cardOverflow: card1.scrollWidth - card1.clientWidth,
+        tailOk: r.width > 150 && r.height > 40 && r.right <= cr.right + 1
+      };
+    });
+    check(skin + ': 无选择器干扰的关键帧首/尾提示词块正常渲染且无溢出', lay.skin === skin && lay.noSpecBar && lay.cardOverflow <= 1 && lay.tailOk, JSON.stringify(lay));
+    await page.locator('.f7-kf-card[data-f7-label="1"]').screenshot({ path: shot('49b-prompt-packs-kfcard-' + skin + '.png') });
+  }
+  await setSkinLive('paper');
+
+  // =========================================================================
+  // =========================================================================
   console.log('\n[14b] 「选择文件夹」两段按钮：直接弹系统选择框（不经弹窗）+ 问号悬浮说明文件夹结构');
   await setSkinLive('paper');
   await page.mouse.move(4, 4);
@@ -931,7 +1819,7 @@ try {
     const group = sr.querySelector('.folder-pick-group');
     const wrap = sr.querySelector('#folder-pick-wrap');
     const dream = sr.querySelector('#btn-start-dream');
-    const chip = sr.querySelector('#btn-folder-path');
+    const removed = { pathChip: !!sr.querySelector('#btn-folder-path'), projectPath: !!sr.querySelector('#project-path'), layoutTag: !!sr.querySelector('#layout-tag') };
     const tip = sr.querySelector('#folder-pick-tip');
     const helpSvg = help && help.querySelector('svg.ic');
     const sepRect = sep ? sep.getBoundingClientRect() : null;
@@ -941,7 +1829,7 @@ try {
     const dreamRect = dream ? dream.getBoundingClientRect() : null;
     return {
       pickExists: !!pick, helpExists: !!help, dlgExists: !!sr.querySelector('#dlg-folder'),
-      pickAct: pick ? pick.getAttribute('data-act') : '', pathAct: chip ? chip.getAttribute('data-act') : '',
+      pickAct: pick ? pick.getAttribute('data-act') : '', removed,
       pickLabel: pick ? pick.textContent.trim() : '', hasPlusIcon: !!(pick && pick.querySelectorAll('svg.ic path').length >= 2),
       sepIsDiv: !!(sep && sep.classList.contains('folder-pick-divider') && sep.nextElementSibling === help),
       sepWidth: sepRect ? sepRect.width : 0, sepHeight: sepRect ? sepRect.height : 0,
@@ -954,7 +1842,7 @@ try {
     };
   });
   check('选择文件夹 is a two-part control: original left segment + vertical divider + circled-? right segment, 开始造梦 to its right, old dialog removed',
-    segInfo.pickExists && segInfo.helpExists && !segInfo.dlgExists && segInfo.pickAct === 'folder-native-pick' && segInfo.pathAct === 'folder-native-pick' &&
+    segInfo.pickExists && segInfo.helpExists && !segInfo.dlgExists && segInfo.pickAct === 'folder-native-pick' && !segInfo.removed.pathChip && !segInfo.removed.projectPath && !segInfo.removed.layoutTag &&
     segInfo.pickLabel === '选择文件夹' && segInfo.hasPlusIcon && segInfo.sepIsDiv && segInfo.sepWidth === 1 && segInfo.sepHeight >= 24 && segInfo.helpCircle &&
     segInfo.helpExpanded === 'false' && segInfo.helpCtrl === 'folder-pick-tip' && segInfo.tipHiddenInit && segInfo.tipDisplay === 'none' && segInfo.role === 'tooltip' &&
     segInfo.wrapBeforeDream && segInfo.groupInsideWrap && segInfo.helpAfterPick && segInfo.dreamAfterGroup, JSON.stringify(segInfo));
@@ -985,10 +1873,10 @@ try {
       nearAnchor: (r.top >= h.bottom - 2 && r.top <= h.bottom + 20) || (r.bottom <= h.top + 2 && r.bottom >= h.top - 20)
     };
   });
-  check('hovering the circled-? shows a tooltip explaining folder levels, all 7 module folders and compatible layouts, anchored and inside viewport',
-    tipInfo.dirs === 7 && tipInfo.text.includes('外层文件夹 A') && tipInfo.text.includes('具体项目文件夹') &&
-    ['01.剧本', '02.角色', '03.脚本', '04.关键帧', '05.分镜', '06.声音', '07.成品'].every((d) => tipInfo.text.includes(d)) &&
-    tipInfo.text.includes('角色资产') && tipInfo.text.includes('只读') &&
+  check('hovering the circled-? shows a tooltip explaining folder levels, all 7 module folders plus 素材收件箱, anchored and inside viewport',
+    tipInfo.dirs === 8 && tipInfo.text.includes('外层文件夹 A') && tipInfo.text.includes('具体项目文件夹') &&
+    ['01.剧本', '02.角色', '03.脚本', '04.关键帧', '05.分镜', '06.声音', '07.成品', '素材收件箱'].every((d) => tipInfo.text.includes(d)) &&
+    tipInfo.text.includes('只读') &&
     tipInfo.left >= 0 && tipInfo.right <= tipInfo.vw && tipInfo.bottom <= tipInfo.vh && tipInfo.nearAnchor, JSON.stringify(tipInfo));
 
   const saveTipShots = async (tag) => {
@@ -1054,7 +1942,7 @@ try {
   // Direct native folder pick: cancel, error toast feedback, and path-chip direct pick (no dialog ever).
   nativePickMock.mode = 'cancel';
   const callsBeforeCancel = nativePickMock.calls.length;
-  const pathBeforeCancel = await page.locator('#project-path').textContent();
+  const pathBeforeCancel = await page.locator('#project-select').getAttribute('data-project-dir');
   await page.locator('#btn-folder-pick').click();
   await page.waitForFunction(() => {
     const b = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#btn-folder-pick');
@@ -1064,7 +1952,7 @@ try {
   const cancelInfo = await page.evaluate(() => {
     const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
     const ts = sr.querySelectorAll('#toast-wrap .toast');
-    return { path: sr.querySelector('#project-path').textContent, status: sr.querySelector('#folder-pick-status').textContent, dlg: !!sr.querySelector('#dlg-folder'), toast: ts.length ? ts[ts.length - 1].textContent : '' };
+    return { path: sr.querySelector('#project-select').getAttribute('data-project-dir'), status: sr.querySelector('#folder-pick-status').textContent, dlg: !!sr.querySelector('#dlg-folder'), toast: ts.length ? ts[ts.length - 1].textContent : '' };
   });
   check('clicking 选择文件夹 calls the native system picker directly (no modal), and OS cancel leaves folder unchanged without error toast',
     nativePickMock.calls.length === callsBeforeCancel + 1 && cancelInfo.path === pathBeforeCancel && cancelInfo.status.includes('已取消') && !cancelInfo.dlg && !/未能|无法/.test(cancelInfo.toast), JSON.stringify({ calls: nativePickMock.calls.length - callsBeforeCancel, cancelInfo }));
@@ -1078,15 +1966,11 @@ try {
   }, null, { timeout: 5000 });
   check('native picker failure is surfaced as a visible toast without any modal dialog', await page.evaluate(() => !document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#dlg-folder')));
 
-  nativePickMock.mode = 'cancel';
-  const callsBeforeChip = nativePickMock.calls.length;
-  await page.locator('#btn-folder-path').click();
-  for (let i = 0; i < 50 && nativePickMock.calls.length < callsBeforeChip + 1; i++) await sleep(50);
-  await page.waitForFunction(() => {
-    const b = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#btn-folder-path');
-    return b && !b.disabled;
-  }, null, { timeout: 5000 });
-  check('clicking the path chip also opens native system picker directly (no modal)', nativePickMock.calls.length >= callsBeforeChip + 1 && await page.evaluate(() => !document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#dlg-folder')));
+  const afterCleanup = await page.evaluate(() => {
+    const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+    return { pathChip: !!sr.querySelector('#btn-folder-path'), projectPath: !!sr.querySelector('#project-path'), layoutTag: !!sr.querySelector('#layout-tag') };
+  });
+  check('顶部路径标签 / 项目路径文字 / 目录结构标签在真实页面中不存在（已彻底移除）', !afterCleanup.pathChip && !afterCleanup.projectPath && !afterCleanup.layoutTag, JSON.stringify(afterCleanup));
 
   // =========================================================================
   console.log('\n[15] 选择外层文件夹 A → 开始造梦 → 新建项目与 7 个模块目录 → 刷新保留');
@@ -1097,10 +1981,10 @@ try {
   await page.locator('#btn-folder-pick').click();
   await page.waitForFunction((dir) => {
     const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
-    const p = sr.querySelector('#project-path');
+    const p = sr.querySelector('#project-select');
     const b = sr.querySelector('#btn-start-dream');
     const pickBtn = sr.querySelector('#btn-folder-pick');
-    return !sr.querySelector('#dlg-folder') && p && p.textContent === dir && b && b.getAttribute('aria-disabled') === 'false' && pickBtn && !pickBtn.disabled && !!sr.querySelector('#content .f7-page');
+    return !sr.querySelector('#dlg-folder') && p && p.getAttribute('data-project-dir') === dir && b && b.getAttribute('aria-disabled') === 'false' && pickBtn && !pickBtn.disabled && !!sr.querySelector('#content .f7-page');
   }, dreamWorkspaceReal, { timeout: 12000 });
   await page.waitForTimeout(350);
   const emptyWorkspaceBtn = await page.evaluate(() => {
@@ -1134,7 +2018,7 @@ try {
       moduleColumns: getComputedStyle(sr.querySelector('#dlg-dream .vd-dream-modules')).gridTemplateColumns.split(' ').length
     };
   });
-  check('opening the dialog names the project and previews exactly the seven reference module folders', dreamDialog.open && dreamDialog.root === dreamWorkspaceReal && dreamDialog.modules.join('|') === '01剧本|02角色|03脚本|04关键帧|05分镜|06声音|07成品' && dreamDialog.submitLabel.includes('创建并开始造梦') && dreamDialog.labelled && dreamDialog.fits && dreamDialog.moduleColumns >= 2, JSON.stringify(dreamDialog));
+  check('opening the dialog names the project and previews seven module folders plus 素材收件箱', dreamDialog.open && dreamDialog.root === dreamWorkspaceReal && dreamDialog.modules.join('|') === '01剧本|02角色|03脚本|04关键帧|05分镜|06声音|07成品|素材收件箱' && dreamDialog.submitLabel.includes('创建并开始造梦') && dreamDialog.labelled && dreamDialog.fits && dreamDialog.moduleColumns >= 2, JSON.stringify(dreamDialog));
 
   await page.locator('#dream-create-submit').click();
   await page.waitForFunction(() => {
@@ -1219,16 +2103,15 @@ try {
     const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
     const sel = sr.querySelector('#project-select');
     const dlg = sr.querySelector('#dlg-dream');
-    const p = sr.querySelector('#project-path');
-    return !!(dlg && !dlg.open && sel && sel.selectedOptions[0] && sel.selectedOptions[0].textContent.trim() === args.name && p && p.textContent === args.dir && sr.querySelector('.vs-root').getAttribute('data-view') === 'fs-script' && sr.querySelector('#f7-script-text'));
+    return !!(dlg && !dlg.open && sel && sel.selectedOptions[0] && sel.selectedOptions[0].textContent.trim() === args.name && sel.getAttribute('data-project-dir') === args.dir && sr.querySelector('.vs-root').getAttribute('data-view') === 'fs-script' && sr.querySelector('#f7-script-text'));
   }, { name: dreamName, dir: dreamProjectDir }, { timeout: 15000 });
   await page.waitForTimeout(500);
   const newProjectId = await page.locator('#project-select').inputValue();
 
   const firstChildren = fs.readdirSync(dreamProjectDir).sort();
-  const firstModuleDirs = ['01.剧本', '02.角色', '03.脚本', '04.关键帧', '05.分镜', '06.声音', '07.成品'].slice().sort();
+  const firstModuleDirs = ['01.剧本', '02.角色', '03.脚本', '04.关键帧', '05.分镜', '06.声音', '07.成品', '素材收件箱'].slice().sort();
   const firstDirsClean = firstChildren.join('|') === firstModuleDirs.join('|') && firstChildren.every((n) => fs.statSync(path.join(dreamProjectDir, n)).isDirectory() && fs.readdirSync(path.join(dreamProjectDir, n)).length === 0);
-  check('UI creation produces A/造梦测试 A with exactly the seven empty module folders and no stray files', fs.existsSync(dreamProjectDir) && firstDirsClean, JSON.stringify({ exists: fs.existsSync(dreamProjectDir), children: firstChildren, clean: firstDirsClean }));
+  check('UI creation produces A/造梦测试 A with seven module folders plus 素材收件箱 and no stray files', fs.existsSync(dreamProjectDir) && firstDirsClean, JSON.stringify({ exists: fs.existsSync(dreamProjectDir), children: firstChildren, clean: firstDirsClean }));
 
   const createdUi = await page.evaluate(() => {
     const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
@@ -1237,17 +2120,57 @@ try {
     const steps = Array.from(sr.querySelectorAll('#pipeline-bar .pipe-step')).map((n) => ((n.querySelector('.pipe-sub') || {}).textContent || '').trim());
     return {
       view: sr.querySelector('.vs-root').getAttribute('data-view'),
-      projectPath: sr.querySelector('#project-path').textContent,
+      projectPath: sr.querySelector('#project-select').getAttribute('data-project-dir'),
       script: ta ? ta.value : null, readonly: ta ? ta.readOnly : null, placeholder: ta ? ta.placeholder : '',
-      steps, layoutTag: sr.querySelector('#layout-tag').textContent,
+      steps, layoutTag: !!sr.querySelector('#layout-tag'),
       btnDisabled: btn.disabled, btnAriaDisabled: btn.getAttribute('aria-disabled'), btnTitle: btn.title,
       toast: Array.from(sr.querySelectorAll('#toast-wrap .toast')).map((n) => n.textContent).join(' | '),
       selectText: sr.querySelector('#project-select').selectedOptions[0].textContent.trim()
     };
   });
-  check('after creation the app enters the new project at 剧本 with a blank editable script and all seven modules ready', createdUi.view === 'fs-script' && createdUi.projectPath === dreamProjectDir && createdUi.selectText === dreamName && createdUi.script === '' && createdUi.readonly === false && createdUi.placeholder.length > 20 && createdUi.steps.join('|') === '未定稿|未定稿|未定稿|未定稿|未定稿|未定稿|待放入成片' && createdUi.layoutTag === '01–07 七目录结构', JSON.stringify(createdUi));
+  check('after creation the app enters the new project at 剧本 with a blank editable script and all seven modules ready', createdUi.view === 'fs-script' && createdUi.projectPath === dreamProjectDir && createdUi.selectText === dreamName && createdUi.script === '' && createdUi.readonly === false && createdUi.placeholder.length > 20 && createdUi.steps.join('|') === '未定稿|未定稿|未定稿|未定稿|未定稿|未定稿|待放入成片' && !createdUi.layoutTag, JSON.stringify(createdUi));
   check('the dream button stays enabled and its target is still outer folder A, not the new child project', createdUi.btnDisabled === false && createdUi.btnAriaDisabled === 'false' && createdUi.btnTitle.includes(dreamWorkspaceReal) && !createdUi.btnTitle.includes(dreamProjectDir), JSON.stringify({ title: createdUi.btnTitle }));
-  check('creation feedback confirms the new project and seven module folders', /已创建/.test(createdUi.toast) && /7 个模块文件夹/.test(createdUi.toast), createdUi.toast);
+  check('creation feedback confirms the new project module folders and 素材收件箱', /已创建/.test(createdUi.toast) && /7 个模块文件夹/.test(createdUi.toast) && /素材收件箱/.test(createdUi.toast), createdUi.toast);
+
+  const dropdownLayout1 = await page.evaluate(() => {
+    const sel = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#project-select');
+    const suOpt = sel.querySelector('option[value="su"]');
+    const xmasOpt = sel.querySelector('option[value="xmas"]');
+    const pick = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#btn-folder-pick');
+    return {
+      optgroups: sel.querySelectorAll('optgroup').length,
+      firstValue: sel.options[0] && sel.options[0].value,
+      optionLabels: Array.prototype.map.call(sel.options, (o) => o.textContent.trim()),
+      optionValues: Array.prototype.map.call(sel.options, (o) => o.value),
+      firstTopLevel: sel.options[0] && sel.options[0].parentElement === sel,
+      builtinOptionCount: sel.querySelectorAll('option[value="xmas"], option[value="su"]').length,
+      builtinsInDom: !!(suOpt || xmasOpt),
+      pickLabel: pick ? pick.textContent.trim() : '',
+      pickTitle: pick ? pick.title : '',
+      pickAria: pick ? pick.getAttribute('aria-label') : ''
+    };
+  });
+  check('有真实本地项目后下拉只列本地项目：新项目在首位且为顶层选项（无 optgroup），内置样例 xmas/su 连 DOM 选项都不存在',
+    dropdownLayout1.optgroups === 0 && dropdownLayout1.firstValue === newProjectId && dropdownLayout1.firstTopLevel && dropdownLayout1.builtinOptionCount === 0 && !dropdownLayout1.builtinsInDom && dropdownLayout1.optionLabels.length === 1 && dropdownLayout1.optionLabels[0] === dreamName,
+    JSON.stringify(dropdownLayout1));
+  check('dropdown omits the current outer folder itself and the right folder button shows its name truncated to 5 chars + ellipsis with full hover title',
+    dropdownLayout1.optionLabels.indexOf('外层工作区 A') === -1 && !dropdownLayout1.optionValues.includes('local-' + 'outer') && dropdownLayout1.pickLabel === '外层工作区…' && dropdownLayout1.pickTitle.includes('当前已选择文件夹：外层工作区 A') && dropdownLayout1.pickTitle.includes(dreamWorkspaceReal) && dropdownLayout1.pickAria.includes('外层工作区 A'), JSON.stringify(dropdownLayout1));
+
+  const shortWorkspaceDir = path.join(fixtureParent, '短目录');
+  fs.mkdirSync(shortWorkspaceDir, { recursive: true });
+  nativePickMock.path = fs.realpathSync(shortWorkspaceDir);
+  await page.locator('#btn-folder-pick').click();
+  await page.waitForFunction((dir) => {
+    const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+    return sr.querySelector('#project-select').getAttribute('data-project-dir') === dir && sr.querySelector('#btn-folder-pick').textContent.trim() === '短目录';
+  }, shortWorkspaceDir, { timeout: 8000 });
+  check('folder name of 5 chars or fewer is shown in full without ellipsis on the right button', await page.evaluate((fullDir) => {
+    const b = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#btn-folder-pick');
+    return b.textContent.trim() === '短目录' && b.title.includes(fullDir);
+  }, fs.realpathSync(shortWorkspaceDir)));
+  // Switch back to the first created project before continuing sibling creation checks.
+  await page.locator('#project-select').selectOption(newProjectId);
+  await page.waitForFunction((dir) => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#project-select').getAttribute('data-project-dir') === dir, dreamProjectDir, { timeout: 8000 });
 
   const newState = await waitForState((s) => s.projectId === newProjectId && s.projects[newProjectId] && s.projects[newProjectId].dreamRoot === dreamWorkspaceReal && Array.isArray(s.projects[newProjectId].shots) && s.projects[newProjectId].shots.length === 0 && s.flow7ByProject && s.flow7ByProject[newProjectId] && Array.isArray(s.flow7ByProject[newProjectId].storyboard) && s.flow7ByProject[newProjectId].storyboard.length === 0, 8000);
   check('persisted state keeps the new empty project, its outer workspace A and an empty flow7 storyboard', newState.projects[newProjectId].createdByDream === true && newState.projects[newProjectId].flow7Structured === true && newState.projects[newProjectId].dir === dreamProjectDir, JSON.stringify({ id: newProjectId, dreamRoot: newState.projects[newProjectId].dreamRoot, shots: newState.projects[newProjectId].shots.length }));
@@ -1288,7 +2211,7 @@ try {
     const sel = sr.querySelector('#project-select');
     const ta = sr.querySelector('#f7-script-text');
     const b = sr.querySelector('#btn-start-dream');
-    return !!(sel && sel.value === args.id && ta && ta.value === '' && b && b.getAttribute('aria-disabled') === 'false' && b.title.includes(args.root) && sr.querySelector('#project-path').textContent === args.dir);
+    return !!(sel && sel.value === args.id && ta && ta.value === '' && b && b.getAttribute('aria-disabled') === 'false' && b.title.includes(args.root) && sr.querySelector('#project-select').getAttribute('data-project-dir') === args.dir);
   }, { id: newProjectId, root: dreamWorkspaceReal, dir: dreamProjectDir }, { timeout: 12000 });
   await page.waitForTimeout(400);
   const afterDreamReload = await page.evaluate(() => {
@@ -1309,7 +2232,7 @@ try {
   await page.waitForFunction((args) => {
     const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
     const sel = sr.querySelector('#project-select');
-    return !!(sel && sel.selectedOptions[0].textContent.trim() === args.name && sr.querySelector('#project-path').textContent === args.dir && !sr.querySelector('#dlg-dream').open);
+    return !!(sel && sel.selectedOptions[0].textContent.trim() === args.name && sr.querySelector('#project-select').getAttribute('data-project-dir') === args.dir && !sr.querySelector('#dlg-dream').open);
   }, { name: secondName, dir: secondProjectDir }, { timeout: 15000 });
   await page.waitForTimeout(500);
   const secondProjectId = await page.locator('#project-select').inputValue();
@@ -1318,22 +2241,662 @@ try {
   check('clicking 「开始造梦」 again from the first new project creates a sibling under A, never a nested project', secondProjectId !== newProjectId && siblingsOk, JSON.stringify({ first: fs.readdirSync(dreamProjectDir).sort(), workspace: fs.readdirSync(dreamWorkspace).sort() }));
   const siblingState = await waitForState((s) => s.projectId === secondProjectId && s.projects[secondProjectId] && s.projects[secondProjectId].dreamRoot === dreamWorkspaceReal && s.projects[newProjectId] && s.projects[newProjectId].dreamRoot === dreamWorkspaceReal, 8000);
   check('both sibling projects persist with the same outer workspace A', siblingState.projects[newProjectId].dir === dreamProjectDir && siblingState.projects[secondProjectId].dir === secondProjectDir, JSON.stringify({ first: siblingState.projects[newProjectId].dir, second: siblingState.projects[secondProjectId].dir }));
+  const dropdownSiblings = await page.evaluate((ids) => {
+    const sel = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#project-select');
+    const values = Array.prototype.map.call(sel.options, (o) => o.value);
+    const firstIdx = values.indexOf(ids.first);
+    const secondIdx = values.indexOf(ids.second);
+    return {
+      optgroups: sel.querySelectorAll('optgroup').length,
+      topValue: values[0],
+      firstIdx,
+      secondIdx,
+      bothTopLevel: firstIdx >= 0 && secondIdx >= 0 && sel.options[firstIdx].parentElement === sel && sel.options[secondIdx].parentElement === sel
+    };
+  }, { first: newProjectId, second: secondProjectId });
+  check('both sibling local projects appear as top-level options at the top of the dropdown (current sibling first, no optgroup)',
+    dropdownSiblings.optgroups === 0 && dropdownSiblings.topValue === secondProjectId && dropdownSiblings.secondIdx === 0 && dropdownSiblings.firstIdx > 0 && dropdownSiblings.bothTopLevel, JSON.stringify(dropdownSiblings));
 
-  // Built-in samples have no local workspace, so the button must disable again.
-  await page.locator('#project-select').selectOption('xmas');
+  // Switching between real sibling projects must update the name + folder path together and
+  // remember the choice (the dropdown never offers the built-in samples while local projects exist).
+  await page.locator('#project-select').selectOption(newProjectId);
+  await page.waitForFunction((dir) => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#project-select').getAttribute('data-project-dir') === dir, dreamProjectDir, { timeout: 8000 });
   await page.waitForTimeout(350);
-  const disabledOnBuiltin = await page.evaluate(() => {
-    const b = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#btn-start-dream');
-    return { ariaDisabled: b.getAttribute('aria-disabled'), nativeDisabled: b.disabled };
-  });
-  await page.locator('#project-select').selectOption(secondProjectId);
-  await page.waitForTimeout(350);
-  const enabledOnLocalAgain = await page.evaluate(() => {
+  const switchedToFirst = await page.evaluate(() => {
     const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+    const sel = sr.querySelector('#project-select');
     const b = sr.querySelector('#btn-start-dream');
-    return { ariaDisabled: b.getAttribute('aria-disabled'), disabled: b.disabled, title: b.title };
+    return { value: sel.value, label: sel.selectedOptions[0].textContent.trim(), path: sr.querySelector('#project-select').getAttribute('data-project-dir'), labels: Array.from(sel.options).map((o) => o.textContent.trim()), ariaDisabled: b.getAttribute('aria-disabled'), disabled: b.disabled, title: b.title };
   });
-  check('the button is marked unavailable for a built-in sample and re-enables with the saved A target for a local project', disabledOnBuiltin.ariaDisabled === 'true' && disabledOnBuiltin.nativeDisabled === false && enabledOnLocalAgain.ariaDisabled === 'false' && enabledOnLocalAgain.disabled === false && enabledOnLocalAgain.title.includes(dreamWorkspaceReal), JSON.stringify({ disabledOnBuiltin, enabledOnLocalAgain }));
+  const firstChoicePersisted = await waitForState((s) => s.projectId === newProjectId && s.lastLocalProjectId === newProjectId, 8000).then(() => true, () => false);
+  check('切回另一个本地项目后：下拉选中项、路径标签与文件夹按钮指向同一个真实项目文件夹，且选择已持久化（lastLocalProjectId）',
+    switchedToFirst.value === newProjectId && switchedToFirst.label === dreamName && switchedToFirst.path === dreamProjectDir && switchedToFirst.labels.length === 3 && switchedToFirst.labels.includes(dreamName) && switchedToFirst.labels.includes(secondName) && switchedToFirst.labels.includes('短目录') && !switchedToFirst.labels.includes('今晚，把快乐拆开！') && !switchedToFirst.labels.includes('算力之巅（第 1 集）') && switchedToFirst.ariaDisabled === 'false' && switchedToFirst.disabled === false && switchedToFirst.title.includes(dreamWorkspaceReal) && firstChoicePersisted,
+    JSON.stringify({ switchedToFirst, firstChoicePersisted }));
+  await page.locator('#project-select').selectOption(secondProjectId);
+  await page.waitForFunction((dir) => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#project-select').getAttribute('data-project-dir') === dir, secondProjectDir, { timeout: 8000 });
+  await page.waitForTimeout(350);
+
+  // [15c] Turn the rich sample snapshot into a real local project backed by the fixture folder.
+  // (In production a built-in snapshot is never listed once local projects exist; this is how the
+  //  media-import section keeps exercising the real flow7/media routes against fixtureRoot.)
+  await sleep(700);
+  {
+    const beforeLocalXmas = await getState();
+    const localXmas = JSON.parse(JSON.stringify(beforeLocalXmas));
+    localXmas.projects.xmas.external = true;
+    localXmas.projects.xmas.dir = REAL_XMAS_DIR;
+    localXmas.projects.xmas.dreamRoot = REAL_XMAS_DIR;
+    localXmas.projectId = 'xmas';
+    localXmas.lastLocalProjectId = 'xmas';
+    const convertRes = await fetch(base + '/video-workbench/api/state', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(localXmas) });
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('.f7-page', { timeout: 20000 });
+    await page.waitForFunction((dir) => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const sel = sr.querySelector('#project-select');
+      return !!(sel && sel.value === 'xmas' && sel.selectedOptions[0] && sel.selectedOptions[0].getAttribute('data-local') === '1' && sr.querySelector('#project-select').getAttribute('data-project-dir') === dir);
+    }, REAL_XMAS_DIR, { timeout: 15000 });
+    await page.waitForTimeout(400);
+    const localXmasUi = await page.evaluate(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const sel = sr.querySelector('#project-select');
+      return {
+        value: sel.value, label: sel.selectedOptions[0].textContent.trim(), path: sr.querySelector('#project-select').getAttribute('data-project-dir'),
+        options: Array.from(sel.options).map((o) => ({ value: o.value, label: o.textContent.trim(), local: o.getAttribute('data-local') })),
+        hasBuiltinSu: !!sel.querySelector('option[value="su"]'), external: sr.querySelector('.vs-root').getAttribute('data-external')
+      };
+    });
+    check('本地项目存在时下拉只列真实本地项目：打开「今晚，把快乐拆开！」本地文件夹后选中项/路径都指向该真实目录，内置 su 不在 DOM 里',
+      convertRes.ok && localXmasUi.value === 'xmas' && localXmasUi.label === '今晚，把快乐拆开！' && localXmasUi.path === REAL_XMAS_DIR && localXmasUi.options.length === 4 && localXmasUi.options[0].value === 'xmas' && localXmasUi.options.every((o) => o.local === '1') && !localXmasUi.hasBuiltinSu && localXmasUi.external === '1',
+      JSON.stringify(localXmasUi));
+  }
+  console.log('\n[16] 第一期媒体免手动归档：槽位/粘贴/拖拽/版本/收件箱/自动刷新');
+  {
+    const startPageErr = pageErrors.length, startConsoleErr = consoleErrors.length, startReqFail = requestFailures.length;
+    const crcTable = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1); t[n] = c >>> 0; } return t; })();
+    const crc32 = (buf) => { let c = 0xffffffff; for (const b of buf) c = crcTable[(c ^ b) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+    const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type, 'ascii'), data]); const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td)); return Buffer.concat([len, td, crc]); };
+    const solidPng = (w, h, rgb) => {
+      const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+      const row = Buffer.alloc(1 + w * 3); for (let x = 0; x < w; x++) { row[1 + x * 3] = rgb[0]; row[2 + x * 3] = rgb[1]; row[3 + x * 3] = rgb[2]; }
+      const raw = Buffer.concat(Array.from({ length: h }, () => row));
+      return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+    };
+    const extMediaDir = path.join(fixtureParent, 'phase1-external-files');
+    fs.mkdirSync(extMediaDir, { recursive: true });
+    const srcPng1 = path.join(extMediaDir, 'jimeng-图A.png');
+    fs.writeFileSync(srcPng1, solidPng(120, 68, [210, 70, 40]));
+    const srcPngStat = fs.statSync(srcPng1);
+    const manifestPath = path.join(fixtureRoot, '.video-workbench-media.json');
+    const readDiskManifest = () => { try { return JSON.parse(fs.readFileSync(manifestPath, 'utf8')); } catch { return { items: [], selected: {} }; } };
+    const listKfNames = () => fs.readdirSync(path.join(fixtureRoot, '04.关键帧')).filter((n) => !n.endsWith('.md')).sort();
+    const listShotNames = () => fs.readdirSync(path.join(fixtureRoot, '05.分镜')).filter((n) => !n.endsWith('.md')).sort();
+    const dropFilesInPage = async (selector, specs) => page.evaluate(async ({ selector, specs }) => {
+      const dt = new DataTransfer();
+      for (const s of specs) {
+        let blob;
+        if (s.fromUrl) blob = await (await fetch(s.fromUrl)).blob();
+        else {
+          const cv = document.createElement('canvas'); cv.width = s.w || 96; cv.height = s.h || 54;
+          const ctx = cv.getContext('2d'); ctx.fillStyle = s.color || '#3366aa'; ctx.fillRect(0, 0, cv.width, cv.height);
+          blob = await new Promise((r) => cv.toBlob(r, 'image/png'));
+        }
+        dt.items.add(new File([blob], s.name, { type: blob.type || (s.name.endsWith('.mp4') ? 'video/mp4' : 'image/png') }));
+      }
+      const root = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const el = selector === ':content' ? root.querySelector('#content') : root.querySelector(selector);
+      el.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, composed: true, dataTransfer: dt }));
+    }, { selector, specs });
+
+    await setSkinLive('paper');
+    await page.locator('#project-select').selectOption('xmas');
+    await page.waitForFunction((dir) => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#project-select').getAttribute('data-project-dir') === dir, REAL_XMAS_DIR, { timeout: 8000 });
+    await page.locator('#pipeline-bar [data-view="fs-keyframe"]').click();
+    await page.waitForFunction(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelectorAll('.f7-kf-card').length === 3);
+    const slotCounts = await page.evaluate(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      return { first: sr.querySelectorAll('.f7-kf-slot[data-f7-slot="first"]').length, last: sr.querySelectorAll('.f7-kf-slot[data-f7-slot="last"]').length, inboxTop: !!sr.querySelector('#project-pills .f7-inbox-top-btn') };
+    });
+    check('关键帧每张卡渲染首帧/尾帧两个明确槽位，顶部有全局素材收件箱入口', slotCounts.first === 3 && slotCounts.last === 3 && slotCounts.inboxTop, JSON.stringify(slotCounts));
+
+    const fcPromise = page.waitForEvent('filechooser', { timeout: 5000 }).catch(() => null);
+    await page.locator('.f7-kf-card[data-f7-label="2"] .f7-kf-slot[data-f7-slot="first"] [data-act="f7-pick-media"]').click();
+    const fc = await fcPromise;
+    if (fc) await fc.setFiles(srcPng1); else await page.locator('input.f7-hidden-file-input').setInputFiles(srcPng1);
+    await page.waitForFunction(() => {
+      const im = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-kf-card[data-f7-label="2"] .f7-kf-slot[data-f7-slot="first"] img.f7-thumb');
+      return im && decodeURIComponent(im.src).indexOf('04.关键帧/镜头2-首帧') >= 0;
+    }, null, { timeout: 10000 });
+    const firstSlotSrcA = await page.evaluate(() => decodeURIComponent(document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-kf-card[data-f7-label="2"] .f7-kf-slot[data-f7-slot="first"] img.f7-thumb').src));
+    const manAfterFirst = readDiskManifest();
+    const undoBtnCount = await page.locator('.f7-undo-toast .f7-toast-undo-btn').count();
+    check('点槽位「导入」选本地图片后自动复制进 04.关键帧、绑定到镜头2首帧、源文件大小与 mtime 不变、出现撤销按钮',
+      manAfterFirst.items.some((i) => i.targetType === 'keyframe' && i.targetKey === '2' && i.slot === 'first' && i.rel.startsWith('04.关键帧/')) &&
+      fs.statSync(srcPng1).size === srcPngStat.size && fs.statSync(srcPng1).mtimeMs === srcPngStat.mtimeMs && undoBtnCount >= 1,
+      JSON.stringify({ items: manAfterFirst.items.length, src: firstSlotSrcA.slice(-40), undoBtnCount }));
+
+    await dropFilesInPage('.f7-kf-card[data-f7-label="2"]', [{ name: 'new-idea-candidate.png', color: '#2244cc', w: 100, h: 56 }]);
+    await page.waitForFunction(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      return sr.querySelectorAll('.f7-kf-card[data-f7-label="2"] .f7-ref-grid .f7-ref-item').length >= 1;
+    }, null, { timeout: 10000 });
+    const afterGenericDrop = await page.evaluate(() => decodeURIComponent(document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-kf-card[data-f7-label="2"] .f7-kf-slot[data-f7-slot="first"] img.f7-thumb').src));
+    check('拖到已有首帧的镜头卡空白处时图片进参考候选，不静默替换现有首帧', afterGenericDrop === firstSlotSrcA, JSON.stringify({ before: firstSlotSrcA.slice(-35), after: afterGenericDrop.slice(-35) }));
+    await page.locator('.f7-kf-card[data-f7-label="2"] .f7-ref-acts [data-slot="first"]').first().click();
+    await page.waitForFunction((prevSrc) => {
+      const im = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-kf-card[data-f7-label="2"] .f7-kf-slot[data-f7-slot="first"] img.f7-thumb');
+      return im && decodeURIComponent(im.src) !== prevSrc;
+    }, afterGenericDrop, { timeout: 8000 });
+    const afterPromote = readDiskManifest();
+    const promotedId = afterPromote.selected['keyframe:2:first'];
+    check('参考候选点「设首帧」后移动槽位绑定并成为当前首帧', afterPromote.items.some((i) => i.id === promotedId && i.slot === 'first' && i.targetKey === '2'), JSON.stringify({ promotedId }));
+
+    const kfBeforeUndoDrop = listKfNames();
+    await dropFilesInPage('.f7-kf-card[data-f7-label="1"] .f7-kf-slot[data-f7-slot="first"]', [{ name: 'drop-exact.png', color: '#7a3ec8', w: 128, h: 72 }]);
+    await page.waitForFunction(() => {
+      const im = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-kf-card[data-f7-label="1"] .f7-kf-slot[data-f7-slot="first"] img.f7-thumb');
+      return im && decodeURIComponent(im.src).indexOf('04.关键帧/镜头1-首帧') >= 0;
+    }, null, { timeout: 10000 });
+    const kfDuringUndoDrop = listKfNames();
+    const newFileAdded = kfDuringUndoDrop.filter((n) => kfBeforeUndoDrop.indexOf(n) === -1);
+    await page.locator('.f7-undo-toast .f7-toast-undo-btn').first().click();
+    let undoneGone = false;
+    for (let i = 0; i < 40; i++) {
+      const nowFiles = listKfNames();
+      if (newFileAdded.length === 1 && nowFiles.indexOf(newFileAdded[0]) === -1) { undoneGone = true; break; }
+      await sleep(150);
+    }
+    check('槽位拖拽导入后立即点「撤销」会删除本次新复制的文件，目录恢复原状', undoneGone && newFileAdded.length === 1, JSON.stringify({ added: newFileAdded, files: listKfNames() }));
+
+    await page.locator('.f7-kf-card[data-f7-label="3"] .f7-kf-slot[data-f7-slot="first"] [data-act="f7-paste-media"]').click();
+    await page.evaluate(() => {
+      const cv = document.createElement('canvas'); cv.width = 110; cv.height = 62;
+      const c = cv.getContext('2d'); c.fillStyle = '#18a06b'; c.fillRect(0, 0, 110, 62);
+      cv.toBlob((blob) => {
+        const dt = new DataTransfer();
+        dt.items.add(new File([blob], 'pasted-shot.png', { type: 'image/png' }));
+        document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true, composed: true }));
+      }, 'image/png');
+    });
+    await page.waitForFunction(() => {
+      const im = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-kf-card[data-f7-label="3"] .f7-kf-slot[data-f7-slot="first"] img.f7-thumb');
+      return im && decodeURIComponent(im.src).indexOf('04.关键帧/镜头3-首帧') >= 0;
+    }, null, { timeout: 10000 });
+    const textPastePrevented = await page.evaluate(() => {
+      const dt = new DataTransfer(); dt.setData('text/plain', '普通提示词文本');
+      const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true, composed: true });
+      return !document.dispatchEvent(ev);
+    });
+    check('锁定槽位后 Ctrl+V 剪贴板图片自动导入首帧；纯文本 paste 事件不被拦截', !textPastePrevented && readDiskManifest().items.some((i) => i.targetType === 'keyframe' && i.targetKey === '3' && i.slot === 'first'), 'textPastePrevented=' + textPastePrevented);
+    await page.screenshot({ path: shot('48-phase1-keyframe-slots.png') });
+
+    await page.locator('#pipeline-bar [data-view="fs-shot"]').click();
+    await page.waitForFunction(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelectorAll('.f7-shot-card').length === 3);
+    const st2 = await page.locator('.f7-shot-card[data-f7-label="2"]').getAttribute('data-f7-state');
+    if (st2 !== 'done') {
+      await page.locator('.f7-shot-card[data-f7-label="2"] [data-act="f7-confirm-shot"]').click();
+      await page.waitForFunction(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-shot-card[data-f7-label="2"]').getAttribute('data-f7-state') === 'done');
+    }
+    const beforeVidDropUrl = await page.evaluate(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-shot-card[data-f7-label="2"] .f7-shot-media').getAttribute('data-f7-url'));
+    await dropFilesInPage('.f7-shot-card[data-f7-label="2"]', [{ name: 'jimeng-new-v.mp4', fromUrl: '/video-workbench/assets/su-preview-2.mp4' }]);
+    await page.waitForFunction(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      return sr.querySelectorAll('.f7-shot-card[data-f7-label="2"] .f7-ver-chip').length >= 2 && !!sr.querySelector('.f7-shot-card[data-f7-label="2"] .f7-new-ver-note');
+    }, null, { timeout: 12000 });
+    const duringCandUrl = await page.evaluate(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-shot-card[data-f7-label="2"] .f7-shot-media').getAttribute('data-f7-url'));
+    check('镜头2已有视频时拖入新视频：作为候选保留、不顶掉当前选用，已定稿镜头提示有新版本待审', duringCandUrl === beforeVidDropUrl, JSON.stringify({ beforeVidDropUrl: beforeVidDropUrl && beforeVidDropUrl.slice(-25), duringCandUrl: duringCandUrl && duringCandUrl.slice(-25) }));
+    await page.locator('.f7-shot-card[data-f7-label="2"] .f7-ver-chip:not(.active)').first().click();
+    await page.waitForFunction((oldUrl) => {
+      const m = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-shot-card[data-f7-label="2"] .f7-shot-media');
+      return m && m.getAttribute('data-f7-url') !== oldUrl;
+    }, beforeVidDropUrl, { timeout: 8000 });
+    const selectedAfterClick = readDiskManifest().selected['shot:2:video'];
+    const noticeStillThere = await page.evaluate(() => !!document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-shot-card[data-f7-label="2"] .f7-new-ver-note'));
+    check('点击版本胶囊可手动切换当前选用视频，并持久化到绑定清单（镜头定稿状态不被静默清空）',
+      !!selectedAfterClick && !noticeStillThere, 'selected=' + selectedAfterClick);
+
+    const diskInboxDir = path.join(fixtureRoot, '素材收件箱');
+    const listDiskInboxNames = () => fs.existsSync(diskInboxDir) ? fs.readdirSync(diskInboxDir).filter((n) => !n.startsWith('.')).sort() : [];
+    const listCharImgs = () => fs.readdirSync(path.join(fixtureRoot, '02.角色')).filter((n) => /\.(png|jpe?g|webp|gif)$/i.test(n)).sort();
+    const kfBeforeInbox = listKfNames(), shotBeforeInbox = listShotNames(), charBeforeInbox = listCharImgs();
+    await dropFilesInPage(':content', [
+      { name: '镜头1-尾帧.png', color: '#c43b2b', w: 112, h: 63 },
+      { name: '角色B-补充定妆.png', color: '#2d7bc4', w: 90, h: 120 },
+      { name: 'jimeng-20261223-a91f.mp4', fromUrl: '/video-workbench/assets/su-preview-4.mp4' }
+    ]);
+    await page.waitForFunction(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      return sr.querySelectorAll('.f7-inbox-item').length === 3 && sr.querySelectorAll('.f7-inbox-item progress').length === 0 &&
+        Array.from(sr.querySelectorAll('.f7-inbox-item')).every((el) => el.textContent.includes('已存于 素材收件箱/'));
+    }, null, { timeout: 15000 });
+    await page.waitForFunction(() => {
+      const items = Array.from(document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelectorAll('.f7-inbox-item'));
+      const v = items.find((el) => el.textContent.includes('jimeng-20261223'));
+      return v && /×/.test(v.querySelector('.f7-inbox-meta').textContent);
+    }, null, { timeout: 8000 });
+    await sleep(350);
+    const inboxInfo = await page.evaluate(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const drawer = sr.querySelector('.f7-inbox-drawer');
+      const items = Array.from(sr.querySelectorAll('.f7-inbox-item')).map((el) => ({ text: el.textContent, val: el.querySelector('select').value, name: el.querySelector('.f7-inbox-name').textContent }));
+      return {
+        modal: drawer.getAttribute('aria-modal'), role: drawer.getAttribute('role'),
+        imgSrc: (sr.querySelector('.f7-inbox-item img') || {}).src || '',
+        tabs: Array.from(sr.querySelectorAll('.f7-inbox-tab')).map((b) => b.textContent.trim()),
+        items
+      };
+    });
+    const itTail = inboxInfo.items.find((i) => i.name === '镜头1-尾帧.png') || { val: '', text: '' };
+    const itCharB = inboxInfo.items.find((i) => i.name.indexOf('角色B-补充定妆') >= 0) || { val: '', text: '' };
+    const itJimeng = inboxInfo.items.find((i) => i.name.indexOf('jimeng-20261223') >= 0) || { val: '', text: '' };
+    const stagedOnDiskNames = listDiskInboxNames();
+    check('未匹配/未确认素材先写入项目「素材收件箱」文件夹（磁盘上确有文件、缩略图从该目录读取），确认前 02/04/05 模块目录文件名完全不变',
+      stagedOnDiskNames.length === 3 && stagedOnDiskNames.includes('镜头1-尾帧.png') && stagedOnDiskNames.includes('角色B-补充定妆.png') &&
+      decodeURIComponent(inboxInfo.imgSrc).indexOf('素材收件箱/') >= 0 &&
+      JSON.stringify(listKfNames()) === JSON.stringify(kfBeforeInbox) && JSON.stringify(listShotNames()) === JSON.stringify(shotBeforeInbox) &&
+      JSON.stringify(listCharImgs()) === JSON.stringify(charBeforeInbox), JSON.stringify({ stagedOnDiskNames, imgSrc: inboxInfo.imgSrc }));
+    check('收件箱预匹配：镜头1尾帧 → keyframe|1|last，角色B → char|B|main；jimeng 乱名视频保持待认领不瞎猜，并识别 9:16 与全局 16:9 画幅冲突',
+      inboxInfo.role === 'dialog' && inboxInfo.modal === 'false' &&
+      itTail.val === 'keyframe|1|last' && itCharB.val === 'char|B|main' && itJimeng.val === '' &&
+      inboxInfo.tabs.join('|').includes('已匹配 2') && inboxInfo.tabs.join('|').includes('待认领 1') &&
+      itJimeng.text.includes('画幅 9:16 与全局设定 16:9'), JSON.stringify({ tabs: inboxInfo.tabs, vals: [itTail.val, itCharB.val, itJimeng.val], warn: itJimeng.text.slice(-120) }));
+    await page.screenshot({ path: shot('49-phase1-inbox-paper.png') });
+    const drawerFit = await page.evaluate(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const foot = sr.querySelector('.f7-inbox-foot').getBoundingClientRect();
+      const toast = sr.querySelector('#toast-wrap').getBoundingClientRect();
+      const dr = sr.querySelector('.f7-inbox-drawer').getBoundingClientRect();
+      const br = sr.querySelector('.app-body').getBoundingClientRect();
+      return {
+        footBottom: foot.bottom, vh: window.innerHeight, footVisible: foot.height > 0 && foot.bottom <= window.innerHeight + 1,
+        toastRight: toast.right, drawerLeft: dr.left, drawerTop: dr.top, drawerBottom: dr.bottom, bodyTop: br.top, bodyBottom: br.bottom,
+        closeBtns: sr.querySelectorAll('.f7-inbox-close').length
+      };
+    });
+    check('收件箱底部确认按钮完整落在视口内，且 toast 自动避让不遮挡抽屉底部操作区', drawerFit.footVisible && (!drawerFit.toastRight || drawerFit.toastRight <= drawerFit.drawerLeft + 2), JSON.stringify(drawerFit));
+    check('收件箱高度对齐工作台（顶部与底部精确贴合 .app-body，不越界盖住造梦工厂标题栏），且无右上角关闭 X',
+      Math.abs(drawerFit.drawerTop - drawerFit.bodyTop) <= 2 && Math.abs(drawerFit.drawerBottom - drawerFit.bodyBottom) <= 2 && drawerFit.closeBtns === 0,
+      JSON.stringify(drawerFit));
+
+    await page.locator('#pipeline-bar [data-view="fs-keyframe"]').click();
+    await page.waitForFunction(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.vs-root').getAttribute('data-view') === 'fs-keyframe');
+    await page.waitForFunction(() => !document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-inbox-drawer'));
+    await page.locator('#project-pills .f7-inbox-top-btn').click();
+    await page.waitForFunction(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelectorAll('.f7-inbox-item').length === 3);
+    check('非模态抽屉：点抽屉外部（如切换左侧模块）即收起抽屉，重新打开后 3 个暂存素材完整保留', await page.evaluate(() => !!document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-inbox-drawer')));
+
+    const insidePt = await page.evaluate(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const r = sr.querySelector('.f7-inbox-item .f7-inbox-name').getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    await page.mouse.move(insidePt.x, insidePt.y);
+    await page.mouse.down();
+    await page.mouse.move(320, 440, { steps: 6 });
+    await page.mouse.up();
+    await sleep(120);
+    check('从抽屉内部按住拖到抽屉外再松开（外拖缩略图/框选文字路径）不会误触发外部关闭',
+      await page.evaluate(() => !!document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-inbox-drawer')));
+
+    const vidSel = page.locator('.f7-inbox-item').filter({ hasText: 'jimeng-20261223' }).locator('select.f7-inbox-select');
+    await vidSel.selectOption('shot|3|video');
+    await page.waitForFunction(() => {
+      const b = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-inbox-archive');
+      return b && b.textContent.includes('确认归档（3）') && !b.disabled;
+    }, null, { timeout: 5000 });
+    await setSkinLive('studio');
+    await page.screenshot({ path: shot('50-phase1-inbox-studio.png') });
+    await setSkinLive('paper');
+
+    await page.locator('.f7-inbox-archive').click();
+    await page.waitForFunction(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const n = sr.querySelector('.f7-inbox-notice');
+      return n && n.textContent.includes('本次归档成功 3 个') && sr.querySelectorAll('.f7-inbox-item').length === 0;
+    }, null, { timeout: 20000 });
+    const afterInboxManifest = readDiskManifest();
+    const archivedOk = afterInboxManifest.items.some((i) => i.targetType === 'keyframe' && i.targetKey === '1' && i.slot === 'last' && i.rel.indexOf('04.关键帧/') === 0) &&
+      afterInboxManifest.items.some((i) => i.targetType === 'char' && i.targetKey === 'B' && i.slot === 'main' && i.rel.indexOf('02.角色/') === 0) &&
+      afterInboxManifest.items.some((i) => i.targetType === 'shot' && i.targetKey === '3' && i.slot === 'video' && i.rel.indexOf('05.分镜/') === 0);
+    const inboxClearedOnDisk = listDiskInboxNames().length === 0;
+    check('确认归档（3）后文件被物理「移动」到 02/04/05 对应模块目录并写入绑定清单（不是只复制），磁盘「素材收件箱」文件夹清空',
+      archivedOk && inboxClearedOnDisk && (listKfNames().length - kfBeforeInbox.length) >= 1 && (listShotNames().length - shotBeforeInbox.length) >= 1,
+      JSON.stringify({ items: afterInboxManifest.items.length, inboxLeft: listDiskInboxNames() }));
+
+    // Undo must move the files back into 素材收件箱 instead of deleting them.
+    await page.evaluate(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const toasts = sr.querySelectorAll('#toast-wrap .f7-undo-toast');
+      const lastBtn = toasts.length ? toasts[toasts.length - 1].querySelector('.f7-toast-undo-btn') : null;
+      if (lastBtn) lastBtn.click();
+    });
+    await page.waitForFunction(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      return sr.querySelectorAll('.f7-inbox-item').length === 3;
+    }, null, { timeout: 15000 });
+    await page.waitForFunction(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      return !sr.querySelector('.f7-undo-toast');
+    }, null, { timeout: 1000 }).catch(() => {});
+    const inboxBackNames = listDiskInboxNames();
+    check('撤销刚才的归档：文件从模块目录移回磁盘「素材收件箱」文件夹并在收件箱重新显示（不删文件、不丢数据）',
+      inboxBackNames.length === 3 && inboxBackNames.some((n) => n.indexOf('镜头1-尾帧') === 0) &&
+      fs.readdirSync(path.join(fixtureRoot, '04.关键帧')).filter((n) => /\.(png|jpe?g|webp)$/i.test(n)).length === kfBeforeInbox.filter((n) => /\.(png|jpe?g|webp)$/i.test(n)).length,
+      JSON.stringify({ inboxBackNames }));
+
+    // Esc closes when focus is inside the drawer (drawer itself has programmatic focus after opening)
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-inbox-drawer'));
+    check('Esc 关闭收件箱并同步顶部按钮 aria-expanded=false', await page.locator('#project-pills .f7-inbox-top-btn').getAttribute('aria-expanded') === 'false');
+
+    // Reopen via trigger button, verify outside-click light dismiss + non-close-on-inside-click + toggle not double-fired
+    await page.locator('#project-pills .f7-inbox-top-btn').click();
+    await page.waitForFunction(() => !!document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-inbox-drawer'));
+    await page.locator('.f7-inbox-head h3').click();
+    const staysAfterInsideClick = await page.evaluate(() => !!document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-inbox-drawer'));
+    await page.locator('#content .f7-view-head').first().click({ position: { x: 8, y: 8 } });
+    await page.waitForFunction(() => !document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-inbox-drawer'), null, { timeout: 4000 }).catch(() => {});
+    const closedByOutside = await page.evaluate(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      return !sr.querySelector('.f7-inbox-drawer') && sr.querySelector('#project-pills .f7-inbox-top-btn').getAttribute('aria-expanded') === 'false';
+    });
+    check('点抽屉内部不关闭；点抽屉外部空白/卡片处关闭收件箱，且顶部按钮 aria-expanded=false', staysAfterInsideClick && closedByOutside);
+
+    await page.locator('#project-pills .f7-inbox-top-btn').click();
+    await sleep(150);
+    const reopenedCleanly = await page.evaluate(() => !!document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-inbox-drawer'));
+    await page.locator('#project-pills .f7-inbox-top-btn').click();
+    await sleep(150);
+    const toggledClosedCleanly = await page.evaluate(() => !document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-inbox-drawer'));
+    check('顶部「素材收件箱」开关按钮点击打开/再点关闭，不会被外部关闭监听干扰而立即重开', reopenedCleanly && toggledClosedCleanly);
+
+    if (await page.evaluate(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.vs-root').getAttribute('data-view')) !== 'fs-keyframe') {
+      await page.locator('#pipeline-bar [data-view="fs-keyframe"]').click();
+    }
+    await page.waitForFunction(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelectorAll('.f7-kf-card').length === 3);
+    fs.writeFileSync(path.join(fixtureRoot, '04.关键帧', '镜头3-自动监听新图.png'), solidPng(88, 50, [230, 180, 30]));
+    const autoPicked = await page.waitForFunction(() => {
+      const card = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-kf-card[data-f7-label="3"]');
+      return !!Array.from(card.querySelectorAll('img')).find((im) => decodeURIComponent(im.src).indexOf('镜头3-自动监听新图.png') >= 0);
+    }, null, { timeout: 9000 }).then(() => true, () => false);
+    check('外部程序直接往 04.关键帧 放新图后无需点击刷新，定时自动扫描在数秒内静默更新卡片', autoPicked);
+
+    check('第一期全部浏览器导入交互产生 0 个新 pageerror / 网络失败 / console error',
+      pageErrors.length === startPageErr && consoleErrors.length === startConsoleErr && requestFailures.length === startReqFail,
+      JSON.stringify({ page: pageErrors.slice(startPageErr), console: consoleErrors.slice(startConsoleErr), reqFail: requestFailures.slice(startReqFail) }));
+  }
+
+  // =========================================================================
+  console.log('\n[17] 左上角项目下拉修复回归：旧状态停在内置样例时自动恢复真实本地项目（重启/刷新不回退）');
+  {
+    await page.close();
+    await sleep(600);
+    const currentState = await getState();
+    const legacy = JSON.parse(JSON.stringify(currentState));
+    // Reproduce the saved state from the user's machine: projectId points at the built-in xmas
+    // demo (whose name/path collide with D:\Study\AI视频\今晚，把快乐拆开！), real local projects
+    // exist, and older saves have no lastLocalProjectId / localTouchedAt.
+    legacy.projectId = 'xmas';
+    delete legacy.lastLocalProjectId;
+    if (legacy.projects && legacy.projects.xmas) {
+      delete legacy.projects.xmas.external;
+      delete legacy.projects.xmas.dreamRoot;
+      legacy.projects.xmas.dir = REAL_XMAS_DIR;
+    }
+    Object.keys(legacy.projects || {}).forEach((k) => {
+      if (legacy.projects[k] && legacy.projects[k].external) delete legacy.projects[k].localTouchedAt;
+    });
+    const putLegacy = await fetch(base + '/video-workbench/api/state', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(legacy) });
+    check('旧版 state.json（projectId 停在内置 xmas、没有 lastLocalProjectId）已写入测试宿主', putLegacy.ok);
+
+    const p3 = await context.newPage();
+    const p3errors = [];
+    p3.on('pageerror', (e) => p3errors.push(String(e)));
+    p3.on('console', (m) => { if (m.type() === 'error') p3errors.push(m.text()); });
+    await p3.goto(base + '/', { waitUntil: 'load' });
+    await p3.waitForSelector('.f7-page', { timeout: 20000 });
+    await p3.waitForFunction(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const sel = sr.querySelector('#project-select');
+      return !!(sel && sel.value && sel.options.length && sel.getAttribute('data-project-dir'));
+    }, null, { timeout: 12000 });
+    await p3.waitForTimeout(700);
+    const restored = await p3.evaluate(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const sel = sr.querySelector('#project-select');
+      const pick = sr.querySelector('#btn-folder-pick');
+      return {
+        value: sel.value,
+        selectedLabel: sel.selectedOptions[0] ? sel.selectedOptions[0].textContent.trim() : '',
+        options: Array.from(sel.options).map((o) => ({ value: o.value, label: o.textContent.trim(), local: o.getAttribute('data-local'), disabled: o.disabled })),
+        path: sr.querySelector('#project-select').getAttribute('data-project-dir'),
+        pickLabel: pick ? pick.textContent.trim() : '',
+        skin: sr.querySelector('.vs-root').getAttribute('data-skin')
+      };
+    });
+    const restoredLabels = restored.options.map((o) => o.label);
+    check('旧状态选中内置样例时启动自动恢复真实本地项目：选中项/项目名/文件夹路径一致（最新真实项目，不再显示内置样例的假数据）',
+      restored.value === secondProjectId && restored.selectedLabel === secondName && restored.path === secondProjectDir && restored.path !== REAL_XMAS_DIR &&
+      restoredLabels.includes(secondName) && restoredLabels.includes(dreamName) && !restoredLabels.includes('今晚，把快乐拆开！') && !restoredLabels.includes('算力之巅（第 1 集）'),
+      JSON.stringify(restored));
+    check('下拉只保留当前工作区的真实项目（当前项目在首位、全部带 data-local），外层工作区与内置样例都不在 DOM 选项里',
+      restored.options.length === 3 && restored.options[0].value === secondProjectId && restored.options.some((o) => o.value === newProjectId) && restored.options.some((o) => o.label === '短目录') &&
+      restored.options.every((o) => o.local === '1' && !o.disabled) && restored.options.every((o) => o.value !== 'xmas' && o.value !== 'su') &&
+      restoredLabels.every((l) => l !== '外层工作区 A') && restoredLabels.indexOf(secondName) === 0 && restoredLabels.includes(dreamName),
+      JSON.stringify(restored.options));
+    const healed = await waitForState((s) => s.projectId === secondProjectId && s.lastLocalProjectId === secondProjectId, 8000).then(() => true, () => false);
+    check('启动恢复后自动保存的 state.json 已自愈：projectId 与 lastLocalProjectId 都指向真实本地项目', healed, JSON.stringify(await getState().then((s) => ({ projectId: s.projectId, lastLocalProjectId: s.lastLocalProjectId }))));
+
+    await p3.locator('#project-select').selectOption(newProjectId);
+    await p3.waitForFunction((dir) => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#project-select').getAttribute('data-project-dir') === dir, dreamProjectDir, { timeout: 8000 });
+    const pickedFirst = await waitForState((s) => s.projectId === newProjectId && s.lastLocalProjectId === newProjectId, 8000).then(() => true, () => false);
+    await p3.reload({ waitUntil: 'load' });
+    await p3.waitForSelector('.f7-page', { timeout: 20000 });
+    await p3.waitForFunction((args) => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const sel = sr.querySelector('#project-select');
+      return !!(sel && sel.value === args.id && sr.querySelector('#project-select').getAttribute('data-project-dir') === args.dir);
+    }, { id: newProjectId, dir: dreamProjectDir }, { timeout: 12000 });
+    await p3.waitForTimeout(400);
+    const afterReloadFirst = await p3.evaluate(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const sel = sr.querySelector('#project-select');
+      return { value: sel.value, path: sr.querySelector('#project-select').getAttribute('data-project-dir'), labels: Array.from(sel.options).map((o) => o.textContent.trim()), selected: sel.selectedOptions[0] ? sel.selectedOptions[0].textContent.trim() : '' };
+    });
+    check('切换过的真实本地项目在刷新（等同重启）后仍保持选中，项目名/文件夹路径一致，下拉仍只列真实本地项目',
+      pickedFirst && afterReloadFirst.value === newProjectId && afterReloadFirst.selected === dreamName && afterReloadFirst.path === dreamProjectDir &&
+      afterReloadFirst.labels.length === 3 && afterReloadFirst.labels.includes(dreamName) && afterReloadFirst.labels.includes(secondName) && afterReloadFirst.labels.includes('短目录') && afterReloadFirst.labels.every((l) => l !== '今晚，把快乐拆开！' && l !== '算力之巅（第 1 集）' && l !== '外层工作区 A'),
+      JSON.stringify({ pickedFirst, afterReloadFirst }));
+
+    // Opening the outer workspace itself again: the dropdown must not list the workspace as a project.
+    nativePickMock.mode = 'select';
+    nativePickMock.path = dreamWorkspaceReal;
+    await p3.locator('#btn-folder-pick').click();
+    await p3.waitForFunction((dir) => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const sel = sr.querySelector('#project-select');
+      const ph = sel && sel.options[0];
+      return !!(sel && sr.querySelector('#project-select').getAttribute('data-project-dir') === dir && sel.value === '' && sel.options.length === 4 && ph && ph.getAttribute('data-placeholder') === '1' && ph.disabled);
+    }, dreamWorkspaceReal, { timeout: 12000 }).catch(() => {});
+    const wsMenu = await p3.evaluate(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const sel = sr.querySelector('#project-select');
+      const ph = sel.options[0];
+      return {
+        value: sel.value,
+        placeholder: ph ? ph.textContent.trim() : '',
+        placeholderDisabled: !!(ph && ph.disabled),
+        labels: Array.from(sel.options).map((o) => o.textContent.trim()),
+        childLabels: Array.from(sel.options).slice(1).map((o) => o.textContent.trim()),
+        path: sr.querySelector('#project-select').getAttribute('data-project-dir')
+      };
+    });
+    check('打开外层工作区本身时下拉显示「请选择项目…」占位、不把工作区当项目选项，旁边/下面只列真实子项目',
+      wsMenu.value === '' && wsMenu.placeholder === '请选择项目…' && wsMenu.placeholderDisabled && wsMenu.path === dreamWorkspaceReal &&
+      wsMenu.labels.length === 4 && wsMenu.childLabels.length === 3 && [dreamName, secondName, '短目录'].every((l) => wsMenu.childLabels.includes(l)) &&
+      !wsMenu.labels.includes('外层工作区 A') && !wsMenu.labels.includes('今晚，把快乐拆开！') && !wsMenu.labels.includes('算力之巅（第 1 集）'),
+      JSON.stringify(wsMenu));
+    await p3.locator('#project-select').selectOption(secondProjectId);
+    await p3.waitForFunction((dir) => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#project-select').getAttribute('data-project-dir') === dir, secondProjectDir, { timeout: 8000 }).catch(() => {});
+    const afterWorkspacePick = await p3.evaluate(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const sel = sr.querySelector('#project-select');
+      return { value: sel.value, label: sel.selectedOptions[0] ? sel.selectedOptions[0].textContent.trim() : '', path: sr.querySelector('#project-select').getAttribute('data-project-dir') };
+    });
+    check('从占位状态仍可正常切回真实子项目（选中项与路径一致）',
+      afterWorkspacePick.value === secondProjectId && afterWorkspacePick.label === secondName && afterWorkspacePick.path === secondProjectDir,
+      JSON.stringify(afterWorkspacePick));
+
+    // [18] A workspace with multiple child folders must list all of them, including
+    // projects that were never opened individually (and again after a reload).
+    const discoveryWorkspace = path.join(fixtureParent, '自动发现工作区');
+    const discoveryADir = path.join(discoveryWorkspace, '甲项目');
+    const discoveryBDir = path.join(discoveryWorkspace, '乙项目');
+    for (const d of [discoveryADir, discoveryBDir]) {
+      for (const m of firstModuleDirs) fs.mkdirSync(path.join(d, m), { recursive: true });
+    }
+    const discoveryWorkspaceReal = fs.realpathSync(discoveryWorkspace);
+    const discoveryADirReal = fs.realpathSync(discoveryADir);
+    const discoveryBDirReal = fs.realpathSync(discoveryBDir);
+    const wsApiRes = await fetch(base + '/video-workbench/api/workspace/projects?rootDir=' + encodeURIComponent(discoveryWorkspaceReal));
+    const wsApiJson = await wsApiRes.json();
+    const wsApiNames = (wsApiJson.projects || []).map((p) => p.name).sort();
+    check('workspace scan API discovers every direct child project folder',
+      wsApiRes.ok && wsApiJson.ok && wsApiJson.projects.length === 2 && wsApiNames.includes('甲项目') && wsApiNames.includes('乙项目'),
+      JSON.stringify({ status: wsApiRes.status, names: wsApiNames }));
+
+    nativePickMock.mode = 'select';
+    nativePickMock.path = discoveryWorkspaceReal;
+    await p3.locator('#btn-folder-pick').click();
+    const autoDiscovered = await p3.waitForFunction((ws) => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const sel = sr.querySelector('#project-select');
+      if (!sel || sel.getAttribute('data-project-dir') !== ws) return false;
+      const labels = Array.from(sel.options).map((o) => o.textContent.trim());
+      return labels.includes('甲项目') && labels.includes('乙项目') && !labels.includes('自动发现工作区');
+    }, discoveryWorkspaceReal, { timeout: 12000 }).then(() => true, () => false);
+    check('opening a workspace immediately lists all its child projects (no individual opening required)', autoDiscovered,
+      JSON.stringify(await p3.evaluate(() => {
+        const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+        const sel = sr.querySelector('#project-select');
+        return { value: sel.value, labels: Array.from(sel.options).map((o) => o.textContent.trim()) };
+      })));
+
+    const autoState = await waitForState((s) => Object.keys(s.projects || {}).some((k) => s.projects[k].dir === discoveryADirReal)
+      && Object.keys(s.projects || {}).some((k) => s.projects[k].dir === discoveryBDirReal), 8000);
+    const autoIdA = Object.keys(autoState.projects).find((k) => autoState.projects[k].dir === discoveryADirReal);
+    const autoIdB = Object.keys(autoState.projects).find((k) => autoState.projects[k].dir === discoveryBDirReal);
+    const slimAutoState = JSON.parse(JSON.stringify(autoState));
+    delete slimAutoState.projects[autoIdB];
+    if (slimAutoState.flow7ByProject) delete slimAutoState.flow7ByProject[autoIdB];
+    slimAutoState.projectId = autoIdA;
+    slimAutoState.lastLocalProjectId = autoIdA;
+    const putSlim = await fetch(base + '/video-workbench/api/state', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(slimAutoState) });
+    check('saved state can represent a workspace with only one of its child projects loaded', putSlim.ok);
+    await p3.reload({ waitUntil: 'load' });
+    await p3.waitForSelector('.f7-page', { timeout: 20000 });
+    const bootDiscovered = await p3.waitForFunction((args) => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const sel = sr.querySelector('#project-select');
+      if (!sel || sel.value !== args.idA) return false;
+      const labels = Array.from(sel.options).map((o) => o.textContent.trim());
+      return labels.includes('甲项目') && labels.includes('乙项目') && !labels.includes('自动发现工作区');
+    }, { idA: autoIdA }, { timeout: 12000 }).then(() => true, () => false);
+    check('after reload the existing workspace auto-discovers its missing sibling project',
+      bootDiscovered && autoIdA !== autoIdB && fs.existsSync(path.join(discoveryWorkspace, '甲项目')) && fs.existsSync(path.join(discoveryWorkspace, '乙项目')),
+      JSON.stringify(await p3.evaluate(() => {
+        const sel = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#project-select');
+        return { value: sel.value, labels: Array.from(sel.options).map((o) => o.textContent.trim()) };
+      })));
+    check('[17] 恢复与切换过程中 0 个 pageerror / console error', p3errors.length === 0, JSON.stringify(p3errors.slice(0, 6)));
+    await p3.close();
+  }
+
+  // =========================================================================
+  console.log('\n[18] 项目下拉弹层随三款皮肤换肤（非系统蓝菜单）');
+  {
+    const p4 = await context.newPage();
+    const p4errors = [];
+    p4.on('console', (m) => { if (m.type() === 'error') p4errors.push(m.text()); });
+    p4.on('pageerror', (e) => p4errors.push(String(e)));
+    await p4.goto(base + '/', { waitUntil: 'load' });
+    await p4.waitForSelector('.f7-page', { timeout: 20000 });
+    await p4.waitForTimeout(250);
+    const setP4Skin = async (skin) => {
+      await p4.evaluate((s) => window.dispatchEvent(new CustomEvent('dsh-video-workbench:skin', { detail: { skin: s } })), skin);
+      await p4.waitForSelector('.vs-root[data-skin="' + skin + '"]');
+      await p4.waitForTimeout(120);
+    };
+    const expected = {
+      paper: { bg: 'rgb(255, 255, 255)', color: 'rgb(28, 27, 24)', border: 'rgb(217, 212, 202)', radius: '12px', selectedBg: 'rgb(253, 236, 229)', selectedColor: 'rgb(184, 52, 15)', optionRadius: '8px' },
+      handmade: { bg: 'rgb(251, 246, 234)', color: 'rgb(47, 40, 32)', border: 'rgba(120, 90, 50, 0.55)', radius: '3px', selectedBg: 'rgb(237, 209, 200)', selectedColor: 'rgb(140, 42, 24)', optionRadius: '2px' },
+      studio: { bg: 'rgb(29, 31, 36)', color: 'rgb(236, 238, 242)', border: 'rgb(58, 63, 75)', radius: '6px', selectedBg: 'rgba(245, 138, 31, 0.16)', selectedColor: 'rgb(255, 160, 64)', optionRadius: '4px' }
+    };
+    for (const skin of ['paper', 'handmade', 'studio']) {
+      await setP4Skin(skin);
+      const st = await p4.evaluate(() => {
+        const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+        const sel = sr.querySelector('#project-select');
+        const trigger = sel.querySelector(':scope > .vs-select-trigger');
+        const chevron = trigger && trigger.querySelector('.vs-select-chevron');
+        const pk = getComputedStyle(sel, '::picker(select)');
+        const selected = sel.options[sel.selectedIndex] || sel.options[0];
+        const os = getComputedStyle(selected);
+        const srBox = sel.getBoundingClientRect();
+        const trBox = trigger ? trigger.getBoundingClientRect() : null;
+        const icBox = chevron ? chevron.getBoundingClientRect() : null;
+        return {
+          appearance: getComputedStyle(sel).appearance,
+          pickerAppearance: pk.appearance,
+          bg: pk.backgroundColor, color: pk.color, border: pk.borderTopColor, radius: pk.borderRadius,
+          selectedBg: os.backgroundColor, selectedColor: os.color, optionRadius: os.borderTopLeftRadius,
+          triggerText: trigger ? trigger.textContent.trim() : '', selectedLabel: selected.textContent.trim(),
+          hasSelectedContent: !!(trigger && trigger.querySelector('selectedcontent')),
+          triggerBorderStyle: getComputedStyle(sel).borderTopStyle,
+          triggerInside: !!(trBox && trBox.left >= srBox.left && trBox.right <= srBox.right + 0.5 && trBox.height >= srBox.height - 2.5),
+          chevronAtRight: !!(icBox && trBox && icBox.left > trBox.left + trBox.width * 0.5)
+        };
+      });
+      const ex = expected[skin];
+      check('[' + skin + '] 项目下拉使用可定制原生 picker 与当前皮肤配色/圆角',
+        st.appearance === 'base-select' && st.pickerAppearance === 'base-select'
+        && st.bg === ex.bg && st.color === ex.color && st.border === ex.border && st.radius === ex.radius
+        && st.selectedBg === ex.selectedBg && st.selectedColor === ex.selectedColor && st.optionRadius === ex.optionRadius,
+        JSON.stringify(st));
+      check('[' + skin + '] 自定义触发按钮保持原生选中文字同步、在框内且箭头靠右',
+        st.hasSelectedContent && st.triggerText === st.selectedLabel && st.triggerInside && st.chevronAtRight,
+        JSON.stringify(st));
+    }
+    // 打开后从浮层里真实点选另一个项目，验证不仅样式换了，原生选择/切换仍工作。
+    await setP4Skin('paper');
+    const target = await p4.evaluate(() => {
+      const sel = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#project-select');
+      const idx = Array.from(sel.options).findIndex((o) => !o.disabled && o.value !== sel.value);
+      return idx < 0 ? null : { idx, value: sel.options[idx].value, label: sel.options[idx].textContent.trim() };
+    });
+    await p4.locator('#project-select').click();
+    await p4.waitForFunction(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#project-select').matches(':open'), null, { timeout: 3000 });
+    const openedStyle = await p4.evaluate(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const sel = sr.querySelector('#project-select');
+      const pk = getComputedStyle(sel, '::picker(select)');
+      return { open: sel.matches(':open'), bg: pk.backgroundColor, radius: pk.borderRadius };
+    });
+    check('展开后的项目浮层由页面样式接管（纸白表面/圆角）', openedStyle.open && openedStyle.bg === expected.paper.bg && openedStyle.radius === expected.paper.radius, JSON.stringify(openedStyle));
+    check('测试页面上存在可切换的第二个项目选项', !!target, JSON.stringify(target));
+    if (target) {
+      await p4.locator('#project-select option').nth(target.idx).click();
+      await p4.waitForFunction((args) => {
+        const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+        const sel = sr.querySelector('#project-select');
+        const tr = sel.querySelector('.vs-select-trigger');
+        return sel.value === args.value && !sel.matches(':open') && tr && tr.textContent.trim() === args.label;
+      }, target, { timeout: 8000 });
+      check('在定制浮层中点选项目会关闭浮层、更新选择值并同步触发按钮文字', true, JSON.stringify(target));
+    }
+    check('[18] 三款皮肤下拉验证过程中 0 个 pageerror / console error', p4errors.length === 0, JSON.stringify(p4errors.slice(0, 6)));
+    await p4.close();
+  }
 } catch (err) {
   console.error('\nTEST RUN ABORTED:', err);
   results.push({ name: 'test runner completed without abort', pass: false, detail: String(err && err.stack || err) });

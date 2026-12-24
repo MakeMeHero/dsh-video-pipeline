@@ -5,19 +5,22 @@
  *   GET  /video-workbench/api/health          → liveness
  *   GET  /video-workbench/api/state           → saved text-authoring state (or null)
  *   POST /video-workbench/api/state           → save text-authoring state + skin preference
+ *   GET  /video-workbench/api/model-settings  → plugin model override + DSH selectable model catalog
+ *   POST /video-workbench/api/model-settings  → save/clear plugin model override ({ selection })
  *   POST /video-workbench/api/reset           → remove the saved state
  *   GET  /video-workbench/assets/<file>       → built-in read-only demo assets, Range supported
  *   GET  /video-workbench/api/folders         → recent local folders, discovered candidates, scan roots
  *   POST /video-workbench/api/folders/roots   → add a root directory to scan for candidate projects
  *   POST /video-workbench/api/folder/open     → scan a local AI video project folder (read-only)
  *   POST /video-workbench/api/folder/pick     → open native Windows folder dialog, then scan the chosen folder
+ *   GET  /video-workbench/api/workspace/projects → discover direct child project folders in a workspace
  *   POST /video-workbench/api/folder/forget   → remove a folder from the recent list
  *   POST /video-workbench/api/dream/create    → create one named project child folder + its seven module folders
  *   GET  /video-workbench/folder-media/<folderId>/<rel> → read-only media files inside opened folders (Range supported)
  *
- * The plugin only saves TEXT state, appearance preference and the list of opened folder
- * paths in DSH's profile directory. It writes to project folders only when the user
- * explicitly creates a new dream project; existing media and text files are never changed.
+ * Text state, appearance and folder list are saved in DSH's profile directory.
+ * User-initiated media import endpoints copy NEW media files into module folders without
+ * overwriting or modifying existing files, and record bindings in a project manifest.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -25,7 +28,8 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { scanProjectFolder, discoverCandidateFolders, resolveExistingDir, folderIdFor } from './folder-scan.js';
-import { scanFlow7Disk, writeFlow7File, writeFlow7Payload, runFlow7Generate, resolveDefaultModelSelection, createFlow7Project, FLOW7_STAGES } from './flow7.js';
+import { scanFlow7Disk, writeFlow7File, writeFlow7Payload, runFlow7Generate, resolveDefaultModelSelection, normalizeModelSelection, createFlow7Project, resolveFlow7Root, listFlow7Media, FLOW7_STAGES } from './flow7.js';
+import { stageAndCommitUpload, importMediaPaths, updateMediaBindings, stageAndCommitInboxUpload, handleInboxAction, listInboxFiles, MAX_MEDIA_UPLOAD_BYTES } from './media-import.js';
 
 export const name = 'dsh-video-workbench';
 export const inject = ['webServer'];
@@ -152,6 +156,103 @@ function saveState(data) {
   return file;
 }
 
+function readSavedModelSelection() {
+  const st = loadState();
+  return normalizeModelSelection(st && st.modelSelection);
+}
+
+function catalogModelInGroups(groups, sel) {
+  for (const g of groups || []) {
+    if (!g || g.id !== sel.provider || !Array.isArray(g.models)) continue;
+    const m = g.models.find((item) => item && item.id === sel.model);
+    if (m) return m;
+  }
+  return null;
+}
+
+// Model choices mirror DSH's own model selectors (modelController.catalog()),
+// with a direct ctx.llm registry fallback if the controller is unavailable.
+async function buildPluginModelCatalog(deps) {
+  const ctx = deps.ctx;
+  let catalogErr = '';
+  const mc = typeof deps.getModelController === 'function'
+    ? deps.getModelController()
+    : (ctx && typeof ctx.get === 'function' ? ctx.get('modelController') : (ctx && ctx.modelController));
+  if (mc && typeof mc.catalog === 'function') {
+    try {
+      const cat = await mc.catalog();
+      if (cat && Array.isArray(cat.groups)) {
+        return {
+          groups: cat.groups.map((g) => ({
+            id: g.id,
+            name: g.name || g.id,
+            models: (g.models || []).map((m) => ({
+              id: m.id,
+              name: m.name || m.id,
+              description: typeof m.description === 'string' ? m.description : '',
+              reasoning: m.reasoning && Array.isArray(m.reasoning.efforts) && m.reasoning.efforts.length
+                ? {
+                    efforts: m.reasoning.efforts.map((e) => ({ id: e.id, name: e.name || e.id })),
+                    defaultEffort: m.reasoning.defaultEffort || ''
+                  }
+                : null
+            }))
+          })).filter((g) => g.id && g.models.length > 0),
+          defaultSelection: normalizeModelSelection(cat.default) || resolveDefaultModelSelection(deps, ctx),
+          failures: Array.isArray(cat.failures) ? cat.failures.map((f) => ({ id: f.id, name: f.name || f.id, message: f.message || '' })) : [],
+          catalogError: ''
+        };
+      }
+    } catch (err) {
+      catalogErr = err instanceof Error ? err.message : String(err);
+    }
+  }
+  const llm = typeof deps.getLlm === 'function' ? deps.getLlm() : deps.llm;
+  if (llm && typeof llm.listProviders === 'function' && typeof llm.listModels === 'function') {
+    const groups = [];
+    const failures = [];
+    try {
+      const providers = await llm.listProviders();
+      for (const p of providers || []) {
+        try {
+          const models = await llm.listModels(p.id);
+          if (Array.isArray(models) && models.length) {
+            groups.push({
+              id: p.id,
+              name: p.name || p.id,
+              models: models.map((m) => ({ id: m.id, name: m.name || m.id, description: m.description || '', reasoning: null }))
+            });
+          }
+        } catch (e) {
+          failures.push({ id: p.id, name: p.name || p.id, message: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      return { groups, defaultSelection: resolveDefaultModelSelection(deps, ctx), failures, catalogError: '' };
+    } catch (err) {
+      catalogErr = catalogErr || (err instanceof Error ? err.message : String(err));
+    }
+  }
+  return {
+    groups: [],
+    defaultSelection: resolveDefaultModelSelection(deps, ctx),
+    failures: [],
+    catalogError: catalogErr || 'DSH 模型目录服务暂不可用'
+  };
+}
+
+function modelSettingsPayload(cat) {
+  const selected = readSavedModelSelection();
+  return {
+    ok: true,
+    selected,
+    defaultSelection: cat.defaultSelection || null,
+    effectiveSelection: selected || cat.defaultSelection || null,
+    groups: cat.groups,
+    failures: cat.failures || [],
+    catalogError: cat.catalogError || ''
+  };
+}
+
 // ---------------- Folder registry (persisted under DSH profile) ----------------
 const DEFAULT_SCAN_CANDIDATES = ['D:\\Study\\AI视频', 'D:\\Study\\AIGC'];
 
@@ -221,6 +322,45 @@ function isDirectoryOnlyContainer(dir) {
     const entries = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => !e.name.startsWith('.'));
     return entries.length === 0 || entries.every((e) => e.isDirectory());
   } catch { return false; }
+}
+
+// Names used by the workbench's own asset buckets must never surface as child projects.
+const WORKSPACE_BUCKET_DIR_RE = /^(?:\d+[._、\-\s]*)?(?:剧本|剧本脚本|脚本|文案|角色资产|角色|人设|关键帧|分镜|图片|图片素材|视频素材|视频片段|视频|成片|成品|声音|音乐|配乐|音频|音效|素材|素材收件箱)$/;
+
+// A workspace is an outer folder whose direct children can themselves be projects.
+// Scan only immediate children and accept only folders that demonstrably contain
+// project material or the seven-module layout; ordinary asset buckets are skipped.
+function scanWorkspaceProjects(rootInput) {
+  const real = resolveExistingDir(rootInput);
+  let entries = [];
+  try { entries = fs.readdirSync(real, { withFileTypes: true }); } catch { return []; }
+  const dirs = entries
+    .filter((e) => e.isDirectory() && !e.name.startsWith('.') && !WORKSPACE_BUCKET_DIR_RE.test(e.name))
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'))
+    .slice(0, 40);
+  const out = [];
+  const seen = new Set();
+  for (const e of dirs) {
+    let childReal;
+    try { childReal = resolveExistingDir(path.join(real, e.name)); } catch { continue; }
+    if (childReal === real || !normKey(childReal).startsWith(normKey(real) + path.sep)) continue;
+    try {
+      const project = scanProjectFolder(childReal);
+      const st = project.stats || {};
+      const hasProjectShape = !!(project.flow7Structured
+        || (project.shots && project.shots.length)
+        || (project.chars && project.chars.length)
+        || st.videos || st.images || st.outputs);
+      if (!hasProjectShape || seen.has(project.id)) continue;
+      project.dreamRoot = real;
+      seen.add(project.id);
+      out.push(project);
+      // The workspace was explicitly opened, so its discovered children are
+      // readable right away through the same workspace-scoped media route.
+      flow7AllowedMediaRoots.set(project.folderId || folderIdFor(childReal), childReal);
+    } catch { /* an unreadable child must not break other projects */ }
+  }
+  return out;
 }
 
 function openFolderAndRegister(inputPath, opts = {}) {
@@ -542,6 +682,17 @@ export function createHandler(deps = {}) {
       }).catch((err) => sendJson(res, err.status || 400, { ok: false, error: err instanceof Error ? err.message : String(err) }));
     }
 
+    if (rel === '/api/workspace/projects') {
+      if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      try {
+        const u = new URL(req.url, 'http://127.0.0.1');
+        const real = resolveExistingDir(u.searchParams.get('rootDir') || '');
+        return sendJson(res, 200, { ok: true, rootDir: real, projects: scanWorkspaceProjects(real) });
+      } catch (err) {
+        return sendJson(res, err.status || 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+
     if (rel === '/api/folder/open') {
       if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
       return readBody(req, 65536).then((body) => {
@@ -637,6 +788,86 @@ export function createHandler(deps = {}) {
       }).catch((err) => sendJson(res, err.status || 500, { ok: false, error: err instanceof Error ? err.message : String(err) }));
     }
 
+    // ---- User-initiated media import & slot bindings (non-overwriting copies) ----
+    if (rel === '/api/flow7/media/inbox/upload') {
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      (async () => {
+        try {
+          const u = new URL(req.url, 'http://127.0.0.1');
+          const rootReal = resolveFlow7Root(u.searchParams.get('rootDir'), deps.flow7RootResolver);
+          flow7AllowedMediaRoots.set(folderIdFor(rootReal), rootReal);
+          const result = await stageAndCommitInboxUpload({
+            rootReal,
+            fileName: u.searchParams.get('name'),
+            stream: req,
+            maxBytes: MAX_MEDIA_UPLOAD_BYTES
+          });
+          return sendJson(res, 200, Object.assign({}, result, { rootDir: rootReal, folderId: folderIdFor(rootReal) }));
+        } catch (err) {
+          return sendJson(res, (err && err.status) || 500, { ok: false, error: (err && err.message) || String(err) });
+        }
+      })();
+      return;
+    }
+
+    if (rel === '/api/flow7/media/inbox') {
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      return readBody(req, 2 * 1024 * 1024).then((body) => {
+        if (!body || typeof body.rootDir !== 'string') throw Object.assign(new Error('缺少项目 rootDir'), { status: 400 });
+        const rootReal = resolveFlow7Root(body.rootDir, deps.flow7RootResolver);
+        flow7AllowedMediaRoots.set(folderIdFor(rootReal), rootReal);
+        return handleInboxAction(rootReal, body).then((result) => sendJson(res, 200, Object.assign({}, result, {
+          rootDir: rootReal, folderId: folderIdFor(rootReal), media: listFlow7Media(rootReal), inboxFiles: result.inboxFiles || listInboxFiles(rootReal)
+        })));
+      }).catch((err) => sendJson(res, (err && err.status) || 400, { ok: false, error: (err && err.message) || String(err) }));
+    }
+
+    if (rel === '/api/flow7/media/upload') {
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      (async () => {
+        try {
+          const u = new URL(req.url, 'http://127.0.0.1');
+          const rootReal = resolveFlow7Root(u.searchParams.get('rootDir'), deps.flow7RootResolver);
+          flow7AllowedMediaRoots.set(folderIdFor(rootReal), rootReal);
+          const result = await stageAndCommitUpload({
+            rootReal,
+            target: { targetType: u.searchParams.get('targetType'), targetKey: u.searchParams.get('targetKey'), slot: u.searchParams.get('slot') },
+            fileName: u.searchParams.get('name'),
+            stream: req,
+            maxBytes: MAX_MEDIA_UPLOAD_BYTES
+          });
+          return sendJson(res, 200, Object.assign({}, result, { rootDir: rootReal, folderId: folderIdFor(rootReal), media: listFlow7Media(rootReal), inboxFiles: listInboxFiles(rootReal) }));
+        } catch (err) {
+          return sendJson(res, (err && err.status) || 500, { ok: false, error: (err && err.message) || String(err) });
+        }
+      })();
+      return;
+    }
+
+    if (rel === '/api/flow7/media/import') {
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      return readBody(req, 4 * 1024 * 1024).then(async (body) => {
+        if (!body || typeof body.rootDir !== 'string') throw Object.assign(new Error('缺少项目 rootDir'), { status: 400 });
+        const items = Array.isArray(body.items) ? body.items : [{ sourcePath: body.sourcePath, targetType: body.targetType, targetKey: body.targetKey, slot: body.slot }];
+        if (items.length > 100) throw Object.assign(new Error('单次最多导入 100 个本地路径'), { status: 400 });
+        const rootReal = resolveFlow7Root(body.rootDir, deps.flow7RootResolver);
+        flow7AllowedMediaRoots.set(folderIdFor(rootReal), rootReal);
+        const result = await importMediaPaths(rootReal, items, body.target || null);
+        return sendJson(res, 200, Object.assign({}, result, { rootDir: rootReal, folderId: folderIdFor(rootReal), media: listFlow7Media(rootReal), inboxFiles: listInboxFiles(rootReal) }));
+      }).catch((err) => sendJson(res, (err && err.status) || 400, { ok: false, error: (err && err.message) || String(err) }));
+    }
+
+    if (rel === '/api/flow7/media/update') {
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      return readBody(req, 2 * 1024 * 1024).then(async (body) => {
+        if (!body || typeof body.rootDir !== 'string') throw Object.assign(new Error('缺少项目 rootDir'), { status: 400 });
+        const rootReal = resolveFlow7Root(body.rootDir, deps.flow7RootResolver);
+        flow7AllowedMediaRoots.set(folderIdFor(rootReal), rootReal);
+        const result = await updateMediaBindings(rootReal, body);
+        return sendJson(res, 200, Object.assign({}, result, { rootDir: rootReal, folderId: folderIdFor(rootReal), media: listFlow7Media(rootReal) }));
+      }).catch((err) => sendJson(res, (err && err.status) || 400, { ok: false, error: (err && err.message) || String(err) }));
+    }
+
     if (rel === '/api/flow7/generate') {
       if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
       return readBody(req, 2 * 1024 * 1024).then(async (body) => {
@@ -645,10 +876,11 @@ export function createHandler(deps = {}) {
           return sendJson(res, 400, { ok: false, error: '不支持的生成阶段：' + String(stage) });
         }
         const llm = typeof deps.getLlm === 'function' ? deps.getLlm() : deps.llm;
-        const selection = resolveDefaultModelSelection(deps, deps.ctx);
+        const savedModel = readSavedModelSelection();
+        const selection = savedModel || resolveDefaultModelSelection(deps, deps.ctx);
         try {
           const out = await runFlow7Generate({ llm, selection, stage, data: (body && body.data) || {} });
-          return sendJson(res, 200, { ok: true, stage, result: out.result, model: out.model, usage: out.usage || null });
+          return sendJson(res, 200, { ok: true, stage, result: out.result, model: out.model, modelSource: savedModel ? 'plugin' : 'default', usage: out.usage || null, promptMeta: out.promptMeta || null });
         } catch (err) {
           return sendJson(res, err.status || 502, { ok: false, error: err instanceof Error ? err.message : String(err) });
         }
@@ -663,7 +895,12 @@ export function createHandler(deps = {}) {
             return sendJson(res, 400, { ok: false, error: 'state must be an object' });
           }
           try {
-            const file = saveState(data);
+            // modelSelection is managed only via /api/model-settings; workbench snapshots omit it.
+            const next = Object.assign({}, data);
+            const savedModel = readSavedModelSelection();
+            if (savedModel) next.modelSelection = savedModel;
+            else delete next.modelSelection;
+            const file = saveState(next);
             sendJson(res, 200, { ok: true, savedAt: new Date().toISOString(), stateFile: file });
           } catch (err) {
             sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
@@ -677,11 +914,53 @@ export function createHandler(deps = {}) {
       return sendJson(res, 405, { ok: false, error: 'method not allowed' });
     }
 
+    if (rel === '/api/model-settings') {
+      if (req.method === 'GET') {
+        return buildPluginModelCatalog(deps).then((cat) => sendJson(res, 200, modelSettingsPayload(cat)))
+          .catch((err) => sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) }));
+      }
+      if (req.method !== 'POST') { res.setHeader('allow', 'GET, POST'); return sendJson(res, 405, { ok: false, error: 'method not allowed' }); }
+      return readBody(req, 64 * 1024).then(async (body) => {
+        if (!body || typeof body !== 'object' || !Object.prototype.hasOwnProperty.call(body, 'selection')) {
+          return sendJson(res, 400, { ok: false, error: '缺少 selection 字段（传 null 表示跟随 DSH 默认模型）' });
+        }
+        const rawSel = body.selection;
+        let sel = null;
+        if (rawSel !== null && rawSel !== undefined && rawSel !== '') {
+          sel = normalizeModelSelection(rawSel);
+          if (!sel) return sendJson(res, 400, { ok: false, error: 'selection 格式不正确：需要 { provider, model }' });
+        }
+        const cat = await buildPluginModelCatalog(deps);
+        if (sel) {
+          if (!cat.groups.length && cat.catalogError) {
+            return sendJson(res, 503, { ok: false, error: '暂时无法读取 DSH 可选模型列表：' + cat.catalogError });
+          }
+          const found = catalogModelInGroups(cat.groups, sel);
+          if (!found) {
+            return sendJson(res, 400, { ok: false, error: '该模型不在 DSH 当前可选模型列表中（可能已下线或提供方不可用），请刷新列表后重新选择：' + sel.provider + '/' + sel.model });
+          }
+          if (sel.reasoningEffort) {
+            const efforts = found.reasoning && Array.isArray(found.reasoning.efforts) ? found.reasoning.efforts : [];
+            if (!efforts.some((e) => e.id === sel.reasoningEffort)) {
+              return sendJson(res, 400, { ok: false, error: '所选推理强度不适用于该模型：' + sel.reasoningEffort });
+            }
+          }
+        }
+        const nextState = Object.assign({}, loadState() || {});
+        if (sel) nextState.modelSelection = sel;
+        else delete nextState.modelSelection;
+        saveState(nextState);
+        return sendJson(res, 200, modelSettingsPayload(cat));
+      }).catch((err) => sendJson(res, err.status || 500, { ok: false, error: err instanceof Error ? err.message : String(err) }));
+    }
+
     if (rel === '/api/reset') {
       if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
       try {
+        const savedModel = readSavedModelSelection();
         const { file } = statePaths();
         if (fs.existsSync(file)) fs.unlinkSync(file);
+        if (savedModel) saveState({ modelSelection: savedModel });
         return sendJson(res, 200, { ok: true });
       } catch (err) {
         return sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
@@ -699,6 +978,9 @@ export function apply(ctx) {
     handler: createHandler({
       ctx,
       getLlm: () => (typeof ctx.get === 'function' ? ctx.get('llm') : ctx.llm),
+      getModelController: () => {
+        try { return typeof ctx.get === 'function' ? ctx.get('modelController') : ctx.modelController; } catch { return null; }
+      },
       getModelSelection: () => {
         try {
           const svc = typeof ctx.get === 'function' ? ctx.get('agentDefaultModel') : ctx.agentDefaultModel;

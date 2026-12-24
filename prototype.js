@@ -184,7 +184,6 @@
     expandPromptIdx: null,
     editShotLabel: null,
     generating: null,
-    explainOn: true,
     theme: 'light',
     showMetaphorDemo: false,
     mapSlots: [],
@@ -319,8 +318,6 @@
 
   function renderChrome() {
     document.documentElement.setAttribute('data-theme', state.theme);
-    document.body.classList.toggle('explain-off', !state.explainOn);
-    document.getElementById('btn-explain').setAttribute('aria-pressed', state.explainOn ? 'true' : 'false');
     document.getElementById('btn-theme').textContent = state.theme === 'dark' ? '深色主题' : '浅色主题';
 
     const p = curP();
@@ -385,14 +382,6 @@
     if (s.view === 'script') return state.scriptFocus === (s.focus || '') || (!state.scriptFocus && s.focus === 'sec-script');
     if (s.view === 'studio') return (s.focus === 'kf' && state.studioTab === 'keyframe') || (s.focus === 'video' && state.studioTab === 'video');
     return true;
-  }
-
-  function explainHtml(what, why, extra) {
-    return '<div class="explain"><span class="explain-badge">' + ic('info') + '讲解</span><div class="explain-body">' +
-      '<div class="explain-line"><b>这一块展示什么：</b>' + what + '</div>' +
-      '<div class="explain-line"><b>它能帮你快速看清什么：</b>' + why + '</div>' +
-      (extra ? '<div class="explain-line muted">' + extra + '</div>' : '') +
-      '</div></div>';
   }
 
   // ---------- 渲染分发 ----------
@@ -574,13 +563,8 @@
     return '<div class="view-head"><div class="vh-main">' +
       '<div class="vh-title-row"><h2>分镜看板</h2><span class="vh-meta">《' + esc(p.name) + '》· ' + shots.length + ' 个镜头 · 计划 ' + planTotal + 's · 实测 ' + realTotal.toFixed(2) + 's</span></div>' +
       '<div class="sub">每张卡 = 一个镜头的磁盘档案：计划 vs 实测、首/尾帧、候选版本与当前状态；点击任意镜头卡可切换到上方精选镜头。素材数据来自你项目文件夹里的真实内容；剧本 / 分镜 / 提示词的制作在「剧本与分镜」完成。</div></div>' +
-      '<div class="btn-row"><button type="button" class="btn" data-act="open-guide">' + ic('book') + '看七阶段模块地图</button>' +
-      '<button type="button" class="btn btn-primary" data-act="goto-compose">' + ic('film') + '看已有成片与时间线</button></div></div>' +
+      '<div class="btn-row"><button type="button" class="btn btn-primary" data-act="goto-compose">' + ic('film') + '看已有成片与时间线</button></div></div>' +
 
-      explainHtml(
-        '把整部片拆成镜头卡片平铺成看板：上方是当前精选镜头的大图与只读摘要，下方是全部镜头卡片。切换上方项目下拉框（《今晚，把快乐拆开！》↔《算力之巅》），能看两套不同目录习惯被自动识别后的效果。',
-        '解决素材散落在下载夹和剪映里、靠文件名猜终版的问题——进度、已有素材、版本状态都在这一屏里快速看清，不用逐个打开文件夹。'
-      ) +
       banners +
       heroHtml +
 
@@ -973,12 +957,6 @@
       '<div class="btn-row"><div class="seg"><button type="button" class="' + (isXmasCols ? 'active' : '') + '" data-act="tbl-cols" data-cols="xmas">圣诞四列表格</button><button type="button" class="' + (!isXmasCols ? 'active' : '') + '" data-act="tbl-cols" data-cols="su">通用七列表格</button></div>' +
       '<button type="button" class="btn btn-primary" data-act="export-md">' + ic('download') + '导出分镜脚本.md</button></div></div>' +
 
-      explainHtml(
-        '「剧本 → 分镜脚本 → 分镜提示词」三层文本都在本页制作与查看：左栏是故事剧本，右栏是镜头表与每镜提示词；角色提示词在「角色与资产库」。',
-        '笔记第 01、18 集反复强调：<b>剧本 ≠ 脚本</b>。先把故事理顺并确认定稿，再一次生成角色提示词与分镜脚本；分镜脚本定稿后，一键生成每镜的生图 / 视频提示词。每一步确认定稿后自动锁定只读，防止误改。',
-        '双格式兼容：你的《圣诞短剧》用四列，《算力之巅》用七列，本页右上角可切换预览。图片 / 视频生成与剪辑仍不在本插件内——提示词定稿后拿去即梦 / Agnes Studio 等工具使用。'
-      ) +
-
       renderFlowBar(p) +
 
       '<div class="script-layout">' + scriptPanel + storyboardPanel + '</div>';
@@ -1013,12 +991,6 @@
 
     return '<div class="view-head"><div><h2>角色与资产库 · 角色定妆资产与提示词</h2>' +
       '<div class="sub">浏览已落盘的角色定妆照、场景参考与全局风格词；角色提示词可在此查看、编辑并确认定稿。</div></div></div>' +
-
-      explainHtml(
-        '展示全片不变的东西：每个角色的标准定妆照与外观标签、音色设定、场景参考、全片统一的美术风格词与画幅设定；每个角色的外观提示词（定妆照提示词）也可在这里编辑与确认定稿。',
-        '文生视频随机性极高，AI 也不认识「角色A」「玄鲸」这种名字。你的项目已经把定妆照、风格词沉淀成资产，看板把它们集中陈列，方便随时核对每一镜的产出是否遵循这套锚点。',
-        '兼容两种落盘：圣诞片角色图原本散在 <code>02.图片/角色A.png</code>，算力之巅在 <code>角色资产/xx-定妆照.png</code>。读取时两种结构都能识别，看板内部统一按角色 ID 引用。'
-      ) +
 
       // 全局风格与画幅
       '<div class="panel" id="sec-style"><div class="panel-h"><h3>' + ic('layers') + '全局风格与画幅定调（Style Preset）</h3><span class="tag tag-accent">全片统一锚点 · 只读展示</span></div>' +
@@ -1191,12 +1163,6 @@
         '</select>' +
       '</div></div>' +
 
-      explainHtml(
-        '按镜头浏览<b>已有</b>的关键帧与视频片段：每镜的首帧/尾帧、关键帧素材、成片片段与实测参数都在这里对照。',
-        'AI 视频项目里素材多、版本多，靠文件名猜哪张是首帧、哪条是终版很费劲。这里把每镜的已有素材归档展示，快速确认「这镜做到什么程度了」。',
-        '本页只读浏览；分镜提示词的生成 / 编辑 / 确认定稿在「剧本与分镜」完成，图片 / 视频生成与剪辑仍在即梦 / Agnes Studio / 剪映等工具里进行。'
-      ) +
-
       '<div class="shot-studio-grid">' +
         // 左栏：本镜档案（只读）
         '<div class="panel" style="margin-bottom:0;">' +
@@ -1297,12 +1263,6 @@
     return '<div class="view-head"><div><h2>声音与成片 · 已有声音资产、成片与只读时间线</h2>' +
       '<div class="sub">只读查看项目里的台词与音色设定、BGM/音效规划、按镜号排布的时长时间线与已有成片文件。</div></div></div>' +
 
-      explainHtml(
-        '把各镜的实测时长按镜号排成一条只读时间线，并列出已有的台词/音色信息、BGM 与音效规划，以及 05.成品 里的成片文件。',
-        'AI 片段长短不一，很多镜实际时长 ≠ 计划时长。一屏对照「计划总时长 / 素材实测合计 / 已有成片」就能看出后期做到哪一步、差多少秒。',
-        '本插件不提供配音、剪辑、合成、导出操作；这些仍在剪映或其他工具里完成，看板只呈现已有结果与规划。'
-      ) +
-
       // 台词与音乐信息
       '<div class="audio-grid" id="sec-audio">' +
         '<div class="panel" style="margin-bottom:0;"><div class="panel-h"><h3>' + ic('mic') + '台词与配音信息</h3><span class="tag">声音阶段</span></div>' +
@@ -1356,82 +1316,6 @@
       '</div>';
   }
 
-  // ---------- 模块全景导览内容 ----------
-  function renderGuideDialog() {
-    const rows = [
-      { name: '全局：项目与总览', what: '读取项目目录，把镜头卡片的状态、版本、实测时长与累计估算消耗铺开成总览', prod: '一眼看清做到哪一步、卡在哪一镜、哪版是终版', pit: '素材散落各处、靠文件名猜终版', go: 'board' },
-      { name: '1 剧本', what: '在工作台里编辑 / 让 DSH 模型润色故事剧本，确认定稿后锁定只读（可随时解锁修改）；可切换「去比喻·可拍性」检查演示', prod: '故事剧本（写回 01.剧本脚本/剧本.md）', pit: '剧本定稿后解锁第 2 步一键生成', go: 'script' },
-      { name: '2 角色与资产', what: '查看角色定妆照、外观标签、音色设定、风格词、画幅核对与「图一/图二」映射；编辑 / 确认「角色提示词」（定妆照提示词）', prod: '角色资产图片 + 角色提示词', pit: '角色一镜一张脸、画风前后不一、参考图顺序错位', go: 'assets' },
-      { name: '3 分镜脚本', what: '把剧本拆成镜头表：生成草稿后可改内容、增删镜头、拆镜、改生成方式，确认定稿后锁定；可导出 Markdown', prod: '分镜脚本.md + 结构化镜头 JSON', pit: '分镜脚本定稿后解锁第 3 步一键生成', go: 'script' },
-      { name: '3+ 分镜提示词', what: '分镜脚本定稿后一键生成每镜「生图提示词 + 视频提示词」草稿；可逐镜编辑、确认定稿后锁定', prod: '分镜提示词（定稿后拿去即梦 / Agnes 生成）', pit: '本插件只写提示词，不生图、不生视频', go: 'script' },
-      { name: '4 关键帧', what: '按镜浏览已有的首帧/尾帧、关键帧素材与角色参考底图', prod: '关键帧/ 与 02.图片/ 下的已有图片', pit: '一眼看出哪些镜已有定稿关键帧、哪些还缺', go: 'studio' },
-      { name: '5 动态镜头', what: '按镜浏览已有视频片段：实测时长、分辨率、版本数与历史失败档案（如 20110 版权拦截）', prod: '03.视频/镜头N.mp4 与候选版本记录', pit: '无需打开文件夹就能核对每镜产出', go: 'studio' },
-      { name: '6 声音', what: '展示台词表、音色设定、BGM 方向与音效对点说明，核对 04.音乐 是否已有文件', prod: '04.音乐/ 下的配音 wav、音效与 BGM', pit: '看声音阶段做到哪一步、还缺什么', go: 'compose' },
-      { name: '7 合成与导出', what: '只读时间线按镜号排布实测时长，对比计划时长，并列出 05.成品 里已有的成片文件', prod: '05.成品/ 下已有成片（如 12月21日.mp4）', pit: '总时长差多少、导出到哪一步一眼看清', go: 'compose' }
-    ];
-    document.getElementById('guide-body').innerHTML =
-      '<div class="tour-grid"><div class="tour-row head"><span>阶段模块</span><span>工作台里能做什么</span><span>产出 / 数据来源</span><span>说明 / 直达</span></div>' +
-      rows.map(function (r) {
-        return '<div class="tour-row"><div><b>' + esc(r.name) + '</b></div><div style="color:var(--text-2);">' + esc(r.what) + '</div><div class="small mono" style="color:var(--text);">' + esc(r.prod) + '</div>' +
-          '<div class="small" style="color:var(--muted);">' + esc(r.pit) + '<div class="mt8"><button type="button" class="btn btn-sm btn-soft" data-act="guide-jump" data-view="' + r.go + '" data-name="' + esc(r.name) + '">打开这个模块 →</button></div></div></div>';
-      }).join('') + '</div>';
-  }
-
-  // ---------- Agent 只读解读抽屉 ----------
-  function renderAgentDrawer() {
-    const p = curP();
-    const shots = p.shots;
-    const isX = p.id === 'xmas';
-    const approvedN = shots.filter(function (s) { return s.status === 'approved'; }).length;
-    const reviewLabels = shots.filter(function (s) { return s.status === 'review'; }).map(function (s) { return s.label; }).join('、') || '无';
-    const trimLabels = shots.filter(function (s) { return s.status === 'trim'; }).map(function (s) { return s.label; }).join('、') || '无';
-    const planSum = totalPlanSec(shots);
-    const realSum = totalActualSec(shots);
-    const diff = realSum - planSum;
-    const userQ = isX
-      ? '帮我看下《今晚，把快乐拆开！》现在做到哪一步了？有没有卡点？'
-      : '《算力之巅》第 1 集现在进度怎么样？还有什么没完成？';
-    const aiReply = '帮你只读扫描了《' + esc(p.name) + '》的项目目录与分镜数据：<br>' +
-      '• <b>镜头进度：</b>' + shots.length + ' 镜素材已全部落盘——' + approvedN + ' 镜已通过、镜 ' + esc(reviewLabels) + ' 待审片、镜 ' + esc(trimLabels) + ' 需裁剪对轴。<br>' +
-      '• <b>时长：</b>脚本计划 ' + planSum + 's，已有素材实测合计 ' + realSum.toFixed(2) + 's，' + (diff >= 0 ? '多出 ' : '少 ') + Math.abs(diff).toFixed(2) + 's。<br>' +
-      '• <b>资产：</b>' + (isX ? '4 张角色定妆照已落盘；关键帧只归档 2 张，其余 8 镜的首帧/参考图还没归档回项目文件夹。' : '6 张角色定妆照已落盘；关键帧/第1集 下 14 张已编号归档（含 3 组首尾帧与镜 9 的 v2 替换版）。') + '<br>' +
-      '• <b>声音与成片：</b>' + (isX ? '04.音乐 目录为空（全片无人声设定）；05.成品 已有剪映导出的 12月21日.mp4。' : '04.音乐 暂无配音 wav（5 段台词待配音）；成片/ 目录暂无导出成片。') + '<br>' +
-      '• <b>规格提醒：</b>' + (isX ? '脚本写 16:9，但磁盘实测全是 720×1280 竖屏。' : '实测分辨率有 720×1280 与 704×1248 两种尺寸，合成前需统一。');
-
-    document.getElementById('agent-drawer-body').innerHTML =
-      '<div class="chat-bubble chat-user">' + esc(userQ) + '</div>' +
-      '<div class="chat-bubble chat-ai">' + aiReply + '</div>' +
-      '<div class="tool-call-box">' +
-        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><b class="small">Agent 调用的只读工具</b><span class="tag tag-blue">ctx.tools.register</span></div>' +
-        '<div class="mono" style="color:var(--accent-strong);font-weight:600;">video_board({ action: "status", project: "' + esc(p.id) + '" })</div>' +
-        '<div class="small muted mt8">只读工具和看板界面读取<b>同一份项目目录数据</b>：看板展示什么，Agent 就能在 DSH 对话里解读什么。Agent 只注册只读查询工具（不代你改剧本/提示词，也不提交生图生视频任务）。</div>' +
-      '</div>' +
-      '<hr class="divider" style="margin:2px 0;">' +
-      '<div class="small" style="font-weight:650;">本插件注册给 DSH 的只读 Agent 工具（示意）</div>' +
-      [
-        ['video_board', 'status / progress：读取项目目录，汇报七阶段进度、卡点与规格偏差'],
-        ['video_read', 'get_script / get_storyboard：读取现有剧本与分镜表（只读）'],
-        ['video_assets', 'list_assets / check_specs：读取角色定妆照、风格词与画幅核对'],
-        ['video_shot', 'get_shot / get_prompt：读取单镜已有素材、实测参数与提示词'],
-        ['video_outputs', 'list_outputs：读取已有音频与成片文件清单、时长核对']
-      ].map(function (t) {
-        return '<div class="ref-slot-row" style="padding:7px 10px;align-items:flex-start;"><code class="small" style="color:var(--accent-strong);font-weight:650;min-width:102px;">' + t[0] + '</code><span class="small muted" style="line-height:1.45;">' + t[1] + '</span></div>';
-      }).join('') +
-      '<div class="small muted" style="line-height:1.6;">分工：Agent 抽屉只做只读解读；剧本 / 分镜脚本 / 提示词的生成与确认定稿由你在看板界面里完成；图片 / 视频生成与剪辑留在即梦、Agnes Studio、剪映等工具里。</div>';
-  }
-
-  function openAgentDrawer() {
-    renderAgentDrawer();
-    document.getElementById('agent-drawer').classList.add('open');
-    document.getElementById('agent-drawer').setAttribute('aria-hidden', 'false');
-    document.getElementById('drawer-backdrop').classList.add('show');
-  }
-  function closeAgentDrawer() {
-    document.getElementById('agent-drawer').classList.remove('open');
-    document.getElementById('agent-drawer').setAttribute('aria-hidden', 'true');
-    document.getElementById('drawer-backdrop').classList.remove('show');
-  }
-
   // ---------- 悬停播放绑定 ----------
   function bindContentHoverPlay() {
     document.querySelectorAll('.shot-card').forEach(function (card) {
@@ -1480,7 +1364,7 @@
     if (railBtn) {
       const r = railBtn.getAttribute('data-rail');
       if (r === 'chat') {
-        toast('在真实插件里，点击这里执行 ctx.layout.selectPanel(null) 切回 DSH 对话页。试试右上「Agent 只读解读」看对话里如何解读看板。', 'info');
+        toast('在真实插件里，点击这里执行 ctx.layout.selectPanel(null) 切回 DSH 对话页。', 'info');
       } else if (r === 'plugins') {
         toast('这是 DSH 自带的「插件管理」页位置（原型未展开）。本插件通过 plugin_manager install_bundle 安装后会出现在那里。', 'info');
       }
@@ -1542,14 +1426,6 @@
       case 'goto-assets-aspect': state.view = 'assets'; state.focusAfterRender = 'sec-style'; renderAll(); break;
       case 'goto-compose': state.view = 'compose'; state.focusAfterRender = 'sec-timeline'; renderAll(); break;
       case 'open-host': openDialog('dlg-host'); break;
-      case 'open-guide': renderGuideDialog(); openDialog('dlg-guide'); break;
-      case 'guide-jump': {
-        closeDialog('dlg-guide');
-        state.view = btn.getAttribute('data-view');
-        if (state.view === 'studio') state.studioTab = 'video';
-        renderAll();
-        break;
-      }
       case 'play-shot-media': {
         const idx = Number(btn.getAttribute('data-idx'));
         const s = p.shots[idx];
@@ -1825,34 +1701,12 @@
   }
 
   // ---------- 顶部按钮事件 ----------
-  document.getElementById('btn-explain').addEventListener('click', function () {
-    state.explainOn = !state.explainOn;
-    renderChrome();
-    toast(state.explainOn ? '功能讲解模式已开启：每个模块上方都有「展示什么 / 能看清什么」说明' : '已关闭讲解说明条——现在看到的就是干净的只读看板界面', 'info');
-  });
-  document.getElementById('btn-guide').addEventListener('click', function () { renderGuideDialog(); openDialog('dlg-guide'); });
   document.getElementById('btn-theme').addEventListener('click', function () {
     state.theme = state.theme === 'dark' ? 'light' : 'dark';
     renderChrome();
   });
-  document.getElementById('btn-agent').addEventListener('click', openAgentDrawer);
-  document.getElementById('btn-close-agent').addEventListener('click', closeAgentDrawer);
-  document.getElementById('drawer-backdrop').addEventListener('click', closeAgentDrawer);
-  document.getElementById('btn-agent-goto').addEventListener('click', function () {
-    closeAgentDrawer();
-    state.view = 'board';
-    renderAll();
-  });
 
-  document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape') {
-      const drawer = document.getElementById('agent-drawer');
-      const anyDialogOpen = Array.prototype.some.call(document.querySelectorAll('dialog'), function (d) { return d.open; });
-      if (drawer.classList.contains('open') && !anyDialogOpen) closeAgentDrawer();
-    }
-  });
-
-  // 初始化（支持 #view=assets&project=su&theme=light&drawer=1 直达指定演示视图）
+  // 初始化（支持 #view=assets&project=su&theme=light 直达指定演示视图）
   (function initFromHash() {
     const raw = (location.hash || '').replace(/^#/, '');
     if (raw) {
@@ -1867,11 +1721,9 @@
       }
       if (kv.view && VIEWS.some(function (v) { return v.id === kv.view; })) state.view = kv.view;
       if (kv.theme === 'light' || kv.theme === 'dark') state.theme = kv.theme;
-      if (kv.explain === '0') state.explainOn = false;
       if (kv.tab === 'video' || kv.tab === 'keyframe') state.studioTab = kv.tab;
       if (kv.shot != null && !isNaN(Number(kv.shot))) state.selectedShotIdx = Number(kv.shot);
     }
     renderAll({ resetScroll: true });
-    if (location.hash.indexOf('drawer=1') !== -1) openAgentDrawer();
   })();
 })();

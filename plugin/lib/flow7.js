@@ -2,8 +2,9 @@
  * dsh-video-workbench — 7-module pipeline (剧本 → 角色 → 脚本 → 关键帧 → 分镜 → 声音 → 成品).
  *
  * Responsibilities:
- *  - Read/write ONLY fixed plugin-managed filenames inside the 7 fixed subfolders of a project root.
- *    Never touches existing user files (e.g. 01.剧本/圣诞短剧_剧本与分镜脚本.md) or media files.
+ *  - Text writes ONLY fixed plugin-managed filenames inside the 7 fixed subfolders of a project root.
+ *  - Media files are never modified or overwritten. User-initiated media imports (media-import.js)
+ *    copy NEW files into module folders and keep slot bindings in .video-workbench-media.json.
  *  - Import initial script & storyboard from an existing merged markdown in 01.剧本.
  *  - Scan media files in 02.角色 / 04.关键帧 / 05.分镜 / 06.声音 / 07.成品 (read-only, served via folder-media).
  *  - Call the real DSH LLM service (ctx.llm.stream) to generate structured JSON for each stage,
@@ -12,6 +13,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto, { randomUUID } from 'node:crypto';
+import { parseShotInfo, readMp4Info } from './folder-scan.js';
+import { readMediaManifest, listInboxFiles, ensureInboxDir } from './media-import.js';
+import { buildStagePromptPack } from './prompt-packs.js';
 
 export const FLOW7_STAGES = [
   { key: 'script', view: 'fs-script', name: '剧本', subdir: '01.剧本', file: '剧本.md', icon: 'script', desc: '输入描述生成剧本 · 定稿出角色提示词' },
@@ -55,6 +59,8 @@ export function resolveFlow7Root(rootInput, rootResolver) {
 }
 
 export const FLOW7_SUBDIRS = FLOW7_STAGES.map((stage) => stage.subdir);
+export const FLOW7_INBOX_SUBDIR = '素材收件箱';
+export const FLOW7_PROJECT_DIRS = FLOW7_SUBDIRS.concat([FLOW7_INBOX_SUBDIR]);
 
 /**
  * A new project is a direct child folder of the selected outer folder.
@@ -83,7 +89,7 @@ export function normalizeFlow7ProjectName(input) {
 }
 
 /**
- * Create a direct child project folder and the seven fixed module folders.
+ * Create a direct child project folder with the seven fixed module folders plus 素材收件箱.
  * Never reuses an existing path, and removes only newly-created empty folders on failure.
  */
 export function createFlow7Project(rootInput, projectName, rootResolver) {
@@ -97,7 +103,7 @@ export function createFlow7Project(rootInput, projectName, rootResolver) {
   try {
     fs.mkdirSync(target);
     made.push(target);
-    for (const subdir of FLOW7_SUBDIRS) {
+    for (const subdir of FLOW7_PROJECT_DIRS) {
       const dir = path.join(target, subdir);
       fs.mkdirSync(dir);
       made.push(dir);
@@ -116,7 +122,8 @@ export function createFlow7Project(rootInput, projectName, rootResolver) {
     name,
     rootDir: rootReal,
     path: fs.realpathSync(target),
-    subdirs: FLOW7_SUBDIRS.slice()
+    subdirs: FLOW7_PROJECT_DIRS.slice(),
+    inboxSubdir: FLOW7_INBOX_SUBDIR
   };
 }
 
@@ -217,10 +224,21 @@ export function serializeStageContent(key, payload) {
     }
     case 'storyboard':
       return serializeStoryboard(payload.shots || payload.storyboard || []);
-    case 'keyframe':
+    case 'keyframe': {
+      const lines = ['# 关键帧提示词', ''];
+      (payload.items || []).forEach((it) => {
+        const lp = String(it.lastPrompt || '').trim();
+        lines.push('## 镜头 ' + String(it.label).trim(), '');
+        if (lp) {
+          lines.push('### 首帧提示词', '', String(it.prompt || '').trim(), '', '### 尾帧提示词', '', lp, '');
+        } else {
+          lines.push(String(it.prompt || '').trim(), '');
+        }
+      });
+      return lines.join('\n') + '\n';
+    }
     case 'shot': {
-      const title = key === 'keyframe' ? '# 关键帧提示词' : '# 分镜提示词';
-      const lines = [title, ''];
+      const lines = ['# 分镜提示词', ''];
       (payload.items || []).forEach((it) => {
         lines.push('## 镜头 ' + String(it.label).trim(), '', String(it.prompt || '').trim(), '');
       });
@@ -242,7 +260,34 @@ export function parseStageContent(key, text) {
   const clean = String(text || '').replace(/^﻿/, '').replace(/\r\n/g, '\n');
   if (key === 'script') return { scriptText: clean.trim() };
   if (key === 'storyboard') return { storyboardShots: parseStoryboard(clean) };
-  if (key === 'keyframe' || key === 'shot') {
+  if (key === 'keyframe') {
+    const items = [];
+    const parts = clean.split(/^##\s+/m);
+    for (let i = 1; i < parts.length; i++) {
+      const nl = parts[i].indexOf('\n');
+      const head = (nl >= 0 ? parts[i].slice(0, nl) : parts[i]).trim();
+      const body = nl >= 0 ? parts[i].slice(nl + 1).trim() : '';
+      const m = head.match(/^镜头\s*(.+)$/);
+      const label = (m ? m[1] : head).trim();
+      if (!label) continue;
+      if (/^###\s+/m.test(body)) {
+        let first = '', last = '';
+        const subs = body.split(/^###\s+/m);
+        for (let j = 1; j < subs.length; j++) {
+          const snl = subs[j].indexOf('\n');
+          const sh = (snl >= 0 ? subs[j].slice(0, snl) : subs[j]).trim();
+          const sb = (snl >= 0 ? subs[j].slice(snl + 1) : '').trim();
+          if (/^首帧/.test(sh)) first = sb;
+          else if (/^尾帧/.test(sh)) last = sb;
+        }
+        items.push({ label, prompt: first, lastPrompt: last });
+      } else {
+        items.push({ label, prompt: body, lastPrompt: '' });
+      }
+    }
+    return { items };
+  }
+  if (key === 'shot') {
     const items = [];
     const parts = clean.split(/^##\s+/m);
     for (let i = 1; i < parts.length; i++) {
@@ -319,7 +364,18 @@ const IMG_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif']);
 const VID_EXTS = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv']);
 const AUD_EXTS = new Set(['.wav', '.mp3', '.m4a', '.aac', '.ogg', '.flac']);
 
-function listMediaFiles(rootReal, subdir, exts, folderId, withShotNum) {
+const mp4ProbeCache = new Map();
+
+function cachedMp4Info(abs, size, mtimeMs) {
+  const key = abs;
+  const hit = mp4ProbeCache.get(key);
+  if (hit && hit.size === size && hit.mtimeMs === mtimeMs) return hit.info;
+  const info = readMp4Info(abs);
+  mp4ProbeCache.set(key, { size, mtimeMs, info });
+  return info;
+}
+
+function listMediaFiles(rootReal, subdir, exts, folderId, withShotNum, isVideo) {
   const base = path.resolve(rootReal, subdir);
   const out = [];
   function visit(dir, relDir, depth) {
@@ -334,10 +390,24 @@ function listMediaFiles(rootReal, subdir, exts, folderId, withShotNum) {
       } else if (e.isFile()) {
         const ext = path.extname(e.name).toLowerCase();
         if (!exts.has(ext)) continue;
-        let size = 0;
-        try { size = fs.statSync(full).size; } catch { continue; }
-        const item = { name: e.name, rel: rel.split(path.sep).join('/'), url: folderMediaUrl(folderId, rel.split(path.sep).join('/')), size, ext };
-        if (withShotNum) item.shotNum = extractShotNum(e.name);
+        let size = 0, mtimeMs = 0;
+        try { const st = fs.statSync(full); size = st.size; mtimeMs = Math.round(st.mtimeMs); } catch { continue; }
+        const relPosix = rel.split(path.sep).join('/');
+        const item = { name: e.name, rel: relPosix, url: folderMediaUrl(folderId, relPosix), size, ext, mtimeMs };
+        const stem = e.name.replace(/\.[^.]+$/, '');
+        const info = parseShotInfo(stem, relDir);
+        const label = info && info.num ? (info.sub ? info.num + '-' + info.sub : String(info.num)) : null;
+        item.label = label;
+        if (withShotNum) item.shotNum = label ? Number(info.num) : null;
+        item.kindHint = /尾帧|末帧/.test(stem) ? 'last' : (/首帧|起始帧/.test(stem) ? 'first' : null);
+        if (isVideo) {
+          const vi = ext === '.mp4' ? cachedMp4Info(full, size, mtimeMs) : null;
+          if (vi) {
+            if (typeof vi.duration === 'number') item.duration = vi.duration;
+            if (vi.width) item.width = vi.width;
+            if (vi.height) item.height = vi.height;
+          }
+        }
         out.push(item);
       }
     }
@@ -345,6 +415,17 @@ function listMediaFiles(rootReal, subdir, exts, folderId, withShotNum) {
   if (fs.existsSync(base) && fs.statSync(base).isDirectory()) visit(base, subdir, 1);
   out.sort((a, b) => naturalCompare(a.name, b.name));
   return out;
+}
+
+export function listFlow7Media(rootReal) {
+  const folderId = folderIdFor(rootReal);
+  return {
+    charImages: listMediaFiles(rootReal, '02.角色', IMG_EXTS, folderId, false, false),
+    keyframeImages: listMediaFiles(rootReal, '04.关键帧', IMG_EXTS, folderId, true, false),
+    shotVideos: listMediaFiles(rootReal, '05.分镜', VID_EXTS, folderId, true, true),
+    soundFiles: listMediaFiles(rootReal, '06.声音', AUD_EXTS, folderId, false, false),
+    finalVideos: listMediaFiles(rootReal, '07.成品', VID_EXTS, folderId, false, true)
+  };
 }
 
 export function extractShotNum(fileName) {
@@ -428,13 +509,9 @@ export function scanFlow7Disk(rootInput, opts = {}) {
       legacyFileName: legacy.legacyFileName || ''
     },
     text,
-    media: {
-      charImages: listMediaFiles(rootReal, '02.角色', IMG_EXTS, folderId, false),
-      keyframeImages: listMediaFiles(rootReal, '04.关键帧', IMG_EXTS, folderId, true),
-      shotVideos: listMediaFiles(rootReal, '05.分镜', VID_EXTS, folderId, true),
-      soundFiles: listMediaFiles(rootReal, '06.声音', AUD_EXTS, folderId, false),
-      finalVideos: listMediaFiles(rootReal, '07.成品', VID_EXTS, folderId, false)
-    }
+    media: listFlow7Media(rootReal),
+    mediaBindings: readMediaManifest(rootReal),
+    inboxFiles: listInboxFiles(rootReal)
   };
 }
 
@@ -449,25 +526,54 @@ const STAGE_MARKERS = {
   sound: '[flow7-stage:sound]'
 };
 
+// Auto-detected reference image availability per shot slot (computed by frontend from real disk/bound media,
+// excluding prototype placeholder fallbacks). No user mode selection needed.
+function formatShotRefsForPrompt(shotRefs, onlyLabel) {
+  const list = Array.isArray(shotRefs) ? shotRefs : [];
+  const filtered = onlyLabel != null
+    ? list.filter((x) => x && String(x.label) === String(onlyLabel))
+    : list;
+  if (!filtered.length) {
+    return '（未检测到该镜槽位图片信息：若有首帧图请按情况 A 首帧图生撰写，否则按文生写全静态锚点。）';
+  }
+  const lines = filtered.map((it) => {
+    const lbl = String(it.label);
+    const hf = !!it.hasFirst, hl = !!it.hasLast;
+    const rc = Math.max(0, Number(it.refCount) || 0);
+    if (hf && hl) {
+      return '镜头 ' + lbl + '：已导入首帧图与尾帧图，另有 ' + rc + ' 张参考候选图 → 按情况 B（首尾帧）写，首帧 @图片1、尾帧 @图片2' + (rc ? '，参考候选图从 @图片3 续编' : '');
+    }
+    if (hf && rc > 0) return '镜头 ' + lbl + '：已导入首帧图，另有 ' + rc + ' 张参考候选图 → 按情况 A（首帧图生）写，首帧 @图片1，参考候选图从 @图片2 起按需写用途';
+    if (hf) return '镜头 ' + lbl + '：已导入首帧图，无其他参考图 → 按情况 A（首帧图生）写，只引用 @图片1 作为首帧';
+    if (rc > 0) return '镜头 ' + lbl + '：未导入首帧图，但有 ' + rc + ' 张参考候选图 → 按情况 C（多参考）写，参考图从 @图片1 起连续编号并写足开场静态状态';
+    return '镜头 ' + lbl + '：未导入任何参考图 → 按情况 D（文生视频）写，正文不出现 @图片 或参考帧字样';
+  });
+  return '各镜头槽位参考图实况（插件自动检测，据此为每镜自动选择对应情况的写法，正文里不要复述这份说明）：\n' + lines.join('\n');
+}
+
 function buildLlmPrompt(stage, d) {
+  const pack = buildStagePromptPack(stage);
   const common = '你是资深 AI 短剧导演与提示词工程师。请用中文输出专业、具体、可直接落地的文本。\n' +
     '硬性输出要求：只输出一个严格的 JSON 对象，不要 Markdown 代码围栏，不要前后解释文字，不要注释。所有字段均为字符串或数组。JSON 内字符串换行请用 \\n 转义。\n' +
-    '项目信息：项目名=' + String(d.projectName || '未命名') + '，根目录=' + String(d.rootDir || '') + '。';
+    '项目信息：项目名=' + String(d.projectName || '未命名') + '。';
+  const withPack = (sys) => sys + pack.text;
+  let out;
   switch (stage) {
     case 'script':
-      return {
+      out = {
         system: common + '\n' + STAGE_MARKERS.script + '\n任务：根据用户输入的视频描述创作一份完整可拍的故事剧本。\n' +
-          'JSON 结构：{"scriptText":"剧本正文（含分场或时间段落，动作与画面具体，可直接拍摄）","globalStyle":"全局美术风格与色调质感建议","aspect":"建议画幅如 16:9 或 9:16","characters":[{"key":"A","name":"角色名或代号","desc":"年龄/外形/服装/性格一句话"}]}\n' +
+          'JSON 结构：{"scriptText":"剧本正文（含分场或时间段落，动作与画面具体可拍，台词逐字写全）","globalStyle":"全局美术风格与色调质感建议","aspect":"建议画幅如 16:9 或 9:16","characters":[{"key":"A","name":"角色名或代号","desc":"年龄段/外形识别特征/默认造型一句话"}]}\n' +
           '若原项目已有参考风格，请保持一致，除非用户描述要求改变。',
         user: '用户想生成的视频描述：\n' + String(d.idea || '').trim() +
           (d.styleHint ? '\n\n现有风格参考：\n' + String(d.styleHint) : '') +
           (d.existingScript ? '\n\n上一版剧本（可参考优化）：\n' + String(d.existingScript).slice(0, 4000) : ''),
         maxTokens: 6000
       };
+      break;
     case 'char':
-      return {
-        system: common + '\n' + STAGE_MARKERS.char + '\n任务：根据已定稿剧本，产出「全局风格与画幅定调」和每个角色的生图提示词（用户会拿提示词去外部平台生成角色定妆图）。\n' +
-          'JSON 结构：{"globalStyle":"全局风格与画幅定调（含画幅比例、美术风格、色彩色调、胶片/光影质感、一致性约束）","aspect":"如 16:9","items":[{"key":"A","name":"角色代号或名","prompt":"完整角色生图提示词：全身照、纯色背景、外观/发型/服装/配饰/体型/材质细节、与全局风格一致"}]}\n' +
+      out = {
+        system: common + '\n' + STAGE_MARKERS.char + '\n任务：根据已定稿剧本，产出「全局风格与画幅定调」和每个角色的生图提示词（用户会拿提示词去外部平台生成角色参考图，供后续图生视频锁定人物一致性）。\n' +
+          'JSON 结构：{"globalStyle":"全局风格与画幅定调（含画幅比例、美术风格、色彩色调、材质/胶片质感、跨镜头一致性锁）","aspect":"如 16:9","items":[{"key":"A","name":"角色名","prompt":"完整角色生图提示词：默认单人单视图全身定妆照、双手自然空置、均匀纯色背景、含身份锚点+单一自洽造型+服装材质细节+全局画风"}]}\n' +
           '每个出场主要角色都要有独立 item，key 简短（A/B/C 或 1/2），提示词要具体到可直接复制粘贴去生图，不要写“同上”。',
         user: '已定稿剧本：\n' + String(d.scriptText || '').slice(0, 10000) +
           '\n\n参考画幅：' + String(d.aspect || '16:9') +
@@ -475,49 +581,242 @@ function buildLlmPrompt(stage, d) {
           (Array.isArray(d.charactersHint) && d.charactersHint.length ? '\n已有角色线索：' + JSON.stringify(d.charactersHint.slice(0, 10)) : ''),
         maxTokens: 7000
       };
+      break;
     case 'storyboard':
-      return {
+      out = {
         system: common + '\n' + STAGE_MARKERS.storyboard + '\n任务：根据已定稿剧本与已定稿角色提示词，拆分完整分镜脚本表。\n' +
-          'JSON 结构：{"shots":[{"label":"1","dur":"5","combined":"景别与运镜：...\\n画面与角色动作：...\\n转场：...","sound":"该镜音乐与音效设计"}]}\n' +
-          '要求：label 用 1、2、3… 顺序镜号；dur 为建议秒数纯数字字符串（3~10 秒）；combined 必须同时含「景别与运镜：」「画面与角色动作：」「转场：」三段内容（冒号用中文全角：）；角色外观服装引用角色提示词里的特征以保持全片一致；sound 写清 BGM 走向与具体拟音。',
+          'JSON 结构：{"shots":[{"label":"1","dur":"5","combined":"景别与运镜：...\\n画面与角色动作：...\\n转场：...","sound":"该镜对白/拟音/环境声设计"}]}\n' +
+          '要求：label 用 1、2、3… 顺序镜号；dur 为建议秒数纯数字字符串（先按自然语速估全对白与停顿时间，再定容得下动作与台词的秒数，遵守规则包时长范围）；combined 必须同时含「景别与运镜：」「画面与角色动作：」「转场：」三段内容（冒号用中文全角：）；角色称呼与外观严格沿用角色提示词里的精确角色名与识别特征；sound 写清该镜实际可听见的对白（逐字原文）、拟音与环境底声，非画内 BGM 留给声音模块统一设计。',
         user: '已定稿剧本：\n' + String(d.scriptText || '').slice(0, 8000) +
           '\n\n全局风格与画幅：\n' + String(d.globalStyle || '') + ' (' + String(d.aspect || '') + ')' +
           '\n\n已定稿角色提示词：\n' + JSON.stringify(d.charPrompts || d.charItems || []) +
           (d.existingShots ? '\n\n现有分镜行数参考：' + d.existingShots.length + ' 镜' : ''),
         maxTokens: 11000
       };
+      break;
     case 'keyframe':
-      return {
-        system: common + '\n' + STAGE_MARKERS.keyframe + '\n任务：根据已定稿脚本（景别与运镜/画面与角色动作/转场），为每一个镜头生成「关键帧生图提示词」（首帧画面）。\n' +
-          'JSON 结构：{"items":[{"label":"1","prompt":"完整关键帧生图提示词"}]}\n' +
-          '要求：items 数量与输入脚本镜头数完全一致，label 与镜头号一一对应；每条 prompt 都包含该镜首帧的构图、机位景别、角色外观服装特征、动作瞬间、环境光影、全局美术风格与画幅比例，可直接拿去生图，不写“同上”。',
+      out = {
+        system: common + '\n' + STAGE_MARKERS.keyframe + '\n任务：根据已定稿脚本（景别与运镜/画面与角色动作/转场），为每一个镜头按“首尾成对”规则生成「关键帧首帧生图提示词」（prompt）与配套的「尾帧生图提示词」（lastPrompt）。\n' +
+          'JSON 结构：{"items":[{"label":"1","prompt":"完整首帧生图提示词","lastPrompt":"完整尾帧生图提示词"}]}\n' +
+          '要求：items 数量与输入脚本镜头数完全一致，label 与镜头号一一对应；prompt 只投影首帧起点静止画面（删掉终点才有的道具状态/文字/姿态），lastPrompt 只投影终点静止画面，二者同一空间、同一角色造型与画幅、构图轴线可连续过渡；均可直接拿去生图，不写“同上”。',
         user: '全局风格：' + String(d.globalStyle || '') + '；画幅：' + String(d.aspect || '') +
           '\n角色参考：' + JSON.stringify(d.charPrompts || []) +
           '\n已定稿分镜脚本：\n' + JSON.stringify(d.shots || d.storyboardShots || []),
-        maxTokens: 9000
+        maxTokens: 13000
       };
+      break;
     case 'shot':
-      return {
-        system: common + '\n' + STAGE_MARKERS.shot + '\n任务：根据已定稿脚本与已定稿关键帧提示词，为每一个镜头生成「分镜视频生成提示词」（图生视频/视频模型用）。\n' +
-          'JSON 结构：{"items":[{"label":"1","prompt":"完整分镜视频提示词"}]}\n' +
-          '要求：items 数量与输入镜头数完全一致，label 一一对应；每条 prompt 写清时长节奏、镜头运动轨迹（推/拉/摇/移/跟/固定）、角色动作与表情变化、首尾帧衔接与转场触发点、风格与角色一致性约束，可直接复制去视频生成平台。',
+      out = {
+        system: common + '\n' + STAGE_MARKERS.shot + '\n任务：根据已定稿脚本、关键帧提示词与 user 里给出的各镜头槽位参考图实况，为每一个镜头生成可直接复制去即梦/Seedance 的「视频生成提示词 / 视频描述」。\n' +
+          'JSON 结构：{"items":[{"label":"1","prompt":"完整视频生成提示词"}]}\n' +
+          '要求：items 数量与输入脚本镜头数完全一致，label 一一对应；每个镜头严格根据它的参考图实况选择规则包中的情况 A/B/C/D 写法，写清有序动作变化与可验证落点、一个主导运镜、该镜同期声（对白逐字且只出现一次）及该情况要求的锚点句；不把画幅、时长设置参数、分辨率写进正文，不用数字时间戳，不堆画质词。',
         user: '全局风格：' + String(d.globalStyle || '') + '；画幅：' + String(d.aspect || '') +
           '\n已定稿脚本：\n' + JSON.stringify(d.shots || []) +
-          '\n已定稿关键帧提示词：\n' + JSON.stringify(d.keyframes || []),
-        maxTokens: 9000
+          '\n已定稿关键帧提示词：\n' + JSON.stringify(d.keyframes || []) +
+          '\n\n' + formatShotRefsForPrompt(d.shotRefs, null),
+        maxTokens: 10000
       };
+      break;
     case 'sound':
-      return {
-        system: common + '\n' + STAGE_MARKERS.sound + '\n任务：综合剧本与脚本（含各镜音乐与音效设计），给出整体背景音乐建议和对应位置的特效音/拟音建议。\n' +
-          'JSON 结构：{"bgm":"整体背景音乐建议（曲风、BPM、主要乐器、情绪起伏曲线、起止与高潮位置、混音注意点）","cues":[{"label":"1","sfx":"该镜对应位置的特效音/拟音具体建议，标出触发时机"}]}\n' +
-          '要求：尽量贴合剧本声音原则（如注明无对白则不要建议人声对白），cues 覆盖主要镜头或关键声音时间点。',
+      out = {
+        system: common + '\n' + STAGE_MARKERS.sound + '\n任务：综合剧本与脚本（含各镜声音设计），按内置声音提示词规则输出可直接复制去 AI 音乐/音效工具生成音频的整体 BGM 提示词和逐镜音效提示词。\n' +
+          'JSON 结构：{"bgm":"可直接复制的整体背景音乐生成提示词（全局曲风与速度区间、纯音乐声明与主奏乐器、按剧情分段的乐器进出与能量编排、不压人声、收尾方式）","cues":[{"label":"1","sfx":"可直接复制的该镜音效生成提示词（持续环境底声与关键动作音效：空间+声源动作+材质+远近+触发时机）"}]}\n' +
+          '要求：同场相邻镜头的环境底声保持延续一致，单镜不塞非画内 BGM（画内音乐声源单独标注），对白逐字不改写，cues 覆盖主要镜头与关键声音时间点。',
         user: '剧本：\n' + String(d.scriptText || '').slice(0, 5000) +
           '\n\n分镜脚本（含音乐与音效列）：\n' + JSON.stringify(d.shots || []),
         maxTokens: 5000
       };
+      break;
     default:
       throw Object.assign(new Error('该模块不支持模型生成：' + stage), { status: 400 });
   }
+  out.system = withPack(out.system);
+  out.promptMeta = pack.meta;
+  return out;
+}
+
+// Single-item prompt regeneration: keeps the EXACT same upstream basis as the batch
+// prompt for that stage, plus a narrow instruction to produce ONLY the requested item.
+const SINGLE_KIND_STAGE = {
+  char: 'char',
+  charGlobal: 'char',
+  storyboard: 'storyboard',
+  keyframe: 'keyframe',
+  keyframeLast: 'keyframe',
+  shot: 'shot',
+  soundBgm: 'sound',
+  soundCue: 'sound'
+};
+
+function buildSingleLlmPrompt(stage, d) {
+  const t = (d && d.target) || {};
+  const kind = String(t.kind || '');
+  if (!kind || SINGLE_KIND_STAGE[kind] !== stage) {
+    throw Object.assign(new Error('单条重生成的目标类型与阶段不匹配：' + kind + ' / ' + stage), { status: 400 });
+  }
+  const pack = buildStagePromptPack(stage);
+  const common = '你是资深 AI 短剧导演与提示词工程师。请用中文输出专业、具体、可直接落地的文本。\n' +
+    '硬性输出要求：只输出一个严格的 JSON 对象，不要 Markdown 代码围栏，不要前后解释文字，不要注释。所有字段均为字符串。JSON 内字符串换行请用 \\n 转义。\n' +
+    '项目信息：项目名=' + String(d.projectName || '未命名') + '。\n' +
+    STAGE_MARKERS[stage] + '\n[flow7-single:' + kind + ']\n';
+  const key = String(t.key == null ? '' : t.key).trim();
+  const label = labelKey(t.label == null ? '' : t.label);
+  if ((kind === 'char') && !key) throw Object.assign(new Error('缺少要重新生成的角色 key'), { status: 400 });
+  if (['storyboard', 'keyframe', 'keyframeLast', 'shot', 'soundCue'].includes(kind) && !label) throw Object.assign(new Error('缺少要重新生成的镜头号'), { status: 400 });
+  const withMeta = (res) => Object.assign({ promptMeta: pack.meta }, res);
+
+  if (kind === 'char') {
+    const sys = common +
+      '任务：根据已定稿剧本与全局风格，只重新生成其中一个角色的生图提示词（用户会拿提示词去外部平台生成角色定妆图）。\n' +
+      'JSON 结构：{"key":"' + key + '","name":"角色名","prompt":"完整角色生图提示词：全身照、纯色背景、外观/发型/服装/配饰/体型/材质细节、与全局风格一致"}\n' +
+      '要求：key 必须固定为 "' + key + '"，只输出这一个角色的 JSON 对象（不要输出 items 数组，不要输出其他角色），提示词具体到可直接复制生图，不写“同上”。';
+    const user = '已定稿剧本：\n' + String(d.scriptText || '').slice(0, 10000) +
+      '\n\n参考画幅：' + String(d.aspect || '16:9') +
+      '\n\n当前全局风格与画幅定调（新提示词必须保持此风格一致）：\n' + String(d.globalStyle || '') +
+      (d.styleHint ? '\n风格补充：' + String(d.styleHint) : '') +
+      (Array.isArray(d.charactersHint) && d.charactersHint.length ? '\n已有角色线索：' + JSON.stringify(d.charactersHint.slice(0, 10)) : '') +
+      '\n\n本次单项重生成目标：角色 key="' + key + '"（名称：' + String(t.name || ('角色' + key)) + '）。只重新生成该角色的提示词。';
+    return withMeta({ system: sys + pack.text, user, maxTokens: 1800 });
+  }
+  if (kind === 'charGlobal') {
+    const sys = common +
+      '任务：根据已定稿剧本与各角色设定，只重新生成「全局风格与画幅定调」globalStyle 文本（含画幅比例、美术风格、色彩色调、胶片/光影质感、一致性约束）。\n' +
+      'JSON 结构：{"globalStyle":"全局风格与画幅定调完整文本"}';
+    const user = '已定稿剧本：\n' + String(d.scriptText || '').slice(0, 10000) +
+      '\n\n当前画幅设定（保持画幅不变）：' + String(d.aspect || '16:9') +
+      '\n\n现有角色提示词（全局风格需与各角色协调）：\n' + JSON.stringify(d.charPrompts || []) +
+      '\n\n本次单项重生成目标：只重新生成全局风格 globalStyle。';
+    return withMeta({ system: sys + pack.text, user, maxTokens: 1200 });
+  }
+  if (kind === 'storyboard') {
+    const allShots = d.existingShots || d.shots || [];
+    const targetRow = allShots.find(function (r) { return labelKey(r.label) === label; }) || {};
+    const sys = common +
+      '任务：根据已定稿剧本、全局风格与已定稿角色提示词，只重新生成分镜脚本表中的一个镜头行。\n' +
+      'JSON 结构：{"dur":"5","combined":"景别与运镜：...\\n画面与角色动作：...\\n转场：...","sound":"该镜音乐与音效设计"}\n' +
+      '要求：dur 为建议秒数纯数字字符串（按对白发声+停顿估时与动作负载确定，遵守规则包范围）；combined 必须同时含「景别与运镜：」「画面与角色动作：」「转场：」三段内容（冒号用中文全角：）；角色外观服装引用角色提示词里的特征以保持全片一致；与前后镜头起止边界自然相接。';
+    const user = '已定稿剧本：\n' + String(d.scriptText || '').slice(0, 8000) +
+      '\n\n全局风格与画幅：\n' + String(d.globalStyle || '') + ' (' + String(d.aspect || '') + ')' +
+      '\n\n已定稿角色提示词：\n' + JSON.stringify(d.charPrompts || d.charItems || []) +
+      '\n\n完整镜头顺序参考（保持镜头位置与前后衔接，不要改镜号）：\n' + JSON.stringify(allShots) +
+      '\n\n本次单项重生成目标：镜头 label="' + label + '"（当前秒数 ' + String(targetRow.dur || '5') + '）。只输出该镜行的 JSON 对象。';
+    return withMeta({ system: sys + pack.text, user, maxTokens: 2200 });
+  }
+  if (kind === 'keyframe' || kind === 'keyframeLast') {
+    const targetRow = (d.shots || d.storyboardShots || []).find(function (r) { return labelKey(r.label) === label; }) || {};
+    const kfRow = (d.keyframes || []).find(function (r) { return labelKey(r.label) === label; }) || {};
+    if (kind === 'keyframeLast') {
+      const sysLast = common +
+        '任务：根据已定稿脚本、首帧提示词与全局风格，只重新生成一个镜头的「尾帧关键帧生图提示词」（本镜动作终点静止画面）。\n' +
+        'JSON 结构：{"lastPrompt":"完整尾帧生图提示词"}\n' +
+        '要求：lastPrompt 写本镜终点静止状态（人物最终位置/姿态/目光、双手与道具新落点、表情结果），与现有首帧同一空间结构、角色造型与画幅、构图轴线可连续过渡；只输出 lastPrompt 字段。';
+      const userLast = '全局风格：' + String(d.globalStyle || '') + '；画幅：' + String(d.aspect || '') +
+        '\n角色参考：' + JSON.stringify(d.charPrompts || []) +
+        '\n该镜现有首帧提示词（尾帧必须与它衔接，不要改动首帧本身）：\n' + String(kfRow.prompt || '') +
+        '\n已定稿分镜脚本：\n' + JSON.stringify(d.shots || d.storyboardShots || []) +
+        '\n\n本次单项重生成目标：镜头 label="' + label + '" 的尾帧关键帧提示词 lastPrompt。该镜脚本行：' + JSON.stringify(targetRow);
+      return withMeta({ system: sysLast + pack.text, user: userLast, maxTokens: 1800 });
+    }
+    const sys = common +
+      '任务：根据已定稿脚本、角色提示词与全局风格，只生成一个镜头的「关键帧首帧生图提示词」及配套「尾帧提示词」（首尾成对）。\n' +
+      'JSON 结构：{"prompt":"完整首帧生图提示词","lastPrompt":"完整尾帧生图提示词"}\n' +
+      '要求：prompt 只投影首帧起点静止画面（构图、机位景别、角色造型锚点、姿态与空间位置、光影与画风，删掉终点才有的状态），可直接生图不写“同上”；lastPrompt 只投影同一空间与造型下本镜终点的静止画面。';
+    const user = '全局风格：' + String(d.globalStyle || '') + '；画幅：' + String(d.aspect || '') +
+      '\n角色参考：' + JSON.stringify(d.charPrompts || []) +
+      '\n已定稿分镜脚本：\n' + JSON.stringify(d.shots || d.storyboardShots || []) +
+      '\n\n本次单项重生成目标：镜头 label="' + label + '" 的首帧关键帧提示词及配套尾帧 lastPrompt。该镜脚本行：' + JSON.stringify(targetRow);
+    return withMeta({ system: sys + pack.text, user, maxTokens: 2200 });
+  }
+  if (kind === 'shot') {
+    const targetRow = (d.shots || []).find(function (r) { return labelKey(r.label) === label; }) || {};
+    const sys = common +
+      '任务：根据已定稿脚本、关键帧提示词与该镜槽位参考图实况，只生成一个镜头可直接去即梦/Seedance 的「视频生成提示词 / 视频描述」。\n' +
+      'JSON 结构：{"prompt":"完整分镜视频提示词"}\n' +
+      '要求：严格按该镜参考图实况在规则包的情况 A/B/C/D 中选一种写法，写清有序动作变化与可验证落点、一个主导运镜、该镜同期声（对白逐字只出现一次）及对应锚点句；不写画幅/时长设置参数/分辨率/数字时间戳，不堆画质词。';
+    const user = '全局风格：' + String(d.globalStyle || '') + '；画幅：' + String(d.aspect || '') +
+      '\n已定稿脚本：\n' + JSON.stringify(d.shots || []) +
+      '\n已定稿关键帧提示词：\n' + JSON.stringify(d.keyframes || []) +
+      '\n\n' + formatShotRefsForPrompt(d.shotRefs, label) +
+      '\n\n本次单项重生成目标：镜头 label="' + label + '" 的分镜视频提示词。该镜脚本行：' + JSON.stringify(targetRow);
+    return withMeta({ system: sys + pack.text, user, maxTokens: 1800 });
+  }
+  if (kind === 'soundBgm') {
+    const sys = common +
+      '任务：综合剧本与脚本，按内置声音提示词规则只重新生成整体背景音乐 BGM 的可复制 AI 音乐生成提示词（不改各镜音效提示词）。\n' +
+      'JSON 结构：{"bgm":"可直接复制的整体 BGM 生成提示词（曲风与 BPM 区间、纯音乐声明与主奏乐器、分段乐器进出与能量曲线、不压人声、收尾方式）"}\n' +
+      '要求：只输出可直接粘贴去音乐工具的完整提示词，不输出建议列表或解释，与各镜音效协调。';
+    const user = '剧本：\n' + String(d.scriptText || '').slice(0, 5000) +
+      '\n\n分镜脚本（含音乐与音效列）：\n' + JSON.stringify(d.shots || []) +
+      '\n\n现有各镜音效建议（供 BGM 协调参考，不要重新生成它们）：\n' + JSON.stringify(d.soundCues || []) +
+      '\n\n本次单项重生成目标：只重新生成整体背景音乐 bgm。';
+    return withMeta({ system: sys + pack.text, user, maxTokens: 1200 });
+  }
+  // soundCue
+  const cueRow = (d.shots || []).find(function (r) { return labelKey(r.label) === label; }) || {};
+  const sys = common +
+    '任务：综合剧本与脚本，按内置声音提示词规则只重新生成某一个镜头可直接复制去 AI 音效工具的音效提示词（不改其他镜头）。\n' +
+    'JSON 结构：{"sfx":"可直接复制的该镜音效生成提示词（持续环境底声+关键动作音效：空间+声源动作+材质+远近强弱+触发时机）"}\n' +
+    '要求：同场环境底声与相邻镜延续一致，写具体声源与触发时机，不写抽象情绪词，不塞非画内 BGM。';
+  const user = '剧本：\n' + String(d.scriptText || '').slice(0, 5000) +
+    '\n\n分镜脚本（含音乐与音效列）：\n' + JSON.stringify(d.shots || []) +
+    '\n\n当前整体背景音乐建议（配合参考，不要改动）：\n' + String(d.bgm || '') +
+    '\n\n本次单项重生成目标：镜头 label="' + label + '" 的特效音 sfx。该镜脚本行：' + JSON.stringify(cueRow);
+  return withMeta({ system: sys + pack.text, user, maxTokens: 900 });
+}
+
+export function normalizeSingleStageResult(stage, obj, target) {
+  const t = target || {};
+  const kind = String(t.kind || '');
+  if (!obj || typeof obj !== 'object' || SINGLE_KIND_STAGE[kind] !== stage) throw new Error('单条重生成结果与目标类型不匹配');
+  if (kind === 'char') {
+    const src = (obj.item && typeof obj.item === 'object') ? obj.item : obj;
+    const prompt = String(src.prompt || '').trim();
+    if (!prompt) throw new Error('角色提示词为空');
+    return { item: { key: String(t.key), name: String(src.name || t.name || ('角色' + t.key)).trim() || String(t.key), prompt } };
+  }
+  if (kind === 'charGlobal') {
+    const globalStyle = String(obj.globalStyle || '').trim();
+    if (globalStyle.length < 4) throw new Error('全局风格内容为空或过短');
+    return { globalStyle };
+  }
+  if (kind === 'storyboard') {
+    const src = (obj.shot && typeof obj.shot === 'object') ? obj.shot : obj;
+    const combined = ensureCombined(src);
+    if (combined.length <= 4) throw new Error('分镜综合提示词为空');
+    const dur = String(src.dur || '5').replace(/秒/g, '').trim() || '5';
+    const sound = String(src.sound || src.sfx || '').trim();
+    return { shot: { label: String(t.label), dur, combined, sound } };
+  }
+      if (kind === 'keyframe') {
+    const src = (obj.item && typeof obj.item === 'object') ? obj.item : obj;
+    const prompt = String(src.prompt || '').trim();
+    if (!prompt) throw new Error('首帧提示词文本为空');
+    const lastPrompt = String(src.lastPrompt || '').trim();
+    return { item: { label: String(t.label), prompt, lastPrompt } };
+  }
+  if (kind === 'keyframeLast') {
+    const src = (obj.item && typeof obj.item === 'object') ? obj.item : obj;
+    const lastPrompt = String(src.lastPrompt || src.prompt || '').trim();
+    if (!lastPrompt) throw new Error('尾帧提示词文本为空');
+    return { item: { label: String(t.label), lastPrompt } };
+  }
+  if (kind === 'shot') {
+    const src = (obj.item && typeof obj.item === 'object') ? obj.item : obj;
+    const prompt = String(src.prompt || '').trim();
+    if (!prompt) throw new Error('提示词文本为空');
+    return { item: { label: String(t.label), prompt } };
+  }
+  if (kind === 'soundBgm') {
+    const bgm = String(obj.bgm || '').trim();
+    if (!bgm) throw new Error('整体背景音乐建议为空');
+    return { bgm };
+  }
+  if (kind === 'soundCue') {
+    const sfx = String(obj.sfx || '').trim();
+    if (!sfx) throw new Error('特效音建议为空');
+    return { sfx };
+  }
+  throw new Error('未知的单条重生成类型：' + kind);
 }
 
 export function extractJsonObject(text) {
@@ -588,7 +887,17 @@ export function normalizeStageResult(stage, obj) {
     if (!shots.length) throw new Error('分镜综合提示词为空');
     return { shots };
   }
-  if (stage === 'keyframe' || stage === 'shot') {
+  if (stage === 'keyframe') {
+    if (!Array.isArray(obj.items) || !obj.items.length) throw new Error('关键帧提示词 items 为空');
+    const items = obj.items.map((it, i) => ({
+      label: labelKey(it.label || it.num || (i + 1)) || String(i + 1),
+      prompt: String(it.prompt || '').trim(),
+      lastPrompt: String(it.lastPrompt || '').trim()
+    })).filter((it) => it.prompt);
+    if (!items.length) throw new Error('关键帧提示词文本为空');
+    return { items };
+  }
+  if (stage === 'shot') {
     if (!Array.isArray(obj.items) || !obj.items.length) throw new Error('提示词 items 为空');
     const items = obj.items.map((it, i) => ({
       label: labelKey(it.label || it.num || (i + 1)) || String(i + 1),
@@ -623,13 +932,19 @@ export async function runFlow7Generate(opts) {
   if (stage === 'script' && !String(data.idea || '').trim()) {
     throw Object.assign(new Error('请先输入想生成的视频描述。'), { status: 400 });
   }
-  const { system, user, maxTokens } = buildLlmPrompt(stage, data);
+  const target = data && data.target && data.target.kind ? data.target : null;
+  if (target && (target.kind === 'char' || target.kind === 'charGlobal') && !String(data.scriptText || '').trim()) {
+    throw Object.assign(new Error('上游剧本内容为空，请先完成剧本。'), { status: 400 });
+  }
+  const built = target ? buildSingleLlmPrompt(stage, data) : buildLlmPrompt(stage, data);
+  const { system, user, maxTokens, promptMeta } = built;
 
   async function callModel(messages) {
     let text = '', finish = null, usage = null;
     const stream = llm.stream({
       provider: selection.provider,
       model: selection.model,
+      ...(selection.reasoningEffort ? { reasoningEffort: selection.reasoningEffort } : {}),
       sessionId: 'dsh-video-workbench-flow7',
       system,
       messages,
@@ -658,8 +973,8 @@ export async function runFlow7Generate(opts) {
     try {
       const { text, finish, usage } = await callModel(baseMessages());
       const obj = extractJsonObject(text);
-      const result = normalizeStageResult(stage, obj);
-      return { result, model: { provider: selection.provider, model: selection.model }, usage, truncated: finish && finish.reason && finish.kind === 'max-tokens' };
+      const result = target ? normalizeSingleStageResult(stage, obj, target) : normalizeStageResult(stage, obj);
+      return { result, model: { provider: selection.provider, model: selection.model }, usage, promptMeta, truncated: finish && finish.reason && finish.kind === 'max-tokens' };
     } catch (err) {
       lastErr = err;
       if (err && err.isLlmApiError) throw err;
@@ -669,15 +984,26 @@ export async function runFlow7Generate(opts) {
   throw Object.assign(new Error('模型两次输出均未通过格式校验：' + (lastErr ? lastErr.message : '未知错误')), { status: 502 });
 }
 
+export function normalizeModelSelection(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const provider = typeof value.provider === 'string' ? value.provider.trim() : '';
+  const model = typeof value.model === 'string' ? value.model.trim() : '';
+  if (!provider || !model || provider.length > 200 || model.length > 300) return null;
+  const out = { provider, model };
+  if (typeof value.reasoningEffort === 'string' && value.reasoningEffort.trim()) out.reasoningEffort = value.reasoningEffort.trim();
+  return out;
+}
+
 export function resolveDefaultModelSelection(deps, ctx) {
   if (deps && typeof deps.getModelSelection === 'function') {
-    try { const s = deps.getModelSelection(); if (s && s.provider && s.model) return { provider: s.provider, model: s.model }; } catch { /* fall through */ }
+    try { const n = normalizeModelSelection(deps.getModelSelection()); if (n) return n; } catch { /* fall through */ }
   }
   try {
     const c = ctx || (deps && deps.ctx);
     const svc = c && typeof c.get === 'function' ? c.get('agentDefaultModel') : null;
     const sel = svc && typeof svc.currentSelection === 'function' ? svc.currentSelection() : null;
-    if (sel && sel.provider && sel.model) return { provider: sel.provider, model: sel.model };
+    const n = normalizeModelSelection(sel);
+    if (n) return n;
   } catch { /* ignore */ }
   return null;
 }

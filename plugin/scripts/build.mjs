@@ -6,7 +6,7 @@
  *   prototype.js   – the verified workbench prototype runtime (all data included)
  *   prototype.css  – its styles
  * Inputs (plugin/src):
- *   shell.html     – in-panel DOM skeleton (dialogs, drawer, topbar, content seat)
+ *   shell.html     – in-panel DOM skeleton (dialogs, topbar, content seat)
  *   extra.css      – shadow-DOM integration + three skins + settings styles
  *
  * Output:
@@ -63,10 +63,6 @@ css = replaceOnce(css,
   'css body/html rules');
 ok((css.match(/:root\s*\{/g) || []).length === 1, 'expected exactly one :root block in prototype.css');
 css = css.replace(/(^|\n):root\s*\{/, '$1.vs-root {');
-css = replaceOnce(css,
-  'body.explain-off .explain { display: none !important; }',
-  '.vs-root.explain-off .explain { display: none !important; }',
-  'css explain-off');
 const cssNoComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
 ok(!/(^|\n)\s*(html|body)[\s.{:]/.test(cssNoComments), 'prototype.css still contains an unscoped body/html selector');
 css = css + '\n' + extraCss;
@@ -88,16 +84,12 @@ ok(endIdx > bodyStart, 'prototype.js IIFE end not found');
 let body = protoJs.slice(bodyStart, endIdx);
 
 // --- DOM global -> scoped root ---
-body = replaceCount(body, 'document.getElementById(', 'byId(', 38, 'getElementById');
-body = replaceCount(body, 'document.querySelectorAll(', 'root.querySelectorAll(', 6, 'querySelectorAll');
+body = replaceCount(body, 'document.getElementById(', 'byId(', 22, 'getElementById');
+body = replaceCount(body, 'document.querySelectorAll(', 'root.querySelectorAll(', 5, 'querySelectorAll');
 body = replaceCount(body, 'document.querySelector(', 'root.querySelector(', 2, 'querySelector');
-body = replaceCount(body, 'document.addEventListener(', 'root.addEventListener(', 4, 'addEventListener');
+body = replaceCount(body, 'document.addEventListener(', 'root.addEventListener(', 3, 'addEventListener');
 // Keep document.createElement (download helper) as-is.
 body = replaceOnce(body, "    document.documentElement.setAttribute('data-theme', state.theme);\n", '', 'remove documentElement data-theme');
-body = replaceOnce(body,
-  "document.body.classList.toggle('explain-off', !state.explainOn);",
-  "root.classList.toggle('explain-off', !state.explainOn);",
-  'explain-off -> root');
 body = body.replace(/[ \t]*byId\('btn-theme'\)\.textContent = [^\n]*\n/, '');
 ok(!body.includes("byId('btn-theme').textContent"), 'btn-theme textContent line should be removed');
 const themeClickRe = /[ \t]*byId\('btn-theme'\)\.addEventListener\('click', function \(\) \{[\s\S]*?\n  \}\);\n/;
@@ -186,8 +178,20 @@ body = replaceOnce(body,
 
 body = replaceOnce(body,
   "byId('project-select').value = state.projectId;",
-  "syncProjectSelectOptions();\n    if (!state.projects[state.projectId]) state.projectId = 'xmas';\n    byId('project-select').value = state.projectId;",
+  "syncProjectSelectOptions();\n    if (!state.projects[state.projectId]) state.projectId = 'xmas';\n    const __vsProjSel = byId('project-select');\n    __vsProjSel.value = state.projectId;\n    // Outer workspace active (not a project option): show its explicit placeholder.\n    if (__vsProjSel.value !== state.projectId) __vsProjSel.value = '';",
   'sync external options in project-select');
+
+// The top path chip / layout tag were removed from the shell; drop the prototype's writes to them.
+body = replaceOnce(body,
+  "    if (__vsProjSel.value !== state.projectId) __vsProjSel.value = '';\n    byId('project-path').textContent = p.dir;\n    byId('layout-tag').textContent = p.layoutTag;\n    byId('layout-tag').title = p.folderHint;",
+  "    if (__vsProjSel.value !== state.projectId) __vsProjSel.value = '';",
+  'drop removed path chip / layout tag writes');
+
+// Remember the last real local project so a restart never falls back to a built-in demo snapshot.
+body = replaceOnce(body,
+  "    if (t.id === 'project-select') {\n      state.projectId = t.value;",
+  "    if (t.id === 'project-select') {\n      if (!t.value) return;\n      state.projectId = t.value;\n      if (vsIsLocalProject(t.value) && !vsIsWorkspaceContainer(t.value)) state.lastLocalProjectId = t.value;",
+  'remember last local project on dropdown switch');
 
 body = replaceOnce(body,
   "      case 'export-md': exportMarkdown(); break;\n      default: break;",
@@ -198,13 +202,8 @@ body = replaceOnce(body,
   "        renderAll();\n" +
   "        break;\n" +
   "      }\n" +
- "      case 'folder-native-pick': runNativeFolderPick(btn); break;\n" +
+  "      case 'folder-native-pick': runNativeFolderPick(btn); break;\n" +
   "      case 'start-dream': openDreamDialog(); break;\n" +
- "      case 'folder-refresh': {\n" +
- "        const cp = curP();\n" +
- "        if (cp && cp.external && cp.dir) openLocalFolder(cp.dir, { refresh: true });\n" +
- "        break;\n" +
- "      }\n" +
   "      case 'play-output': playOutputVideo(btn.getAttribute('data-src') || '', btn.getAttribute('data-title') || '成片预览'); break;\n" +
   "      default: break;",
   'folder + set-filter click cases');
@@ -227,7 +226,7 @@ body = replaceOnce(body, renderAllTail,
   'renderAll bridge.onChange');
 
 // --- cut the browser-only hash bootstrap at the bottom ---
-const initMarker = '// 初始化（支持 #view=assets&project=su&theme=light&drawer=1 直达指定演示视图）';
+const initMarker = '// 初始化（支持 #view=assets&project=su&theme=light 直达指定演示视图）';
 const initIdx = body.indexOf(initMarker);
 ok(initIdx > 0, 'prototype init marker not found');
 body = body.slice(0, initIdx).trimEnd();
@@ -364,9 +363,6 @@ const runtimePrelude = `
       if (title && skin === 'studio') title.textContent = p.shots.length + ' 个镜头 · 计划 ' + totalPlanSec(p.shots) + 's · 实测 ' + totalActualSec(p.shots).toFixed(2) + 's';
       if (skin === 'handmade') contentEl.insertAdjacentHTML('afterbegin', '<div class="vs-journal-sign-wrap"><div class="vs-journal-sign">分镜看板</div></div><div class="vs-journal-hint">点击镜头卡片或胶片缩略图，回看真实片段</div>');
     }
-    const stT = byId('vs-st-title'); const stS = byId('vs-st-sub');
-    if (stT) stT.textContent = state.view === 'board' ? '分镜看板' : (((VIEWS.filter(function (v) { return v.id === state.view; }))[0] || {}).name || '分镜看板');
-    if (stS) stS.textContent = '镜头 ' + String((p.shots[state.selectedShotIdx] || {}).label || '').padStart(2, '0');
     syncFolderChrome();
   }
 
@@ -381,10 +377,24 @@ const runtimePrelude = `
   function syncFolderChrome() {
     const p = curP() || {};
     root.setAttribute('data-external', p.external ? '1' : '0');
-    const rfBtn = byId('btn-folder-refresh');
-    if (rfBtn) rfBtn.style.display = p.external ? '' : 'none';
-    const chip = byId('btn-folder-path');
-    if (chip) chip.title = '打开系统文件夹选择框' + (p.dir ? '（当前路径：' + p.dir + '）' : '');
+    const projectSelect = byId('project-select');
+    if (projectSelect) projectSelect.setAttribute('data-project-dir', p.dir || '');
+    const pickBtn = byId('btn-folder-pick');
+    if (pickBtn) {
+      const folderRoot = p.external ? String(p.dreamRoot || p.dir || '').trim() : '';
+      let folderName = '';
+      if (folderRoot) {
+        const parts = folderRoot.split('\\\\').join('/').split('/');
+        for (let i = parts.length - 1; i >= 0; i--) { if (parts[i]) { folderName = parts[i]; break; } }
+      }
+      const span = pickBtn.querySelector('span');
+      if (span) span.textContent = folderName ? (folderName.length > 5 ? folderName.slice(0, 5) + '…' : folderName) : '选择文件夹';
+      pickBtn.title = folderName
+        ? '当前已选择文件夹：' + folderName + '（完整路径：' + folderRoot + '）。点击重新选择本地文件夹'
+        : '打开系统文件夹选择框，直接选择本机 AI 视频文件夹';
+      if (folderName) pickBtn.setAttribute('aria-label', '当前已选择文件夹：' + folderName + '，点击重新选择本地文件夹');
+      else pickBtn.removeAttribute('aria-label');
+    }
     const dreamBtn = byId('btn-start-dream');
     if (dreamBtn) {
       const workspaceDir = p.external ? String(p.dreamRoot || p.dir || '').trim() : '';
@@ -393,9 +403,9 @@ const runtimePrelude = `
       dreamBtn.setAttribute('aria-disabled', (dreamCreateBusy || !workspaceDir) ? 'true' : 'false');
       dreamBtn.setAttribute('aria-busy', dreamCreateBusy ? 'true' : 'false');
       dreamBtn.title = dreamCreateBusy
-        ? '正在创建新项目和 7 个模块文件夹…'
+        ? '正在创建新项目和 7 个模块文件夹及「素材收件箱」…'
         : (workspaceDir
-          ? '在「' + workspaceDir + '」中新建一个项目文件夹，并在其中创建 7 个模块文件夹'
+          ? '在「' + workspaceDir + '」中新建一个项目文件夹，并在其中创建 7 个模块文件夹和「素材收件箱」'
           : '请先点击「选择文件夹」选择一个本地文件夹，再开始造梦（点击可查看提示）');
       if (label) label.textContent = dreamCreateBusy ? '正在创建…' : '开始造梦';
     }
@@ -407,31 +417,263 @@ const runtimePrelude = `
     }
   }
 
+  // ---------- Project dropdown: only real local project folders ----------
+  // The built-in xmas/su projects are read-only demo snapshots whose names/paths collide with
+  // real folders on this machine (xmas.dir literally points at D:\\Study\\AI视频\\今晚，把快乐拆开！).
+  // Once the user has any real local project they must never appear as choices, otherwise the
+  // dropdown mixes demo data with real folders and "今晚，把快乐拆开！" opens the demo, not the disk.
+  let projectSelectBuiltinTemplates = null;
+
+  function vsNormDir(d) {
+    let s = String(d || '').split('\\\\').join('/').toLowerCase();
+    while (s.length > 1 && s.charAt(s.length - 1) === '/') s = s.slice(0, -1);
+    return s;
+  }
+
+  function vsIsLocalProject(id) {
+    const p = id ? state.projects[id] : null;
+    return !!(p && p.external && p.dir);
+  }
+
+  // A local entry is an outer workspace (not a project) when another local project lives inside it,
+  // i.e. a child's dreamRoot points at this folder. The workspace stays on the folder controls on
+  // the right and is never offered as a project option.
+  function vsIsWorkspaceContainer(id) {
+    const p = id ? state.projects[id] : null;
+    if (!p || !p.external || !p.dir) return false;
+    const d = vsNormDir(p.dir);
+    return Object.keys(state.projects).some(function (k) {
+      if (k === id) return false;
+      const c = state.projects[k];
+      if (!c || !c.external || !c.dir) return false;
+      if (vsNormDir(c.dir) === d) return false;
+      return vsNormDir(c.dreamRoot || c.dir) === d;
+    });
+  }
+
+  function vsProjectRecency(id) {
+    const p = id ? state.projects[id] : null;
+    if (!p) return 0;
+    const touched = Number(p.localTouchedAt || 0);
+    if (touched) return touched;
+    const scanned = Date.parse(p.scannedAt || '');
+    return Number.isFinite(scanned) ? scanned : 0;
+  }
+
+  function vsRealLocalIds() {
+    return Object.keys(state.projects).filter(function (k) { return vsIsLocalProject(k); });
+  }
+
+  function vsProjectOptions(currentId) {
+    const all = vsRealLocalIds();
+    const cur = currentId ? state.projects[currentId] : null;
+    if (!cur || !cur.external) return { locals: [], localTotal: all.length };
+    const locals = all.filter(function (k) {
+      if (vsIsWorkspaceContainer(k)) return false;
+      return true;
+    });
+    locals.sort(function (a, b) {
+      if (a === currentId) return -1;
+      if (b === currentId) return 1;
+      return vsProjectRecency(b) - vsProjectRecency(a);
+    });
+    return { locals: locals, localTotal: all.length };
+  }
+
+  // On boot: a saved selection may still point at a built-in demo snapshot (older state files
+  // did exactly that). Whenever real local projects exist, restore the last real local project
+  // (newest real project folder as a fallback for old state without lastLocalProjectId).
+  function vsRestoreProjectId(savedId) {
+    const validSaved = !!(savedId && state.projects[savedId]);
+    const all = vsRealLocalIds();
+    if (all.length && (!validSaved || !vsIsLocalProject(savedId))) {
+      if (vsIsLocalProject(state.lastLocalProjectId) && !vsIsWorkspaceContainer(state.lastLocalProjectId)) return state.lastLocalProjectId;
+      const visible = all.filter(function (k) { return !vsIsWorkspaceContainer(k); });
+      visible.sort(function (a, b) { return vsProjectRecency(b) - vsProjectRecency(a); });
+      if (visible.length) return visible[0];
+      if (vsIsLocalProject(state.lastLocalProjectId)) return state.lastLocalProjectId;
+      all.sort(function (a, b) { return vsProjectRecency(b) - vsProjectRecency(a); });
+      return all[0];
+    }
+    return validSaved ? savedId : '';
+  }
+
+  function vsSupportsCustomProjectSelect() {
+    const cssApi = typeof CSS !== 'undefined' ? CSS : null;
+    return !!(cssApi && typeof cssApi.supports === 'function'
+      && cssApi.supports('appearance', 'base-select')
+      && cssApi.supports('selector(select::picker(select))'));
+  }
+
+  function vsEnsureProjectSelectTrigger(sel) {
+    if (!vsSupportsCustomProjectSelect()) return null;
+    const existing = sel.querySelector(':scope > .vs-select-trigger');
+    if (existing) return existing;
+    const btn = sel.ownerDocument.createElement('button');
+    btn.type = 'button';
+    btn.className = 'vs-select-trigger';
+    btn.tabIndex = -1;
+    btn.innerHTML = '<span class="vs-select-value"><selectedcontent></selectedcontent></span>' +
+      '<span class="vs-select-chevron" aria-hidden="true"></span>';
+    return btn;
+  }
+
   function syncProjectSelectOptions() {
     const sel = byId('project-select');
     if (!sel) return;
     const doc = sel.ownerDocument;
-    let group = null;
-    const groups = sel.getElementsByTagName('optgroup');
-    for (let i = 0; i < groups.length; i++) if (groups[i].id === 'vs-local-optgroup') group = groups[i];
-    const localKeys = Object.keys(state.projects).filter(function (k) { return state.projects[k] && state.projects[k].external; });
-    if (localKeys.length && !group) {
-      group = doc.createElement('optgroup');
-      group.id = 'vs-local-optgroup';
-      group.setAttribute('label', '本地文件夹');
-      sel.appendChild(group);
+    // Capture the shipped built-in options once (only used while no real local project exists).
+    if (!projectSelectBuiltinTemplates) {
+      projectSelectBuiltinTemplates = Array.prototype.slice.call(sel.options).filter(function (o) {
+        return o.parentElement === sel;
+    }).map(function (o) { return { value: o.value, text: o.textContent }; });
     }
-    if (!group) return;
-    const opts = Array.prototype.slice.call(group.children);
-    opts.forEach(function (o) { if (localKeys.indexOf(o.value) < 0) o.remove(); });
-    localKeys.forEach(function (k) {
-      let opt = null;
-      const kids = group.children;
-      for (let j = 0; j < kids.length; j++) if (kids[j].value === k) opt = kids[j];
-      if (!opt) { opt = doc.createElement('option'); opt.value = k; group.appendChild(opt); }
-      opt.textContent = state.projects[k].name;
+    const trigger = vsEnsureProjectSelectTrigger(sel);
+    // Rebuild from scratch: legacy optgroups and stale options must not survive a rebuild.
+    while (sel.firstChild) sel.removeChild(sel.firstChild);
+    if (trigger) sel.appendChild(trigger);
+
+    const curId = state.projectId;
+    const cur = state.projects[curId];
+    const info = vsProjectOptions(curId);
+    const frag = doc.createDocumentFragment();
+
+    if (info.localTotal > 0) {
+      // Real data exists: only real project folders of the current workspace are listed.
+      // Built-in demo options are removed from the DOM entirely — hidden options still show
+      // up in the native Windows select popup, which is what leaked 算力之巅 into the menu.
+      if (cur && cur.external && info.locals.indexOf(curId) === -1) {
+        // The outer workspace folder itself is open (not a project): show an explicit prompt
+        // instead of pretending the workspace is a project option.
+        const ph = doc.createElement('option');
+        ph.value = '';
+        ph.textContent = '请选择项目…';
+        ph.disabled = true;
+        ph.setAttribute('data-placeholder', '1');
+        frag.appendChild(ph);
+      }
+      info.locals.forEach(function (k) {
+        const opt = doc.createElement('option');
+        opt.value = k;
+        opt.setAttribute('data-local', '1');
+        opt.textContent = state.projects[k].name;
+        frag.appendChild(opt);
+      });
+    } else {
+      projectSelectBuiltinTemplates.forEach(function (tpl) {
+        const opt = doc.createElement('option');
+        opt.value = tpl.value;
+        opt.textContent = tpl.text;
+        frag.appendChild(opt);
+      });
+    }
+    sel.appendChild(frag);
+  }
+
+  // Auto-discover direct child projects of an outer workspace, e.g. AI视频/ can hold
+  // several projects. New children are merged without disturbing the selected project
+  // or any in-memory edits of projects already present in state.
+  const workspaceSyncInFlight = {};
+  function vsDirname(p) {
+    const s = String(p || '').split('\\\\').join('/').replace(/\\/+$/, '');
+    const i = s.lastIndexOf('/');
+    return i >= 0 ? s.slice(0, i) : '';
+  }
+  function mergeWorkspaceProjects(rootDir, projects) {
+    let changed = false;
+    (projects || []).forEach(function (proj) {
+      if (!proj || !proj.id) return;
+      proj.external = true;
+      proj.dreamRoot = rootDir;
+      const existing = state.projects[proj.id];
+      if (existing && existing.external) {
+        if (!existing.dreamRoot) existing.dreamRoot = rootDir;
+        return;
+      }
+      proj.initialShots = clone(proj.shots || []);
+      proj.initialScriptText = proj.scriptText || '';
+      if (!proj.flow) resetFlow(proj);
+      state.projects[proj.id] = proj;
+      changed = true;
     });
-    if (!localKeys.length && group.parentNode) group.parentNode.removeChild(group);
+    return changed;
+  }
+
+  // Fallback for an already-running Host from before the workspace endpoint existed:
+  // reuse the public candidate scan + folder/open APIs to load missing direct children.
+  function fetchMissingWorkspaceProjects(rootPath) {
+    return fetch('/video-workbench/api/folders/roots', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: rootPath })
+    })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) {
+        if (!j || !j.ok || !Array.isArray(j.candidates)) return [];
+        const rootKey = vsNormDir(rootPath);
+        const known = {};
+        Object.keys(state.projects).forEach(function (k) {
+          const p = state.projects[k];
+          if (p && p.external && p.dir) known[vsNormDir(p.dir)] = true;
+        });
+        const paths = [];
+        j.candidates.forEach(function (c) {
+          const cp = c && c.path;
+          if (!cp || vsNormDir(vsDirname(cp)) !== rootKey) return;
+          const ck = vsNormDir(cp);
+          if (known[ck] || paths.indexOf(cp) !== -1) return;
+          paths.push(cp);
+        });
+        return Promise.all(paths.slice(0, 20).map(function (cp) {
+          return fetch('/video-workbench/api/folder/open', {
+            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: cp })
+          })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (res) {
+              if (!res || !res.ok || !res.project) return null;
+              res.project.dreamRoot = rootPath;
+              return res.project;
+            })
+            .catch(function () { return null; });
+        })).then(function (list) { return list.filter(Boolean); });
+      })
+      .catch(function () { return []; });
+  }
+
+  function syncWorkspaceProjects(rootDir) {
+    const rootPath = String(rootDir || '').trim();
+    const key = vsNormDir(rootPath);
+    if (!key || workspaceSyncInFlight[key]) return;
+    workspaceSyncInFlight[key] = true;
+    fetch('/video-workbench/api/workspace/projects?rootDir=' + encodeURIComponent(rootPath))
+      .then(function (r) { return r.status === 404 ? { fallback: true } : (r.ok ? r.json() : null); })
+      .then(function (j) {
+        if (root.__vsDestroyed) return null;
+        if (j && j.fallback) {
+          return fetchMissingWorkspaceProjects(rootPath).then(function (projects) {
+            return { ok: true, rootDir: rootPath, projects: projects };
+          });
+        }
+        return j;
+      })
+      .then(function (j) {
+        if (root.__vsDestroyed || !j || !j.ok || !Array.isArray(j.projects)) return;
+        if (mergeWorkspaceProjects(j.rootDir || rootPath, j.projects)) {
+          syncProjectSelectOptions();
+          if (bridge && typeof bridge.onChange === 'function') bridge.onChange();
+        }
+      })
+      .catch(function () {})
+      .then(function () { delete workspaceSyncInFlight[key]; });
+  }
+
+  function syncKnownWorkspaceProjects() {
+    const roots = {};
+    Object.keys(state.projects).forEach(function (k) {
+      const p = state.projects[k];
+      if (!p || !p.external || !p.dir) return;
+      const root = String(p.dreamRoot || p.dir).trim();
+      if (root) roots[vsNormDir(root)] = root;
+    });
+    Object.keys(roots).forEach(function (k) { syncWorkspaceProjects(roots[k]); });
   }
 
   let folderReqSeq = 0;
@@ -481,7 +723,7 @@ const runtimePrelude = `
     const rootEl = byId('dream-root-preview');
     const hintEl = byId('dream-destination-hint');
     if (rootEl) rootEl.textContent = workspace;
-    if (hintEl) hintEl.textContent = '将在所选文件夹中新建 1 个项目文件夹，并在其中创建 7 个模块文件夹。';
+    if (hintEl) hintEl.textContent = '将在所选文件夹中新建 1 个项目文件夹，并在其中创建 7 个模块文件夹和「素材收件箱」。';
     const input = byId('dream-name-input');
     if (input) { input.value = ''; input.removeAttribute('aria-invalid'); }
     setDreamStatus('', '');
@@ -506,7 +748,7 @@ const runtimePrelude = `
     }
     if (input) input.removeAttribute('aria-invalid');
     const seq = ++dreamRequestSeq;
-    setDreamStatus('正在创建项目文件夹和 7 个模块文件夹…', 'busy');
+    setDreamStatus('正在创建项目文件夹、7 个模块文件夹和「素材收件箱」…', 'busy');
     setDreamBusy(true);
     fetch('/video-workbench/api/dream/create', {
       method: 'POST', headers: { 'content-type': 'application/json' },
@@ -559,6 +801,7 @@ const runtimePrelude = `
     opts = opts || {};
     if (!proj || !proj.id) return false;
     proj.external = true;
+    proj.localTouchedAt = Date.now();
     const existing = state.projects[proj.id];
     if (opts.dreamRoot) proj.dreamRoot = opts.dreamRoot;
     else if (opts.refresh && existing && existing.dreamRoot) proj.dreamRoot = existing.dreamRoot;
@@ -572,6 +815,7 @@ const runtimePrelude = `
       proj.flow = { script: 'confirmed', charPrompts: 'draft', storyboard: 'confirmed', shotPrompts: 'draft' };
     }
     state.projectId = proj.id;
+    if (!vsIsWorkspaceContainer(proj.id)) state.lastLocalProjectId = proj.id;
     const firstVidIdx = proj.shots.findIndex(function (s) { return !!s.video; });
     state.selectedShotIdx = opts.refresh ? Math.min(state.selectedShotIdx || 0, Math.max(0, proj.shots.length - 1)) : Math.max(0, firstVidIdx);
     state.boardFilter = 'all';
@@ -586,10 +830,11 @@ const runtimePrelude = `
     if (bridge && typeof bridge.onChange === 'function') bridge.onChange();
     const st = proj.stats || {};
     if (opts.created) {
-      toast('已创建《' + proj.name + '》和 7 个模块文件夹。从「剧本」输入想法，开始造梦吧', 'spark');
+      toast('已创建《' + proj.name + '》的 7 个模块文件夹和「素材收件箱」。从「剧本」输入想法，开始造梦吧', 'spark');
     } else {
       toast('已打开本地项目《' + proj.name + '》：' + (st.shots || proj.shots.length) + ' 个镜头 · ' + (st.chars || 0) + ' 个角色 · ' + (st.videos || 0) + ' 段素材视频（只读）', 'folder');
     }
+    syncWorkspaceProjects(proj.dreamRoot || proj.dir);
     return true;
   }
 
@@ -683,18 +928,21 @@ const runtimePrelude = `
       tipEl.setAttribute('data-placement', 'bottom');
       const wrap = byId('folder-pick-wrap') || helpBtn.parentNode;
       const wrapRect = wrap.getBoundingClientRect();
+      const rootRect = root.getBoundingClientRect();
       const tipRect = tipEl.getBoundingClientRect();
-      const vw = (typeof window !== 'undefined' && window.innerWidth) || 1024;
-      const vh = (typeof window !== 'undefined' && window.innerHeight) || 768;
+      const leftLimit = rootRect.left + 10;
+      const rightLimit = rootRect.right - 10;
+      const topLimit = rootRect.top + 8;
+      const bottomLimit = rootRect.bottom - 8;
       let leftPx = 0;
-      if (wrapRect.left + tipRect.width > vw - 10) leftPx = Math.min(0, vw - 10 - wrapRect.left - tipRect.width);
-      if (wrapRect.left + leftPx < 10) leftPx = 10 - wrapRect.left;
+      if (wrapRect.left + tipRect.width > rightLimit) leftPx = Math.min(0, rightLimit - wrapRect.left - tipRect.width);
+      if (wrapRect.left + leftPx < leftLimit) leftPx = leftLimit - wrapRect.left;
       tipEl.style.left = leftPx + 'px';
       const helpRect = helpBtn.getBoundingClientRect();
       const maxArrow = Math.max(14, tipRect.width - 24);
       const arrowX = Math.max(14, Math.min(maxArrow, helpRect.left + helpRect.width / 2 - wrapRect.left - leftPx - 4.5));
       tipEl.style.setProperty('--tip-arrow-x', arrowX + 'px');
-      if (wrapRect.bottom + 10 + tipRect.height > vh - 8 && wrapRect.top - 10 - tipRect.height > 8) {
+      if (wrapRect.bottom + 10 + tipRect.height > bottomLimit && wrapRect.top - 10 - tipRect.height > topLimit) {
         tipEl.setAttribute('data-placement', 'top');
       }
     }
@@ -823,24 +1071,15 @@ const copyFixes = [
   ['基于已定稿的剧本生成两份草稿（原型用现有数据模拟结果）。', '基于已定稿的剧本生成两份草稿（本地模板生成，不调用模型）。'],
   ['门禁：每一步确认定稿后锁定只读并解锁下一步；已定稿项可点「解锁修改」。原型用短暂延迟模拟 DSH 当前模型生成，正式版走 ctx.llm 流式输出。', '门禁：每一步确认定稿后锁定只读并解锁下一步；已定稿项可点「解锁修改」。文本生成由插件内置的本地模板完成（约 1 秒延迟反馈），不调用模型 API，也不会生成图片或视频。'],
   ['让 DSH 模型润色（模拟）', '本地润色：整理段落与标点'],
-  ["{ name: '1 剧本', what: '在工作台里编辑 / 让 DSH 模型润色故事剧本，", "{ name: '1 剧本', what: '在工作台里编辑 / 用本地润色整理故事剧本，"],
-  ["prod: '故事剧本（写回 01.剧本脚本/剧本.md）'", "prod: '故事剧本（保存到插件状态文件）'"],
   ['DSH 模型润色（模拟）：已整理段落与标点，草稿已更新——正式版会流式改写', '本地润色（模板）：已整理段落与标点，草稿已更新'],
-  ['<b class="small">Agent 调用的只读工具</b><span class="tag tag-blue">ctx.tools.register</span>', '<b class="small">只读解读示例</b><span class="tag tag-blue">本版未注册 Agent 工具</span>'],
-  ['只读工具和看板界面读取<b>同一份项目目录数据</b>：看板展示什么，Agent 就能在 DSH 对话里解读什么。Agent 只注册只读查询工具（不代你改剧本/提示词，也不提交生图生视频任务）。', '这里是对话解读的示例气泡：看板展示什么，Agent 就能在 DSH 对话里解读什么。本版没有注册 Agent 工具，也不代你改剧本/提示词或提交生图生视频任务。'],
-  ['本插件注册给 DSH 的只读 Agent 工具（示意）', '原型设计的只读 Agent 工具（本版未注册，仅作说明）'],
   ['重置当前项目演示', '重置当前项目文本'],
   ['当前项目的演示数据已恢复到初始状态（不影响你的真实文件）', '当前项目已恢复到初始文本（不改动你的真实文件）'],
   ["已切换到《' + curP().name + '》——这是真实从 ' + curP().dir + ' 扫描导入的项目结构演示", "已切换到《' + curP().name + '》——内置自真实项目目录的只读快照"],
-  ["{ name: '全局：项目与总览', what: '读取项目目录，", "{ name: '全局：项目与总览', what: '读取内置项目快照，"],
   ['全部来自项目目录里的真实图片。', '内置样片使用打包快照图片；本地文件夹项目直接显示所选目录里的图片。'],
   ['展示的都是你磁盘里的真实图片', '展示的都是真实项目文件夹里的图片'],
   ['全部来自项目目录已有素材', '全部来自当前项目的已有素材'],
-  ["const aiReply = '帮你只读扫描了《' + esc(p.name) + '》的项目目录与分镜数据：<br>' +", "const aiReply = '帮你只读梳理了《' + esc(p.name) + '》的项目快照与分镜数据：<br>' +"],
   ['由 AI 视频制作看板（原型）导出。', '由「造梦工厂 · AI 视频制作看板」DSH 插件导出。'],
   ["（原型播放的是本地预览转码版；点原项目 <code>03.视频/镜头' + esc(shot.label) + '.mp4</code> 可看完整原片）", "（播放的是随插件内置的轻量预览版；完整原片仍在你的项目目录里）"],
-  ['笔记第 01、18 集反复强调：<b>剧本 ≠ 脚本</b>。', '核心原则：<b>剧本 ≠ 脚本</b>。'],
-  ['双格式兼容：你的《圣诞短剧》用四列，《算力之巅》用七列，本页右上角可切换预览。', '双格式兼容：两部样片分别用四列与七列，本页右上角可切换预览。'],
   ['while (toastWrap.children.length >= 3) toastWrap.firstElementChild.remove();', 'while (toastWrap.children.length >= 2) toastWrap.firstElementChild.remove();']
 ];
 for (const [from, to] of copyFixes) {
@@ -1120,62 +1359,17 @@ body = replaceOnce(body,
 body = body.split('鼠标悬停卡片画面静音预览，点击打开带声播放器').join('点击画面打开带声大播放器（页面内默认不自动播放）');
 ok(!body.includes('鼠标悬停卡片画面静音预览'), 'studio video hover hint should be replaced');
 
-// --- Agent drawer: focus in / inert background / restore + a simple Tab trap ---
-const oldDrawerFns = [
-  'function openAgentDrawer() {',
-  '    renderAgentDrawer();',
-  "    byId('agent-drawer').classList.add('open');",
-  "    byId('agent-drawer').setAttribute('aria-hidden', 'false');",
-  "    byId('drawer-backdrop').classList.add('show');",
-  '  }',
-  '  function closeAgentDrawer() {',
-  "    byId('agent-drawer').classList.remove('open');",
-  "    byId('agent-drawer').setAttribute('aria-hidden', 'true');",
-  "    byId('drawer-backdrop').classList.remove('show');",
-  '  }'
-].join('\n');
-const newDrawerFns = [
-  'function openAgentDrawer() {',
-  '    renderAgentDrawer();',
-  "    byId('agent-drawer').classList.add('open');",
-  "    byId('agent-drawer').setAttribute('aria-hidden', 'false');",
-  "    byId('drawer-backdrop').classList.add('show');",
-  "    byId('btn-agent').setAttribute('aria-expanded', 'true');",
-  "    root.querySelector('.app-shell').inert = true;",
-  "    const closeBtn = byId('btn-close-agent');",
-  '    if (closeBtn) closeBtn.focus();',
-  '  }',
-  '  function closeAgentDrawer() {',
-  "    const wasOpen = byId('agent-drawer').classList.contains('open');",
-  "    byId('agent-drawer').classList.remove('open');",
-  "    byId('agent-drawer').setAttribute('aria-hidden', 'true');",
-  "    byId('drawer-backdrop').classList.remove('show');",
-  "    byId('btn-agent').setAttribute('aria-expanded', 'false');",
-  "    root.querySelector('.app-shell').inert = false;",
-  "    if (wasOpen) byId('btn-agent').focus();",
-  '  }'
-].join('\n');
-body = replaceOnce(body, oldDrawerFns, newDrawerFns, 'agent drawer focus management');
-
-const tabTrap = [
+const actKeyboardHandler = [
+  "  root.addEventListener('keydown', function (e) {",
   "    if (e.key === 'Enter' || e.key === ' ') {",
   "      const zt = e.target && e.target.closest ? e.target.closest('[data-act][tabindex=\"0\"]') : null;",
-  "      if (zt && zt.tagName !== 'BUTTON') { e.preventDefault(); zt.click(); return; }",
+  "      if (zt && zt.tagName !== 'BUTTON') { e.preventDefault(); zt.click(); }",
   "    }",
-  "    if (e.key === 'Tab') {",
-  "      const drawerEl = byId('agent-drawer');",
-  "      if (drawerEl.classList.contains('open')) {",
-  "        const focusables = Array.prototype.slice.call(drawerEl.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex=\"-1\"])')).filter(function (el) { return !el.disabled && el.offsetParent !== null; });",
-  '        if (focusables.length) {',
-  '          const docActive = root.getRootNode().activeElement || document.activeElement;',
-  '          if (e.shiftKey && docActive === focusables[0]) { e.preventDefault(); focusables[focusables.length - 1].focus(); }',
-  '          else if (!e.shiftKey && docActive === focusables[focusables.length - 1]) { e.preventDefault(); focusables[0].focus(); }',
-  '        }',
-  '      }',
-  '    }',
-  "    if (e.key === 'Escape') {"
+  "  });",
+  "",
+  "  // ---------- 顶部按钮事件 ----------"
 ].join('\n');
-body = replaceOnce(body, "    if (e.key === 'Escape') {", tabTrap, 'agent drawer tab trap');
+body = replaceOnce(body, "  // ---------- 顶部按钮事件 ----------", actKeyboardHandler, 'data-act keyboard activation');
 
 // --- 7-module pipeline (剧本 → 角色 → 脚本 → 关键帧 → 分镜 → 声音 → 成品) ---
 body = replaceOnce(body,
@@ -1216,8 +1410,8 @@ body = replaceOnce(body,
   "    else if (state.view === 'compose') el.innerHTML = renderCompose();\n    else el.innerHTML = renderFlow7View(state.view);\n",
   'flow7 renderAll fallback view');
 body = replaceOnce(body,
-  "    if (stS) stS.textContent = '镜头 ' + String((p.shots[state.selectedShotIdx] || {}).label || '').padStart(2, '0');\n    syncFolderChrome();\n  }",
-  "    if (stS) stS.textContent = '镜头 ' + String((p.shots[state.selectedShotIdx] || {}).label || '').padStart(2, '0');\n    syncFolderChrome();\n    renderFlow7Chrome();\n  }",
+  "      if (skin === 'handmade') contentEl.insertAdjacentHTML('afterbegin', '<div class=\"vs-journal-sign-wrap\"><div class=\"vs-journal-sign\">分镜看板</div></div><div class=\"vs-journal-hint\">点击镜头卡片或胶片缩略图，回看真实片段</div>');\n    }\n    syncFolderChrome();\n  }",
+  "      if (skin === 'handmade') contentEl.insertAdjacentHTML('afterbegin', '<div class=\"vs-journal-sign-wrap\"><div class=\"vs-journal-sign\">分镜看板</div></div><div class=\"vs-journal-hint\">点击镜头卡片或胶片缩略图，回看真实片段</div>');\n    }\n    syncFolderChrome();\n    renderFlow7Chrome();\n  }",
   'flow7 chrome in renderSkinExtras');
 // --- boot + snapshot + destroy ---
 const runtimeTail = `
@@ -1250,9 +1444,12 @@ const runtimeTail = `
       if (!state.projects[k].flow) resetFlow(state.projects[k]);
     });
   }
-  if (initial.projectId && state.projects[initial.projectId]) { state.projectId = initial.projectId; initMapSlots(state.projectId); }
+  state.lastLocalProjectId = '';
+  if (typeof initial.lastLocalProjectId === 'string' && vsIsLocalProject(initial.lastLocalProjectId)) state.lastLocalProjectId = initial.lastLocalProjectId;
+  const __vsRestoredId = vsRestoreProjectId(initial.projectId);
+  if (__vsRestoredId && state.projects[__vsRestoredId]) { state.projectId = __vsRestoredId; initMapSlots(state.projectId); }
+  if (vsIsLocalProject(state.projectId) && !vsIsWorkspaceContainer(state.projectId)) state.lastLocalProjectId = state.projectId;
   if (initial.view && VIEWS.some(function (v) { return v.id === initial.view; })) state.view = initial.view;
-  if (typeof initial.explainOn === 'boolean') state.explainOn = initial.explainOn;
   if (initial.studioTab === 'video' || initial.studioTab === 'keyframe') state.studioTab = initial.studioTab;
   if (Number.isFinite(initial.selectedShotIdx)) state.selectedShotIdx = initial.selectedShotIdx;
   if (initial.scriptColsOverride) state.scriptColsOverride = initial.scriptColsOverride;
@@ -1266,6 +1463,7 @@ const runtimeTail = `
   };
   root.setAttribute('data-skin', state.skin || 'paper');
   renderAll({ resetScroll: true });
+  setTimeout(syncKnownWorkspaceProjects, 0);
 
   function exportSnapshot() {
     const projectsOut = {};
@@ -1278,8 +1476,11 @@ const runtimeTail = `
       version: 1,
       skin: state.skin || 'paper',
       projectId: state.projectId,
+      lastLocalProjectId: (function () {
+        const pick = function (id) { return vsIsLocalProject(id) && !vsIsWorkspaceContainer(id) ? id : ''; };
+        return pick(state.projectId) || pick(state.lastLocalProjectId);
+      })(),
       view: state.view,
-      explainOn: state.explainOn,
       studioTab: state.studioTab,
       selectedShotIdx: state.selectedShotIdx,
       scriptColsOverride: state.scriptColsOverride || null,
@@ -1424,11 +1625,115 @@ function BundleSkinSettings() {
     let msg = '';
     let msgKind = '';
     let focusAfterPaint = null;
+    let modelLoading = true;
+    let modelSaving = false;
+    let modelData = null;
+    let modelMsg = '';
+    let modelMsgKind = '';
+    let focusModelControl = null;
     const styleEl = document.createElement('style');
     styleEl.setAttribute('data-vs-bskin', '');
     styleEl.textContent = __VS_BUNDLE_CSS__;
     document.head.appendChild(styleEl);
     const metaOf = function (id) { return __VS_BUNDLE_SKINS__.filter(function (s) { return s.id === id; })[0]; };
+    const escHtml = function (v) {
+      return String(v == null ? '' : v).replace(/[&<>"']/g, function (ch) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+      });
+    };
+    const encodeModelVal = function (provider, model) { return JSON.stringify([provider, model]); };
+    const decodeModelVal = function (v) {
+      try {
+        const arr = JSON.parse(v);
+        if (Array.isArray(arr) && arr.length === 2 && typeof arr[0] === 'string' && typeof arr[1] === 'string') return arr;
+      } catch (e) {}
+      return null;
+    };
+    const findCatalogModel = function (groups, provider, model) {
+      for (const g of (groups || [])) {
+        if (g.id !== provider) continue;
+        const hit = (g.models || []).filter(function (m) { return m.id === model; })[0];
+        if (hit) return hit;
+      }
+      return null;
+    };
+    const modelOptionText = function (m) {
+      if (!m) return '';
+      return m.name && m.name !== m.id ? (m.name + '（' + m.id + '）') : m.id;
+    };
+    const selectionText = function (sel, groups) {
+      if (!sel || !sel.provider || !sel.model) return '未配置';
+      const m = findCatalogModel(groups, sel.provider, sel.model);
+      const base = sel.provider + '/' + sel.model;
+      return m && m.name && m.name !== m.id ? (base + ' · ' + m.name) : base;
+    };
+    function applyModelPayload(j) {
+      modelData = {
+        selected: j.selected || null,
+        defaultSelection: j.defaultSelection || null,
+        effectiveSelection: j.effectiveSelection || null,
+        groups: Array.isArray(j.groups) ? j.groups : [],
+        failures: Array.isArray(j.failures) ? j.failures : [],
+        catalogError: j.catalogError || ''
+      };
+    }
+    function renderModelHtml() {
+      const groups = modelData ? modelData.groups : [];
+      const sel = modelData ? modelData.selected : null;
+      const def = modelData ? modelData.defaultSelection : null;
+      const totalModels = groups.reduce(function (n, g) { return n + (g.models ? g.models.length : 0); }, 0);
+      let inner = '';
+      if (modelLoading) {
+        inner = '<div class="vs-bmodel-loading" role="status">正在读取 DSH 可选模型列表…</div>';
+      } else {
+        const curVal = sel ? encodeModelVal(sel.provider, sel.model) : '';
+        const defText = def ? selectionText(def, groups) : '未配置';
+        let opts = '<option value="">' + escHtml('跟随 DSH 默认模型（' + defText + '）') + '</option>';
+        let foundCur = !sel;
+        groups.forEach(function (g) {
+          opts += '<optgroup label="' + escHtml(g.name + (g.name !== g.id ? ' · ' + g.id : '')) + '">';
+          (g.models || []).forEach(function (m) {
+            const v = encodeModelVal(g.id, m.id);
+            if (v === curVal) foundCur = true;
+            opts += '<option value="' + escHtml(v) + '">' + escHtml(modelOptionText(m)) + '</option>';
+          });
+          opts += '</optgroup>';
+        });
+        if (!foundCur && sel) {
+          opts += '<option value="' + escHtml(curVal) + '">' + escHtml('已保存但当前不在可选列表：' + sel.provider + '/' + sel.model) + '</option>';
+        }
+        const curModel = sel ? findCatalogModel(groups, sel.provider, sel.model) : null;
+        let effortField = '';
+        if (curModel && curModel.reasoning && curModel.reasoning.efforts && curModel.reasoning.efforts.length) {
+          const curEffort = (sel && sel.reasoningEffort) || '';
+          let eOpts = '<option value="">' + escHtml('模型默认推理强度' + (curModel.reasoning.defaultEffort ? '（' + curModel.reasoning.defaultEffort + '）' : '')) + '</option>';
+          curModel.reasoning.efforts.forEach(function (ef) {
+            eOpts += '<option value="' + escHtml(ef.id) + '">' + escHtml(ef.name + (ef.name !== ef.id ? '（' + ef.id + '）' : '')) + '</option>';
+          });
+          effortField = '<div class="vs-bmodel-field"><label class="vs-bmodel-label" for="vs-bmodel-effort">推理强度（可选）</label>' +
+            '<select id="vs-bmodel-effort" class="vs-bmodel-select" data-vs-effort-select' + (modelSaving ? ' disabled' : '') + '>' + eOpts + '</select></div>';
+        }
+        const eff = modelData.effectiveSelection;
+        inner = '<div class="vs-bmodel-card">' +
+          '<div class="vs-bmodel-row"><div class="vs-bmodel-field"><label class="vs-bmodel-label" for="vs-bmodel-select">生成模型（可选模型与 DSH 同步）</label>' +
+          '<select id="vs-bmodel-select" class="vs-bmodel-select" data-vs-model-select aria-label="生成模型"' + (modelSaving ? ' disabled' : '') + '>' + opts + '</select></div>' +
+          effortField +
+          '<button type="button" class="vs-bmodel-btn" data-vs-model-refresh' + (modelSaving ? ' disabled' : '') + '>刷新模型列表</button></div>' +
+          (eff ? '<div class="vs-bmodel-effective">当前生效模型：<code>' + escHtml(eff.provider + '/' + eff.model) + '</code>' + (eff.reasoningEffort ? ' · 推理强度 ' + escHtml(eff.reasoningEffort) : '') + '</div>' : '') +
+          '<div class="vs-bmodel-meta">共 ' + totalModels + ' 个可选模型，来自 DSH ' + groups.length + ' 个提供方分组。用于剧本、角色提示词、脚本、关键帧、分镜提示词与声音建议的生成 / 重新生成；点选立即生效并自动保存。</div>' +
+          (modelData.catalogError ? '<div class="vs-bmodel-warn">模型目录读取异常：' + escHtml(modelData.catalogError) + '</div>' : '') +
+          (modelData.failures.length ? '<div class="vs-bmodel-warn">部分提供方读取失败：' + escHtml(modelData.failures.slice(0, 3).map(function (f) { return (f.name || f.id) + '（' + f.message + '）'; }).join('；')) + '</div>' : '') +
+          '<div class="vs-bmodel-foot"><span>保存在插件状态文件 video-workbench/state.json 的 modelSelection，不影响 DSH 全局默认模型。</span>' +
+          '<span class="vs-bmodel-msg" data-kind="' + escHtml(modelMsgKind) + '" role="status" aria-live="polite">' + escHtml(modelMsg) + '</span></div>' +
+          '</div>';
+      }
+      const badgeText = !modelLoading && modelData && modelData.selected ? '插件指定模型' : '跟随 DSH 默认';
+      const badgeCls = !modelLoading && modelData && modelData.selected ? ' is-custom' : '';
+      return '<div class="vs-bmodel" aria-busy="' + ((modelLoading || modelSaving) ? 'true' : 'false') + '">' +
+        '<div class="vs-bmodel-head"><div><div class="vs-bmodel-kicker">模型</div><h3 class="vs-bmodel-title">提示词生成模型</h3>' +
+        '<p class="vs-bmodel-lede">默认跟随 DSH 的当前默认模型；也可以在这里指定一个 DSH 可选模型，仅用于造梦工厂的文本与提示词生成，不影响全局默认模型。</p></div>' +
+        '<span class="vs-bmodel-badge' + badgeCls + '">' + escHtml(badgeText) + '</span></div>' + inner + '</div>';
+    }
     function paint() {
       if (disposed) return;
       const cur = metaOf(skin) || __VS_BUNDLE_SKINS__[0];
@@ -1440,14 +1745,76 @@ function BundleSkinSettings() {
           '<span class="vs-bskin-meta"><span class="vs-bskin-name">' + s.name + ' <em>' + s.en + '</em></span><span class="vs-bskin-tone">' + s.tone + '</span><span class="vs-bskin-desc">' + s.desc + '</span></span>' +
           '<span class="vs-bskin-state">' + (on ? '✓ 使用中' : '选择这款皮肤') + '</span></button>';
       });
-      el.innerHTML = '<div class="vs-bskin" aria-busy="' + (busy ? 'true' : 'false') + '"><div class="vs-bskin-head"><div><div class="vs-bskin-kicker">外观</div><h3 class="vs-bskin-title">皮肤</h3><p class="vs-bskin-lede">给「造梦工厂」选一套界面气质。三款皮肤共用同一份数据与全部功能，点选立即生效并自动保存。</p></div><span class="vs-bskin-current">当前 · ' + cur.name + '</span></div>' +
+      el.innerHTML = '<div class="vs-bskin-settings">' + renderModelHtml() +
+        '<div class="vs-bskin" aria-busy="' + (busy ? 'true' : 'false') + '"><div class="vs-bskin-head"><div><div class="vs-bskin-kicker">外观</div><h3 class="vs-bskin-title">皮肤</h3><p class="vs-bskin-lede">给「造梦工厂」选一套界面气质。三款皮肤共用同一份数据与全部功能，点选立即生效并自动保存。</p></div><span class="vs-bskin-current">当前 · ' + cur.name + '</span></div>' +
         '<div class="vs-bskin-grid" role="radiogroup" aria-label="皮肤">' + cards + '</div>' +
-        '<div class="vs-bskin-foot"><span>皮肤偏好保存在 DSH 配置目录的 video-workbench/state.json，不写入原项目文件。</span><span class="vs-bskin-msg" data-kind="' + msgKind + '" role="status" aria-live="polite">' + msg + '</span></div></div>';
+        '<div class="vs-bskin-foot"><span>皮肤偏好保存在 DSH 配置目录的 video-workbench/state.json，不写入原项目文件。</span><span class="vs-bskin-msg" data-kind="' + msgKind + '" role="status" aria-live="polite">' + msg + '</span></div></div></div>';
+      if (modelData) {
+        const mSel = el.querySelector('[data-vs-model-select]');
+        if (mSel) mSel.value = modelData.selected ? encodeModelVal(modelData.selected.provider, modelData.selected.model) : '';
+        const eSel = el.querySelector('[data-vs-effort-select]');
+        if (eSel) eSel.value = (modelData.selected && modelData.selected.reasoningEffort) || '';
+      }
       if (focusAfterPaint) {
         const fb = el.querySelector('[data-vs-skin="' + focusAfterPaint + '"]');
         if (fb) fb.focus();
         focusAfterPaint = null;
       }
+      if (focusModelControl) {
+        const selMap = { select: '[data-vs-model-select]', effort: '[data-vs-effort-select]', refresh: '[data-vs-model-refresh]' };
+        const target = el.querySelector(selMap[focusModelControl] || '[data-vs-model-select]');
+        focusModelControl = null;
+        if (target && !target.disabled) target.focus();
+      }
+    }
+    function loadModels(manual) {
+      if (modelSaving) return;
+      modelLoading = true;
+      if (!manual) { modelMsg = ''; modelMsgKind = ''; }
+      paint();
+      fetch('/video-workbench/api/model-settings', { cache: 'no-store', headers: { accept: 'application/json' } })
+        .then(function (r) { return r.json().catch(function () { return null; }).then(function (j) { if (!r.ok || !j || !j.ok) throw new Error((j && j.error) || ('HTTP ' + r.status)); return j; }); })
+        .then(function (j) {
+          if (disposed) return;
+          applyModelPayload(j);
+          modelLoading = false;
+          if (manual) {
+            const total = modelData.groups.reduce(function (n, g) { return n + (g.models ? g.models.length : 0); }, 0);
+            modelMsg = '模型列表已刷新（共 ' + total + ' 个可选模型）'; modelMsgKind = 'ok'; focusModelControl = 'refresh';
+          }
+          paint();
+        })
+        .catch(function (err) {
+          if (disposed) return;
+          modelLoading = false;
+          if (!modelData) modelData = { selected: null, defaultSelection: null, effectiveSelection: null, groups: [], failures: [], catalogError: '' };
+          modelMsg = '读取模型列表失败：' + (err && err.message ? err.message : String(err)); modelMsgKind = 'error';
+          paint();
+        });
+    }
+    function saveModelSelection(nextSel, focusKind) {
+      if (modelSaving || modelLoading) return;
+      modelSaving = true; modelMsg = '保存中…'; modelMsgKind = ''; focusModelControl = focusKind || 'select';
+      paint();
+      fetch('/video-workbench/api/model-settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ selection: nextSel }) })
+        .then(function (r) { return r.json().catch(function () { return null; }).then(function (j) { if (!r.ok || !j || !j.ok) throw new Error((j && j.error) || ('HTTP ' + r.status)); return j; }); })
+        .then(function (j) {
+          if (disposed) return;
+          applyModelPayload(j);
+          modelSaving = false;
+          modelMsg = nextSel
+            ? '已设置生成模型：' + selectionText(modelData.selected, modelData.groups) + '，立即生效。'
+            : '已恢复跟随 DSH 默认模型（当前：' + selectionText(modelData.defaultSelection, modelData.groups) + '）。';
+          modelMsgKind = 'ok';
+          try { window.dispatchEvent(new CustomEvent('dsh-video-workbench:model', { detail: { selection: modelData.selected } })); } catch (e) {}
+          paint();
+        })
+        .catch(function (err) {
+          if (disposed) return;
+          modelSaving = false;
+          modelMsg = '保存失败：' + (err && err.message ? err.message : String(err)); modelMsgKind = 'error';
+          paint();
+        });
     }
     function choose(next) {
       if (busy || !metaOf(next) || next === skin) return;
@@ -1474,8 +1841,24 @@ function BundleSkinSettings() {
         });
     }
     function onClick(e) {
+      const refreshBtn = e.target && e.target.closest ? e.target.closest('[data-vs-model-refresh]') : null;
+      if (refreshBtn) { loadModels(true); return; }
       const btn = e.target && e.target.closest ? e.target.closest('[data-vs-skin]') : null;
       if (btn) choose(btn.getAttribute('data-vs-skin'));
+    }
+    function onChange(e) {
+      const t = e.target;
+      if (!t || !t.getAttribute) return;
+      if (t.getAttribute('data-vs-model-select') !== null) {
+        const pair = t.value ? decodeModelVal(t.value) : null;
+        saveModelSelection(pair ? { provider: pair[0], model: pair[1] } : null, 'select');
+      } else if (t.getAttribute('data-vs-effort-select') !== null) {
+        const s = modelData && modelData.selected;
+        if (!s) return;
+        const next = { provider: s.provider, model: s.model };
+        if (t.value) next.reasoningEffort = t.value;
+        saveModelSelection(next, 'effort');
+      }
     }
     function onKeyDown(e) {
       if (['ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowLeft', 'Home', 'End'].indexOf(e.key) === -1) return;
@@ -1495,9 +1878,11 @@ function BundleSkinSettings() {
       if (next && metaOf(next) && next !== skin) { skin = next; paint(); }
     }
     el.addEventListener('click', onClick);
+    el.addEventListener('change', onChange);
     el.addEventListener('keydown', onKeyDown);
     window.addEventListener('dsh-video-workbench:skin', onSkinEvent);
     el.innerHTML = '<div class="vs-bskin-loading">正在读取皮肤设置…</div>';
+    loadModels(false);
     fetch('/video-workbench/api/state', { cache: 'no-store' })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (j) { if (disposed) return; if (j && j.ok && j.state && metaOf(j.state.skin)) skin = j.state.skin; paint(); })
@@ -1505,6 +1890,7 @@ function BundleSkinSettings() {
     return function () {
       disposed = true;
       el.removeEventListener('click', onClick);
+      el.removeEventListener('change', onChange);
       el.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('dsh-video-workbench:skin', onSkinEvent);
       try { styleEl.remove(); } catch (e) {}

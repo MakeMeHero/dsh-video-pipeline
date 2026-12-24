@@ -16,19 +16,7 @@
         <span class="proto-pill">界面原型 · 文本可制作 · 不含生图/生视频/剪辑</span>
       </div>
       <div class="tb-right">
-        <button type="button" class="switch-btn" id="btn-explain" aria-pressed="true" title="开启后每个模块上方显示「展示什么 / 有什么用」说明条">
-          <span class="switch-track" aria-hidden="true"></span>
-          <span>功能讲解模式</span>
-        </button>
-        <button type="button" class="btn btn-sm" id="btn-guide" title="一张表看懂全部模块展示什么、数据从哪来">
-          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 16v-4M12 8h.01"></path></svg>
-          模块全景导览
-        </button>
         <button type="button" class="btn btn-sm" id="btn-theme" title="模拟跟随 DSH 深色 / 浅色主题切换">浅色主题</button>
-        <button type="button" class="btn btn-sm btn-soft" id="btn-agent" title="演示 DSH 对话里 Agent 如何只读解读看板数据">
-          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path><path d="M8 8h8M8 12h5"></path></svg>
-          Agent 只读解读
-        </button>
       </div>
     </header>
 
@@ -85,25 +73,6 @@
     </div>
   </div>
 
-  <!-- Agent 协同右侧抽屉 -->
-  <div class="drawer-backdrop" id="drawer-backdrop"></div>
-  <aside class="agent-drawer" id="agent-drawer" aria-label="DSH Agent 只读解读演示" aria-hidden="true">
-    <div class="ad-head">
-      <div>
-        <h3 style="font-size:14.5px;">DSH 对话 × 看板只读解读</h3>
-        <div class="small muted">同一个只读 Host 服务：界面和 Agent 工具读同一份项目数据</div>
-      </div>
-      <button type="button" class="btn btn-ghost btn-sm" id="btn-close-agent" aria-label="关闭 Agent 只读解读抽屉">
-        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"></path></svg>
-      </button>
-    </div>
-    <div class="ad-body" id="agent-drawer-body"></div>
-    <div class="ad-foot">
-      <span class="small muted" style="margin-right:auto;align-self:center;">只读解读：Agent 不改动你的项目文件</span>
-      <button type="button" class="btn btn-primary" id="btn-agent-goto">去分镜看板查看</button>
-    </div>
-  </aside>
-
   <!-- 视频播放预览对话框 -->
   <dialog id="dlg-video" aria-labelledby="dlg-video-title">
     <div class="dlg-head">
@@ -113,19 +82,6 @@
     <div class="dlg-body">
       <video class="dlg-video" id="dlg-video-el" controls playsinline preload="metadata"></video>
       <div id="dlg-video-meta" class="small muted mt12" style="text-align:center;"></div>
-    </div>
-  </dialog>
-
-  <!-- 模块全景导览对话框 -->
-  <dialog id="dlg-guide" aria-labelledby="dlg-guide-title">
-    <div class="dlg-head">
-      <h3 id="dlg-guide-title">模块全景导览 · 每个模块展示什么、数据从哪来</h3>
-      <button type="button" class="btn btn-ghost btn-sm" data-close-dlg="dlg-guide">关闭 Esc</button>
-    </div>
-    <div class="dlg-body" id="guide-body"></div>
-    <div class="dlg-foot">
-      <span class="small muted" style="margin-right:auto;">提示：右上「功能讲解模式」开启时，每个模块顶部都有对应的图文说明条；关闭后看到的就是干净的工作台界面。</span>
-      <button type="button" class="btn btn-primary" data-close-dlg="dlg-guide">开始自己点一点</button>
     </div>
   </dialog>
 
