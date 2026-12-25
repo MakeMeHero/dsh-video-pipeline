@@ -2,7 +2,7 @@
 
 [English](README.en.md) | 简体中文
 
-**造梦工厂**是面向 DeepSeek Harness（DSH）的本地 AI 视频制作工作台。仓库名为 `dsh-video-pipeline`，可安装的插件包名为 `dsh-video-workbench`。
+**造梦工厂**是面向 DeepSeek Harness（DSH）的本地 AI 视频制作工作台。仓库名为 `dsh-video-pipeline`，可安装的插件包名为 `@makemehero/dsh-video-pipeline`。
 
 它把 AI 视频项目组织成七个环节：**剧本 → 角色 → 脚本 → 关键帧 → 分镜 → 声音 → 成品**。你可以在工作台里手写或调用 DSH 模型生成、优化文本与提示词，逐项定稿后复制到外部工具生产素材，再把图片、视频和音频导入项目，在同一个界面里选择版本、预览和验收。
 

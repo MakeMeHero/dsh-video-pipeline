@@ -2,7 +2,7 @@
 
 English | [简体中文](README.md)
 
-**Dream Foundry** is a local AI video production workbench for DeepSeek Harness (DSH). The repository is `dsh-video-pipeline`; the installable plugin package is `dsh-video-workbench`.
+**Dream Foundry** is a local AI video production workbench for DeepSeek Harness (DSH). The repository is `dsh-video-pipeline`; the installable plugin package is `@makemehero/dsh-video-pipeline`.
 
 It organizes an AI-assisted video project into seven stages: **Script → Characters → Storyboard Script → Keyframes → Shots → Sound → Final Cut**. Write or generate and refine text and prompts in the workbench, finalize each stage, copy prompts to external tools to produce media, then bring images, videos, and audio back into the project to choose versions, preview, and approve them in one place.
 

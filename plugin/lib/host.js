@@ -32,7 +32,7 @@ import { defaultScanRoots as configuredDefaultScanRoots, builtinOriginalDirs } f
 import { scanFlow7Disk, writeFlow7File, writeFlow7Payload, runFlow7Generate, resolveDefaultModelSelection, normalizeModelSelection, createFlow7Project, resolveFlow7Root, listFlow7Media, FLOW7_STAGES } from './flow7.js';
 import { stageAndCommitUpload, importMediaPaths, updateMediaBindings, stageAndCommitInboxUpload, handleInboxAction, listInboxFiles, MAX_MEDIA_UPLOAD_BYTES } from './media-import.js';
 
-export const name = 'dsh-video-workbench';
+export const name = 'dsh-video-pipeline';
 export const inject = ['webServer'];
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -1101,7 +1101,7 @@ export function apply(ctx) {
         } catch { return null; }
       }
     })
-  }), 'dsh-video-workbench: routes');
+  }), 'dsh-video-pipeline: routes');
 }
 
 export const __test = {
