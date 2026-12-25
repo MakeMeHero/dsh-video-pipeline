@@ -14,18 +14,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { launchChromium } from './browser-runtime.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pluginDir = path.resolve(here, '..');
-
-async function loadPlaywright() {
-  const dir = process.env.PLAYWRIGHT_PACKAGE_DIR;
-  if (dir) return createRequire(path.join(path.resolve(dir), 'package.json'))('playwright');
-  try { return await import('playwright'); } catch {}
-  throw new Error('未找到 Playwright：请安装它，或设置 PLAYWRIGHT_PACKAGE_DIR 指向含 package.json 的 playwright 目录');
-}
 
 const tmpProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-vs-nofolder-'));
 process.env.DSH_PROFILE_DIR = tmpProfile;
@@ -71,8 +64,7 @@ try {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = 'http://127.0.0.1:' + server.address().port;
 
-  const { chromium } = await loadPlaywright();
-  browser = await chromium.launch({ headless: true, ...(process.env.CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH } : {}) });
+  browser = await launchChromium({ headless: true });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
   const pageErrors = [];

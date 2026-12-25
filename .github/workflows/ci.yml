@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: plugin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: plugin/package-lock.json
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Install Chromium
+        run: npx playwright install chromium
+      - name: Verify committed client bundle is up to date
+        run: npm run check:build
+      - name: Build client bundle
+        run: npm run build
+      - name: Check syntax
+        run: npm run check:syntax
+      - name: Unit tests
+        run: npm run test:unit
+      - name: Browser user-flow tests
+        run: npm run test:e2e
+      - name: Responsive layout audit
+        run: npm run test:style
+      - name: Verify git tree has no uncommitted build changes
+        run: git diff --exit-code -- lib/client.js

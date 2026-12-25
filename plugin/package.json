@@ -5,6 +5,24 @@
   "description": "造梦工厂 · 7 模块 AI 视频制作工作台：剧本→角色→脚本→关键帧→分镜→声音→成品；定稿门禁、一键复制提示词、调用 DSH 模型生成下一步文本（可在插件设置中选择跟随默认或指定 DSH 可选模型），红/绿/琥珀状态与逐镜分镜定稿，内置晨光纸白、手作手帐、暗场剪辑台三款皮肤。",
   "type": "module",
   "main": "./lib/host.js",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "check:build": "node scripts/check-build.mjs",
+    "check:syntax": "node scripts/check-syntax.mjs",
+    "test:unit": "node --test \"test/unit/*.test.mjs\"",
+    "test:ui": "node test/run-ui-test.mjs",
+    "test:duration": "node test/run-duration-test.mjs",
+    "test:empty": "node test/run-empty-default-test.mjs",
+    "test:recovery": "node test/run-state-recovery-test.mjs",
+    "test:merge": "node test/run-state-merge-test.mjs",
+    "test:style": "node test/run-style-audit.mjs",
+    "test:e2e": "npm run test:ui && npm run test:duration && npm run test:empty && npm run test:recovery && npm run test:merge",
+    "test": "npm run test:unit && npm run test:e2e && npm run test:style",
+    "verify": "npm run check:build && npm run build && npm run check:syntax && npm test"
+  },
+  "devDependencies": {
+    "playwright": "1.66.0"
+  },
   "exports": {
     ".": "./lib/host.js",
     "./client": "./lib/client.js",

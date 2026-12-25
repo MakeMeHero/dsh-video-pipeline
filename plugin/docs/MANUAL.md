@@ -23,7 +23,7 @@ DSH（DeepSeek Harness）插件：一个 **7 模块 AI 视频制作工作台**�
 
 **定稿自动生成的「已有内容不覆盖」保护**：上游点「定稿」时（剧本→角色、角色→脚本、脚本→关键帧、关键帧→分镜），若下游模块**已经有提示词/文本内容**（例如剧本和角色已定稿，但脚本表已有 10 行导入或之前写好的内容），**不再自动调用模型覆盖它**，保留原内容与定稿状态，只保存上游定稿并用 toast 提示「已有内容，已保留未自动覆盖」。此时下游若因上游修改出现「上游已更新」提示，可由你点「按最新上游重新生成」、顶部「重新生成整份…」或任意单条的「重新生成」手动更新。只有下游为空时，定稿才照旧自动生成下一模块草稿。
 
-安装后的运行文件：`lib/client.js`（Client bundle）、`lib/host.js`（Host 路由）、`lib/flow7.js`（7 模块流程 Host 逻辑）、`lib/prompt-packs.js` 与 `prompt-packs/`（内置提示词规则包及来源/许可说明）、`assets/`（只读样片素材与字体）、`locale/`、`icon.svg`、`cordis.patch.yml`。
+安装后的运行文件：`lib/client.js`（Client bundle）、`lib/host.js`（Host 路由）、`lib/flow7.js`（7 模块流程 Host 逻辑）、`lib/flow7-config.js`（七阶段唯一配置源）、`lib/runtime-config.js`（可选路径配置）、`lib/prompt-packs.js` 与 `prompt-packs/`（内置提示词规则包及来源/许可说明）、`assets/`（只读样片素材与字体）、`locale/`、`icon.svg`、`cordis.patch.yml`。
 
 ## 7 模块工作流（目录即工程）
 
@@ -47,7 +47,9 @@ DSH（DeepSeek Harness）插件：一个 **7 模块 AI 视频制作工作台**�
 - **复制按钮**：各模块右上角（角色卡 / 关键帧卡 / 分镜卡 / 声音行）的「复制提示词」按钮只做**一键复制到剪贴板**（复制提示词、脚本整段综合提示词、BGM/音效建议），不读取剪贴板；你复制去外部生图/生视频平台，调试后自己 `Ctrl+V` 贴回文本框再定稿。
 - **媒体素材**：`02.角色` 图片显示在角色卡、`04.关键帧` 图片按槽位/镜号显示在关键帧卡、`05.分镜` 的镜头视频显示在分镜卡并可点击带声放大播放、`07.成品` 视频带声放大播放。界面渲染**优先采用绑定清单中的槽位与当前选用版本**，同时兼容目录里原有素材。文件放入目录后工作台每 4 秒自动检测并静默刷新（内容没变时不重绘页面），顶部胶囊区「刷新项目素材」（紧邻「素材收件箱」右侧）仍可手动立即扫描，不会覆盖文本修改。
 - **真实模型调用**：生成走 DSH 的 `ctx.llm.stream`。模型优先取插件设置页「提示词生成模型」里指定的模型（可选列表与 DSH 模型选择器同步，来自 `modelController.catalog()`，保存在 `state.json` 的 `modelSelection`）；默认「跟随 DSH 默认模型」时取 `agentDefaultModel.currentSelection()`。提示词要求严格 JSON，返回后校验结构；格式错误自动重试一次，仍失败则报错（`502`），模型不可用报 `503`；错误显示在页面顶部，**不会用本地模板伪造结果**。不生成图片 / 视频。
-- **状态保存**：7 模块文本、手改标记、定稿状态、逐镜定稿、版本号（判断上游是否更新）以及尾帧提示词 `keyframes[].lastPrompt` 保存在插件状态文件 `flow7ByProject` 中；固定 Markdown 文件是文本的落盘副本。重启/刷新后从状态恢复，空字段会从项目固定文件（或旧合并稿）补齐。
+- **状态保存**：7 模块文本、手改标记、定稿状态、逐镜定稿、版本号（判断上游是否更新）以及尾帧提示词 `keyframes[].lastPrompt` 保存在插件状态文件 `flow7ByProject` 中；固定 Markdown 文件是文本的落盘副本。文本定稿先写固定 Markdown 成功，再置为已定稿。重启/刷新后从状态恢复，空字段会从项目固定文件（或旧合并稿）补齐。
+- **并发合并**：工作台保存时携带上次同步快照作为合并基线，请求串行发送；服务端只把该页面改过的字段合并到最新状态上。不同字段的并发修改互不覆盖，同字段冲突由后保存者胜出，数组作为整体处理；皮肤通过 `skinUpdatedAt` 防止在途旧快照回写，未换肤页面的界面也会在收到保存响应后同步到最新皮肤。
+- **损坏备份与恢复**：`state.json` 与 `.video-workbench-media.json` 在有效写入前保留 `.bak` 备份。主文件损坏时优先恢复备份，并把损坏原件另存为同目录的 `.corrupt-*.json`；若备份也不可用，接口返回错误，界面暂停自动保存（包括卸载时的兜底保存），原文件不会被空数据覆盖。可点击「重新加载」重试，或在「重置损坏状态」二次确认后清除当前状态与旧 `.bak`（损坏原件仍保留副本）并重新进入空工作区。
 
 ## 内置高分技能规则包（6 个生成环节后台自动生效，界面无任何选择器）
 
@@ -127,55 +129,87 @@ plugin/
   docs/MANUAL.md        插件手册（不在插件设置页展示）
   lib/host.js           Host 半：状态 API + 文件夹扫描/原生选择框 API + 只读媒体流（Range）+ flow7 路由
   lib/flow7.js          7 模块 Host 逻辑：DSH ctx.llm.stream 调用/JSON 校验重试、固定文件读写、旧稿导入解析、媒体扫描
+  lib/flow7-config.js   七阶段唯一配置源（key/view/name/subdir/file/icon/desc/upstream），Host 与客户端共用
   lib/prompt-packs.js   内置规则包加载/缓存与按 6 个生成环节的规则组装（批量与单条共用，无用户选项）
   prompt-packs/         6 份精简中文规则 .md（剧本/角色图/脚本/关键帧图/视频描述/声音）+ SOURCES.md + LICENSES.txt
   lib/media-import.js   第一期媒体导入：二进制流式落盘/源路径复制、SHA-256 去重、非覆盖版本命名、绑定清单读写
   lib/folder-scan.js    只读目录扫描器：剧本/角色表/分镜表解析、首/尾帧配对、MP4 时长与尺寸读取、候选目录发现
-  lib/client.js         构建产物（不要手改）
+  lib/runtime-config.js 可选扫描根目录 / 内置演示原片目录环境变量解析
+  lib/client.js         构建产物（不要手改；.gitattributes 标记 linguist-generated）
   assets/               样片素材 + fonts/lxgw-wenkai-screen/（霞鹜文楷屏幕阅读版 v1.530 切片，OFL）
+  src/base.css          基础样式（已将 :root/body 作用域到 .vs-root，字号为最终像素值）
   src/shell.html        面板外壳模板（顶栏 / 内容区 / 弹层 / 手帐便签列 / 底部 dock）
   src/extra.css         Shadow DOM 适配 + 三款皮肤（纸白 token；手帐 / 暗场结构重排）
-  src/flow7-ui.js       7 模块前端：7 个页面、图标红/绿/琥珀状态、定稿门禁、剪贴板复制、上游提示、状态持久化
-  src/flow7.css         7 模块样式与三皮肤状态色（暗场用深色半透明底）
+  src/flow7.css         7 模块样式与三皮肤状态色（正式样式源码，构建不再二次放大字号）
+  src/runtime-core.js   bootWorkbench 核心运行时、SKINS、皮肤装饰、项目/文件夹选择与对话框
+  src/flow7/            七模块前端（按顺序拼进同一 bootWorkbench 闭包）：
+    01-state.js         由 FLOW7_SHARED_CONFIG 派生阶段/上下游/目录映射，状态种子、迁移与版本判断
+    02-persistence.js   定稿落盘、草稿自动保存、模型调用、磁盘加载
+    03-media-view-helpers.js  媒体清单、槽位与关键帧/分镜视图辅助函数
+    04-render-modules.js 七模块页面 HTML、顶部流水线与手帐便签渲染
+    05-actions.js       生成/单条重生成/自动下游/定稿解锁/重置/导出快照
+    06-media-uploads.js 上传 API、撤销、直接导入与文件选择器
+    07-inbox-drawer.js  素材收件箱预匹配、同步、抽屉渲染与归档
+    08-events.js        拖放、粘贴、键盘、轮询、input/change/click 事件绑定
+  src/runtime-tail.js   初始项目恢复、exportSnapshot、setSkin、destroy
+  src/plugin-wrapper.js window.__ModuleLoader__ 外壳：WorkbenchPage（保存队列/三路合并/皮肤时间戳保护）与 BundleSkinSettings
   src/lxgw-wenkai-screen.css  手作手帐皮肤自托管字体声明（@font-face + unicode-range 切片）
   src/bundle.css        DSH 插件详情「设置」标签里的皮肤选择器样式（宿主 DOM，使用 DSH 主题 token）
-  scripts/build.mjs     构建：prototype.js → bootWorkbench 运行时 + flow7 7 模块界面 + React 外壳 + BundleSkinSettings
+  scripts/build.mjs     纯组合构建器：拼接正式源码、注入 FLOW7_SHARED_CONFIG、写出并自检语法
+  scripts/check-build.mjs  校验磁盘 lib/client.js 与 composeClient() 结果一致（忽略 CRLF/LF 差异）
+  scripts/check-syntax.mjs 对 lib/scripts/src/test 下全部 JS/MJS 做语法检查
+  test/browser-runtime.mjs Playwright 依赖解析与 Chromium 启动公共入口
+  test/unit/            Node 原生单元测试（核心纯函数、可选路径配置、P2 配置与构建契约）
   test/run-ui-test.mjs  构建级 E2E（Playwright，本地 HTTP + 真实 host handler + mock ctx.llm）
   test/harness.html     测试用最小 React 兼容渲染器 / 假 DSH __ModuleLoader__ 挂载页
 ```
 
+## 可选路径配置
+
+- `DSH_VIDEO_WORKBENCH_SCAN_DIRS`：未在 `folders.json` 配置 `scanRoots` 时使用的额外默认扫描目录，按系统路径分隔符拆分，缺失目录忽略，默认值为空。
+- `DSH_VIDEO_WORKBENCH_ORIGINAL_DIRS`：内置演示 ID 到本地原片目录的 JSON 映射，例如 `{"xmas":"/path/to/project"}`。非法 JSON、未知 ID、目录不存在或原片缺失时均安全返回 404，前端回退内置预览素材。
+- CI 文件 `.github/workflows/ci.yml` 在 Windows + Node 22 环境执行标准 npm 脚本，验证构建、语法、单元测试、浏览器回归、样式审计和客户端构建产物一致性。Gitee Go 若启用，需选择 Node 22 执行环境后在 `plugin` 目录运行 `npm run verify`（旧 `build@nodejs` 最高 Node 15 不适用）。
+
 ## 构建
 
-需要工作区根目录的 `prototype.js` / `prototype.css`（基础运行时与数据快照）以及 `plugin/src/flow7-ui.js` / `flow7.css`：
+构建只依赖 `plugin/src/` 下的正式源码与 `plugin/lib/flow7-config.js`，**不读取仓库根目录的 `prototype.js` / `prototype.css`**（它们仅是独立设计演示稿，可独立调整而不影响插件构建）：
 
 ```powershell
-node plugin/scripts/build.mjs
-node --check plugin/lib/client.js
-node --check plugin/lib/host.js
-node --check plugin/lib/flow7.js
+cd plugin
+npm run build         # 组合正式源码 → lib/client.js，并做 new Function 语法自检
+npm run check:build   # 校验磁盘 client.js 与重新组合结果一致
+npm run check:syntax  # 检查 lib/scripts/src/test 下全部 JS/MJS 语法
 ```
 
-`build.mjs` 对原型的结构做了断言（`document.getElementById` 38 处等）；原型变动时构建会失败并指出失配处，而不是静默产出坏包。
+构建做了什么（只做组合、注入与打包，不改写业务逻辑）：
 
-构建做了什么：
+1. 样式：原样拼接 `src/base.css` + `src/extra.css` + `src/flow7.css`（字号均已是最终像素值，构建不再统一 +2px），加上 `shell.html`、`lxgw-wenkai-screen.css` 与 `bundle.css` 作为字符串常量注入。
+2. 脚本：把 `src/runtime-core.js`、按固定顺序排列的 `src/flow7/01…08` 八个职责分片、`src/runtime-tail.js` 包进同一个 `bootWorkbench(root, bridge, initial)` 闭包——各分片共享闭包作用域，分片之间靠函数声明/顶层初始化顺序协作，新增或调整普通函数无需改构建脚本。
+3. 七阶段单一事实源：`lib/flow7-config.js` 的 `FLOW7_CONFIG` 是阶段 key、view、名称、`01.剧本`–`07.成品` 目录名、固定 `.md` 文件名、图标与 `upstream` 的唯一出处。Host 的 `flow7.js` 直接导入；构建把 `FLOW7_CONFIG` 以 JSON 注入为 `FLOW7_SHARED_CONFIG`，前端 `01-state.js` 据此派生顺序、meta、上游/下一阶段映射与初始版本对象，界面上的目录/文件提示也由此格式化。调整阶段定义只改 `flow7-config.js` 一处后重新构建即可。
+4. 生成 Client bundle：通过 `window.__ModuleLoader__.load({ id, factory })` 注册 `main`（key `video-workbench`）、`sidebar.panellist`（id `video-workbench`，order 24，label 造梦工厂）与 `plugins.bundle.config`（key `dsh-video-workbench`，渲染 `BundleSkinSettings`）。
+5. 产物维护：`lib/client.js` 是生成产物（文件头标明 do not edit by hand，`.gitattributes` 标记 `linguist-generated=true`），评审看 `plugin/src/` 与 `plugin/lib/` 源码即可。修改源码后运行 `npm run build` 并一并提交产物；CI 与本地 `npm run verify` 都会先跑 `check:build`，并用 `git diff --exit-code -- lib/client.js` 确认提交产物与干净重建一致。
+6. 组件用 open Shadow DOM 挂载；首次挂载 `GET /video-workbench/api/state` 恢复状态，变更后 500ms 防抖 `POST` 保存。插件设置页保存皮肤后通过 `dsh-video-workbench:skin` window 事件通知已挂载的看板，看板重新挂载时也读取同一份偏好。
 
-1. 将 `prototype.js` 的 IIFE 包成 `bootWorkbench(root, bridge, initial)`，所有 `document.*` 全局查询/监听改为传入的 `.vs-root` 局部根；去掉仅浏览器原型用的 hash 初始化和旧「浅/深主题」按钮；新增三款皮肤与 `exportSnapshot()`，不注入皮肤设置页。`VIEWS` / 渲染分发改为 7 个 flow7 视图（`fs-script` … `fs-final`），`exportSnapshot()` 增加 `flow7ByProject`。
-2. 将 `prototype.css` 的 `:root` / `body` 规则改写到 `.vs-root`，再拼接 `src/extra.css` 与 `src/flow7.css`（统一做 +2px 字号）；手作手帐 / 暗场剪辑台不只是换色：分别重排手帐栏 / 便签列 / 胶片带与顶栏，由 `renderSkinExtras()` 注入皮肤专属装饰 DOM（七模块版的便签进度、拍立得等）。`shell.html` 已移除 `#subnav` 侧边栏，三套皮肤的网格/弹性布局都只保留主内容（手帐保留右侧便签栏，暗场不再有左侧占位列）。
-3. 追加 `src/flow7-ui.js` 到 `bootWorkbench`：7 个模块页面、7 步顶部流线（红/绿/琥珀、也是唯一模块导航）、定稿/解锁、逐镜分镜定稿、上游更新提示、复制按钮、图片灯箱/视频弹窗复用、`/api/flow7/*` 接口调用与状态持久化；顶部项目胶囊区只保留状态标签、「素材收件箱」、其右侧的「刷新项目素材」与「重置进度」；顶部不再显示路径标签、当前项目名标签或目录结构标签，各模块页头也不再放「批量导入」/「刷新项目素材」。
-4. 生成 Client bundle：`window.__ModuleLoader__.load({ id, factory })`，factory 内注册 `main`（key `video-workbench`）、`sidebar.panellist`（id `video-workbench`，order 24，label 造梦工厂）与 `plugins.bundle.config`（key `dsh-video-workbench`，渲染 `BundleSkinSettings`）。
-5. 组件用 open Shadow DOM 挂载；首次挂载 `GET /video-workbench/api/state` 恢复状态，变更后 500ms 防抖 `POST` 保存。插件设置页保存皮肤后通过 `dsh-video-workbench:skin` window 事件通知已挂载的看板，看板重新挂载时也读取同一份偏好。
+## 测试与持续集成
 
-## 测试
+首次安装（Node.js 22，在仓库根目录执行）：
 
 ```powershell
-node plugin/test/run-ui-test.mjs
-node plugin/test/run-style-audit.mjs
-node plugin/test/run-empty-default-test.mjs
+cd plugin
+npm ci
+npx playwright install chromium
+npm run verify
 ```
 
-`run-empty-default-test.mjs` 是不依赖真实样片目录的专项回归：全新 profile 启动时页面为空状态、下拉框只有禁用的「未选择文件夹」占位（DOM 里没有 xmas / su 选项）、旧版只含内置样片的 `state.json` 会被清理；从空状态「选择文件夹」打开真实项目后只列本地项目，刷新后恢复。若 Playwright 不在常规模块解析路径，可设置 `PLAYWRIGHT_PACKAGE_DIR` 指向 playwright 包目录。
+也可以按层运行：`npm run test:unit`（Node 原生 `node:test` 快速测试，无浏览器）、`npm run test:e2e`（五套核心浏览器流程）、`npm run test:style`（响应式布局审计），或 `npm test`（全部测试）。`npm run check:syntax` 统一检查所有 JS/MJS 文件。
 
-会启动一个本地 HTTP 服务器（直接复用 `lib/host.js` 的 handler，状态目录指向临时 profile），通过假的 DSH `__ModuleLoader__` 与极简 React 兼容渲染器挂载**真实的 WorkbenchPage 组件**与 **BundleSkinSettings 组件**（`?bundle=1`），再用 Playwright 验证 **292 项**（含磁盘素材收件箱暂存/移动/撤销退回与外部点击关闭专项、项目下拉框只列真实本地项目 / 旧状态自动恢复回归，以及 6 环节规则包注入、首/尾帧 Markdown 往返兼容、尾帧单条隔离重生成、三页面无模型/模式选择器、槽位首尾帧真实文件自动检测并写入模型提示、三皮肤无选择器首尾帧块无溢出截图）。测试只把 `ctx.llm.stream` 替换为可控的 mock（记录 provider/model/提示词、可注入延迟与失败、可返回坏 JSON），并把原生选目录的 PowerShell 子进程调用替换为可控 mock（不弹真实系统窗口，但 `/api/folder/pick` 路由、Base64 解析、目录扫描与注册全部走真实代码），路由 / 落盘 / 校验全部是真实代码；测试用的 7 目录通过 Windows 硬链接指向真实项目的只读**媒体**素材（跳过 `02.角色` / `05.分镜` 里已存在的插件固定 `.md`，避免真实目录里的历史提示词触发“已有内容不覆盖”干扰空夹具断言；不复制 300MB，也绝不写入真实用户目录，测试结束校验用户素材与旧合并稿大小/mtime 未变、旧合并稿逐字节未变；并发运行的真实工作台写入插件管理固定文件不影响此断言）。
+所有 Playwright 测试统一通过 `test/browser-runtime.mjs` 加载依赖并启动浏览器：默认使用已安装依赖对应的 Chromium；仅在外部环境特殊需要时设置 `PLAYWRIGHT_PACKAGE_DIR` 或 `CHROMIUM_EXECUTABLE_PATH`，仓库和测试代码不再包含个人机器路径。
+
+单元测试直接导入 `lib/flow7.js`、`lib/media-import.js`、`lib/folder-scan.js`、`lib/runtime-config.js` 与 `lib/flow7-config.js` 的纯逻辑，并导入 `scripts/build.mjs` 的 `composeClient()`，覆盖 Markdown 往返解析、模型 JSON/结果归一化、项目与素材路径校验、素材命名、清单迁移、可选扫描/原片配置、接口降级以及「七阶段配置单一来源 + 构建无原型替换 + 已提交 client.js 与源码一致」契约。
+
+`run-empty-default-test.mjs` 是不依赖真实样片目录的专项回归：全新 profile 启动时页面为空状态、下拉框只有禁用的「未选择文件夹」占位（DOM 里没有 xmas / su 选项）、旧版只含内置样片的 `state.json` 会被清理；从空状态「选择文件夹」打开真实项目后只列本地项目，刷新后恢复。
+
+主套件会启动本地 HTTP 服务器（直接复用 `lib/host.js` 的 handler，状态目录指向临时 profile），通过假的 DSH `__ModuleLoader__` 与极简 React 兼容渲染器挂载**真实的 WorkbenchPage 组件**与 **BundleSkinSettings 组件**（`?bundle=1`），再用 Playwright 验证 306 项断言。测试在系统临时目录自生成十镜剧本、角色图片、分镜视频和成片夹具，不读写用户项目目录；只把 `ctx.llm.stream` 替换为可控 mock，并把原生选目录子进程调用替换为可控 mock，路由、落盘与校验均走真实代码。`run-state-merge-test.mjs` 额外验证三路合并的嵌套字段/删除/旧客户端兼容，以及两个真实页面间「工作台在途保存 + 设置页换肤」的竞态。
 
 `run-style-audit.mjs` 是独立的响应式样式回归：在临时 profile 里灌入长中文分镜、首/尾帧提示词与音效文本，覆盖三款皮肤、7 个模块（含首/尾帧提示词块）、19 个视口宽度与 11 个「窄主面板嵌在宽窗口」宽度，自动检查页面/卡片/表格行横向溢出、内容区纵向滚动、按钮/标签文字越界、控件重叠、文本框与操作列高度和窄屏堆叠宽度，并单独验证弹窗、Toast、保存提示药丸、文件夹说明浮层与素材收件箱在 280–520px 下的收口；共 678 个皮肤/宽度/视图状态（0 findings），同时输出 938px、520px 全模块截图、窄屏弹窗截图与报告。
 

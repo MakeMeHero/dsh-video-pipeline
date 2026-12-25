@@ -28,6 +28,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { scanProjectFolder, discoverCandidateFolders, resolveExistingDir, folderIdFor } from './folder-scan.js';
+import { defaultScanRoots as configuredDefaultScanRoots, builtinOriginalDirs } from './runtime-config.js';
 import { scanFlow7Disk, writeFlow7File, writeFlow7Payload, runFlow7Generate, resolveDefaultModelSelection, normalizeModelSelection, createFlow7Project, resolveFlow7Root, listFlow7Media, FLOW7_STAGES } from './flow7.js';
 import { stageAndCommitUpload, importMediaPaths, updateMediaBindings, stageAndCommitInboxUpload, handleInboxAction, listInboxFiles, MAX_MEDIA_UPLOAD_BYTES } from './media-import.js';
 
@@ -131,27 +132,124 @@ function readBody(req, limit) {
   });
 }
 
-function atomicWriteJson(file, data) {
+function jsonCorruptError(label, file, code) {
+  return Object.assign(new Error(label + '已损坏且没有可用备份，原文件已保留，拒绝写入空数据：' + file), { status: 500, code });
+}
+
+function readJsonObject(file, label, code) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+  } catch { /* handled as corrupt below */ }
+  throw jsonCorruptError(label, file, code);
+}
+
+function uniqueCorruptCopyName(file) {
+  return file + '.corrupt-' + Date.now() + '-' + Math.floor(Math.random() * 100000) + '.json';
+}
+
+function atomicWriteJson(file, data, opts = {}) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
+  let backupTmp = '';
+  if (opts.backup !== false && fs.existsSync(file)) {
+    try {
+      readJsonObject(file, 'JSON 文件', 'JSON_CORRUPT');
+      backupTmp = file + '.bak.' + process.pid + '.tmp';
+      fs.copyFileSync(file, backupTmp);
+      fs.renameSync(backupTmp, file + '.bak');
+    } catch {
+      try { if (backupTmp && fs.existsSync(backupTmp)) fs.unlinkSync(backupTmp); } catch { /* ignore */ }
+    }
+  }
   const tmp = file + '.' + process.pid + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(data), 'utf8');
-  fs.renameSync(tmp, file);
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(data), 'utf8');
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch { /* ignore */ }
+    throw err;
+  }
+}
+
+function readRecoverableJsonObject(file, label, code, targetFile) {
+  try {
+    return { data: readJsonObject(file, label, code), recovered: false };
+  } catch {
+    let backup = null;
+    try { backup = readJsonObject(file + '.bak', label, code); } catch { throw jsonCorruptError(label, file, code); }
+    try {
+      const dest = targetFile || file;
+      fs.copyFileSync(file, uniqueCorruptCopyName(dest));
+      atomicWriteJson(dest, backup, { backup: false });
+      return { data: backup, recovered: true };
+    } catch (err) {
+      throw Object.assign(new Error(label + '从备份恢复失败：' + (err instanceof Error ? err.message : String(err))), { status: 500, code: 'STATE_RECOVERY_FAILED' });
+    }
+  }
+}
+
+function loadStateResult() {
+  const { file, legacyFile } = statePaths();
+  const p = fs.existsSync(file) ? file : (legacyFile && fs.existsSync(legacyFile) ? legacyFile : null);
+  if (!p) return { state: null, recovered: false };
+  const result = readRecoverableJsonObject(p, '状态文件', 'STATE_CORRUPT', file);
+  return { state: result.data, recovered: result.recovered };
 }
 
 function loadState() {
-  try {
-    const { file, legacyFile } = statePaths();
-    const p = fs.existsSync(file) ? file : (legacyFile && fs.existsSync(legacyFile) ? legacyFile : null);
-    if (!p) return null;
-    const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
-  } catch {
-    return null;
+  return loadStateResult().state;
+}
+
+function isPlainObject(value) {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function safeMergeKey(key) {
+  return key !== '__proto__' && key !== 'constructor' && key !== 'prototype';
+}
+
+function stateValuesEqual(a, b) {
+  if (a === b) return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => stateValuesEqual(v, b[i]));
   }
+  if (isPlainObject(a) && isPlainObject(b)) {
+    const ka = Object.keys(a).filter(safeMergeKey).sort();
+    const kb = Object.keys(b).filter(safeMergeKey).sort();
+    return ka.length === kb.length && ka.every((k, i) => k === kb[i] && stateValuesEqual(a[k], b[k]));
+  }
+  return false;
+}
+
+function mergeChangedValue(base, incoming, latest) {
+  if (isPlainObject(base) && isPlainObject(incoming)) {
+    const out = {};
+    if (isPlainObject(latest)) {
+      for (const key of Object.keys(latest)) if (safeMergeKey(key)) out[key] = latest[key];
+    }
+    const keys = new Set(Object.keys(base).concat(Object.keys(incoming), Object.keys(out)).filter(safeMergeKey));
+    for (const key of keys) {
+      const inHas = Object.prototype.hasOwnProperty.call(incoming, key);
+      const baseHas = Object.prototype.hasOwnProperty.call(base, key);
+      const latestHas = Object.prototype.hasOwnProperty.call(out, key);
+      if (!inHas) {
+        if (baseHas && (!latestHas || stateValuesEqual(out[key], base[key]))) delete out[key];
+        continue;
+      }
+      out[key] = mergeChangedValue(baseHas ? base[key] : undefined, incoming[key], latestHas ? out[key] : undefined);
+    }
+    return out;
+  }
+  return stateValuesEqual(incoming, base) ? latest : incoming;
+}
+
+function mergeStateChanges(base, incoming, latest) {
+  return mergeChangedValue(base, incoming, latest);
 }
 
 function saveState(data) {
   const { file } = statePaths();
+  if (fs.existsSync(file)) readJsonObject(file, '状态文件', 'STATE_CORRUPT');
   atomicWriteJson(file, data);
   return file;
 }
@@ -254,10 +352,8 @@ function modelSettingsPayload(cat) {
 }
 
 // ---------------- Folder registry (persisted under DSH profile) ----------------
-const DEFAULT_SCAN_CANDIDATES = ['D:\\Study\\AI视频', 'D:\\Study\\AIGC'];
-
 function defaultScanRoots() {
-  return DEFAULT_SCAN_CANDIDATES.filter((p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } });
+  return configuredDefaultScanRoots(process.env);
 }
 
 let regCache = { mtime: null, data: null, mediaMap: null };
@@ -521,41 +617,39 @@ function serveAsset(req, res, fileName) {
   return streamFile(req, res, file, MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'public, max-age=3600');
 }
 
-// Read-only original videos (with their sound tracks) for the two built-in sample projects.
-// Bundled *-preview-*.mp4 files are silent transcodes; playback opens these originals when present.
-const BUILTIN_ORIGINAL_DIRS = {
-  xmas: 'D:\\Study\\AI视频\\今晚，把快乐拆开！',
-  su: 'D:\\Study\\AIGC\\初体验\\算力之巅'
-};
-let builtinOrigCache = { at: 0, data: null };
+// Optional read-only originals are configured through DSH_VIDEO_WORKBENCH_ORIGINAL_DIRS.
+// Bundled *-preview-*.mp4 files remain the fallback when an original folder is absent.
+let builtinOrigCache = { at: 0, key: '', data: null };
 
-function builtinOriginalRel(pid, num) {
-  if (!Object.prototype.hasOwnProperty.call(BUILTIN_ORIGINAL_DIRS, pid)) return null;
+function builtinOriginalRel(pid, num, dirs) {
+  if (!Object.prototype.hasOwnProperty.call(dirs, pid)) return null;
   if (!Number.isInteger(num) || num < 1 || num > 500) return null;
-  if (!builtinOrigCache.data || Date.now() - builtinOrigCache.at > 20000) {
+  const cacheKey = JSON.stringify(dirs);
+  if (!builtinOrigCache.data || builtinOrigCache.key !== cacheKey || Date.now() - builtinOrigCache.at > 20000) {
     const data = {};
-    Object.keys(BUILTIN_ORIGINAL_DIRS).forEach((k) => {
+    Object.keys(dirs).forEach((k) => {
       const m = {};
       try {
-        const proj = scanProjectFolder(BUILTIN_ORIGINAL_DIRS[k]);
+        const proj = scanProjectFolder(dirs[k]);
         (proj.shots || []).forEach((s) => {
           const rel = s.videoPath || String(s.video || '').split('/').slice(5).map(decodeURIComponent).join('/');
           const key = Number(s.num || s.label);
           if (rel && Number.isFinite(key)) m[key] = rel;
         });
-      } catch { /* built-in folder unavailable on this machine -> client falls back */ }
+      } catch { /* optional folder unavailable -> client uses bundled preview */ }
       data[k] = m;
     });
-    builtinOrigCache = { at: Date.now(), data };
+    builtinOrigCache = { at: Date.now(), key: cacheKey, data };
   }
   return builtinOrigCache.data[pid] ? builtinOrigCache.data[pid][num] || null : null;
 }
 
 function serveBuiltinOriginalVideo(req, res, pid, numStr) {
   if (!/^\d{1,3}$/.test(numStr)) return sendJson(res, 404, { ok: false, error: 'not found' });
-  const dir = Object.prototype.hasOwnProperty.call(BUILTIN_ORIGINAL_DIRS, pid) ? BUILTIN_ORIGINAL_DIRS[pid] : null;
+  const dirs = builtinOriginalDirs(process.env);
+  const dir = Object.prototype.hasOwnProperty.call(dirs, pid) ? dirs[pid] : null;
   if (!dir) return sendJson(res, 404, { ok: false, error: 'unknown project' });
-  const rel = builtinOriginalRel(pid, Number(numStr));
+  const rel = builtinOriginalRel(pid, Number(numStr), dirs);
   if (!rel || rel.includes('\0') || rel.includes('\\')) return sendJson(res, 404, { ok: false, error: 'original video not found' });
   const ext = path.extname(rel).toLowerCase();
   const type = MEDIA_MIME[ext];
@@ -888,22 +982,36 @@ export function createHandler(deps = {}) {
     }
 
     if (rel === '/api/state') {
-      if (req.method === 'GET') return sendJson(res, 200, { ok: true, state: loadState() });
+      if (req.method === 'GET') {
+        try {
+          const result = loadStateResult();
+          return sendJson(res, 200, { ok: true, state: result.state, recovered: result.recovered });
+        } catch (err) {
+          return sendJson(res, (err && err.status) || 500, { ok: false, code: err && err.code, error: err instanceof Error ? err.message : String(err) });
+        }
+      }
       if (req.method === 'POST') {
         readBody(req, STATE_LIMIT).then((data) => {
           if (!data || typeof data !== 'object' || Array.isArray(data)) {
             return sendJson(res, 400, { ok: false, error: 'state must be an object' });
           }
           try {
+            const current = loadState() || {};
+            const hasMergeBase = isPlainObject(data._baseState);
+            const next = hasMergeBase ? mergeStateChanges(data._baseState, data, current) : Object.assign({}, data);
+            delete next._baseState;
+            if (Number(current.skinUpdatedAt) > Number(next.skinUpdatedAt || 0)) {
+              next.skin = current.skin;
+              next.skinUpdatedAt = current.skinUpdatedAt;
+            }
             // modelSelection is managed only via /api/model-settings; workbench snapshots omit it.
-            const next = Object.assign({}, data);
             const savedModel = readSavedModelSelection();
             if (savedModel) next.modelSelection = savedModel;
             else delete next.modelSelection;
             const file = saveState(next);
-            sendJson(res, 200, { ok: true, savedAt: new Date().toISOString(), stateFile: file });
+            sendJson(res, 200, { ok: true, savedAt: new Date().toISOString(), stateFile: file, state: next });
           } catch (err) {
-            sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
+            sendJson(res, (err && err.status) || 500, { ok: false, code: err && err.code, error: err instanceof Error ? err.message : String(err) });
           }
         }).catch((err) => {
           sendJson(res, err.status || 400, { ok: false, error: err.message });
@@ -917,7 +1025,7 @@ export function createHandler(deps = {}) {
     if (rel === '/api/model-settings') {
       if (req.method === 'GET') {
         return buildPluginModelCatalog(deps).then((cat) => sendJson(res, 200, modelSettingsPayload(cat)))
-          .catch((err) => sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) }));
+          .catch((err) => sendJson(res, err.status || 500, { ok: false, code: err && err.code, error: err instanceof Error ? err.message : String(err) }));
       }
       if (req.method !== 'POST') { res.setHeader('allow', 'GET, POST'); return sendJson(res, 405, { ok: false, error: 'method not allowed' }); }
       return readBody(req, 64 * 1024).then(async (body) => {
@@ -951,19 +1059,24 @@ export function createHandler(deps = {}) {
         else delete nextState.modelSelection;
         saveState(nextState);
         return sendJson(res, 200, modelSettingsPayload(cat));
-      }).catch((err) => sendJson(res, err.status || 500, { ok: false, error: err instanceof Error ? err.message : String(err) }));
+      }).catch((err) => sendJson(res, err.status || 500, { ok: false, code: err && err.code, error: err instanceof Error ? err.message : String(err) }));
     }
 
     if (rel === '/api/reset') {
       if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
       try {
-        const savedModel = readSavedModelSelection();
+        let savedModel = null;
+        try { savedModel = readSavedModelSelection(); } catch { /* explicit reset also works without a readable backup */ }
         const { file } = statePaths();
-        if (fs.existsSync(file)) fs.unlinkSync(file);
+        if (fs.existsSync(file)) {
+          try { readJsonObject(file, '状态文件', 'STATE_CORRUPT'); fs.unlinkSync(file); }
+          catch { fs.renameSync(file, uniqueCorruptCopyName(file)); }
+        }
+        if (fs.existsSync(file + '.bak')) fs.unlinkSync(file + '.bak');
         if (savedModel) saveState({ modelSelection: savedModel });
         return sendJson(res, 200, { ok: true });
       } catch (err) {
-        return sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        return sendJson(res, err.status || 500, { ok: false, code: err && err.code, error: err instanceof Error ? err.message : String(err) });
       }
     }
 

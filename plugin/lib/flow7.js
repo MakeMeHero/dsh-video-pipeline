@@ -16,18 +16,9 @@ import crypto, { randomUUID } from 'node:crypto';
 import { parseShotInfo, readMp4Info } from './folder-scan.js';
 import { readMediaManifest, listInboxFiles, ensureInboxDir } from './media-import.js';
 import { buildStagePromptPack } from './prompt-packs.js';
+import { FLOW7_CONFIG, FLOW7_STAGES, FLOW7_UPSTREAM } from './flow7-config.js';
 
-export const FLOW7_STAGES = [
-  { key: 'script', view: 'fs-script', name: '剧本', subdir: '01.剧本', file: '剧本.md', icon: 'script', desc: '输入描述生成剧本 · 定稿出角色提示词' },
-  { key: 'char', view: 'fs-char', name: '角色', subdir: '02.角色', file: '角色提示词.md', icon: 'users', desc: '提示词调试与复制 · 定稿自动生成脚本' },
-  { key: 'storyboard', view: 'fs-storyboard', name: '脚本', subdir: '03.脚本', file: '分镜脚本.md', icon: 'board', desc: '全局风格与画幅定调 + 分镜脚本表 · 定稿出关键帧提示词' },
-  { key: 'keyframe', view: 'fs-keyframe', name: '关键帧', subdir: '04.关键帧', file: '关键帧提示词.md', icon: 'image', desc: '关键帧提示词与图片 · 定稿自动生成镜头提示词' },
-  { key: 'shot', view: 'fs-shot', name: '分镜', subdir: '05.分镜', file: '分镜提示词.md', icon: 'film', desc: '分镜提示词与镜头视频 · 逐镜分镜定稿' },
-  { key: 'sound', view: 'fs-sound', name: '声音', subdir: '06.声音', file: '声音方案.md', icon: 'audio', desc: '对应位置特效音与整体 BGM 建议' },
-  { key: 'final', view: 'fs-final', name: '成品', subdir: '07.成品', file: null, icon: 'clapper', desc: '最终合成成片 · 只读带声播放' }
-];
-
-export const FLOW7_UPSTREAM = { char: 'script', storyboard: 'char', keyframe: 'storyboard', shot: 'keyframe' };
+export { FLOW7_CONFIG, FLOW7_STAGES, FLOW7_UPSTREAM };
 
 export function getFlow7Spec(keyOrView) {
   return FLOW7_STAGES.find((s) => s.key === keyOrView || s.view === keyOrView) || null;
@@ -441,11 +432,11 @@ function listMediaFiles(rootReal, subdir, exts, folderId, withShotNum, isVideo) 
 export function listFlow7Media(rootReal) {
   const folderId = folderIdFor(rootReal);
   return {
-    charImages: listMediaFiles(rootReal, '02.角色', IMG_EXTS, folderId, false, false),
-    keyframeImages: listMediaFiles(rootReal, '04.关键帧', IMG_EXTS, folderId, true, false),
-    shotVideos: listMediaFiles(rootReal, '05.分镜', VID_EXTS, folderId, true, true),
-    soundFiles: listMediaFiles(rootReal, '06.声音', AUD_EXTS, folderId, false, false),
-    finalVideos: listMediaFiles(rootReal, '07.成品', VID_EXTS, folderId, false, true)
+    charImages: listMediaFiles(rootReal, getFlow7Spec('char').subdir, IMG_EXTS, folderId, false, false),
+    keyframeImages: listMediaFiles(rootReal, getFlow7Spec('keyframe').subdir, IMG_EXTS, folderId, true, false),
+    shotVideos: listMediaFiles(rootReal, getFlow7Spec('shot').subdir, VID_EXTS, folderId, true, true),
+    soundFiles: listMediaFiles(rootReal, getFlow7Spec('sound').subdir, AUD_EXTS, folderId, false, false),
+    finalVideos: listMediaFiles(rootReal, getFlow7Spec('final').subdir, VID_EXTS, folderId, false, true)
   };
 }
 
@@ -493,9 +484,10 @@ export function scanFlow7Disk(rootInput, opts = {}) {
 
   let legacy = { scriptText: '', storyboardShots: [], legacyFileName: '' };
   if (!sFile.exists || !sbFile.exists) {
-    const scriptDir = path.resolve(rootReal, '01.剧本');
+    const scriptSpec = getFlow7Spec('script');
+    const scriptDir = path.resolve(rootReal, scriptSpec.subdir);
     try {
-      const mds = fs.readdirSync(scriptDir).filter((f) => f.toLowerCase().endsWith('.md') && f !== '剧本.md').sort(naturalCompare);
+      const mds = fs.readdirSync(scriptDir).filter((f) => f.toLowerCase().endsWith('.md') && f !== scriptSpec.file).sort(naturalCompare);
       if (mds.length) {
         legacy = parseLegacyScriptMd(fs.readFileSync(path.join(scriptDir, mds[0]), 'utf8'), mds[0]);
       }
@@ -535,7 +527,7 @@ export function scanFlow7Disk(rootInput, opts = {}) {
     },
     text,
     media: listFlow7Media(rootReal),
-    mediaBindings: readMediaManifest(rootReal),
+    mediaBindings: readMediaManifest(rootReal, { recover: false, allowCorrupt: true }),
     inboxFiles: listInboxFiles(rootReal)
   };
 }
@@ -582,59 +574,58 @@ function flow7TargetDuration(d) {
   return Math.min(60, Math.max(5, n));
 }
 
-export function flow7PlannedShotCount(duration) {
-  return Math.max(1, Math.round(flow7TargetDuration({ duration }) / 5));
+function normalizeShotDur(value) {
+  const n = Number(String(value == null ? '' : value).replace(/秒/g, '').trim());
+  return String(Number.isFinite(n) && n > 0 ? Math.min(60, Math.max(1, Math.round(n))) : 5);
 }
 
-function flow7PlanDurations(duration, count) {
-  const total = flow7TargetDuration({ duration });
-  const n = Math.max(1, Math.round(Number(count) || 1));
-  const base = Math.floor(total / n);
-  const extra = total % n;
-  return Array.from({ length: n }, (_, i) => String(base + (i < extra ? 1 : 0)));
+const CHAR_REF_ONLY_RULE = '角色写法硬约束：正文里凡是要指代角色，只能写成【角色A】【角色B】这种格式（【角色 + 角色代号 key + 】，必须与输入「角色代号对照表」里的 tag 完全一致）。严禁出现角色的本名、外号或昵称（例如剧本里的“红铃铛小羊”这类名字必须改写成对应的【角色A】，原名一个字都不能留在正文里），严禁写不加括号的“角色A”，也严禁写发型发色、毛色、五官脸型、配饰、服装款式颜色材质、体型等任何外貌特征（只写姿态、朝向、位置、动作与道具状态，角色外貌由角色参考图提供）';
+
+function escapeRegExp(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function fitStoryboardShotsToPlan(shots, duration) {
-  const target = flow7TargetDuration({ duration });
-  const plannedCount = flow7PlannedShotCount(target);
-  const groups = [];
-  if (shots.length >= plannedCount) {
-    for (let g = 0; g < plannedCount; g++) {
-      groups.push(shots.slice(Math.floor(g * shots.length / plannedCount), Math.floor((g + 1) * shots.length / plannedCount)));
-    }
-  } else {
-    for (const s of shots) groups.push([s]);
-  }
-  const merged = groups.map((g, i) => {
-    const sounds = [];
-    for (const item of g) {
-      const snd = String(item.sound || '').trim();
-      if (snd && !sounds.includes(snd)) sounds.push(snd);
-    }
-    return { label: String(i + 1), dur: g[0].dur, combined: g[0].combined, sound: sounds.join('；') };
+function buildCharRoster(data) {
+  const list = (data && (data.charPrompts || data.charItems)) || [];
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const roster = [];
+  list.forEach((c, i) => {
+    if (!c || typeof c !== 'object') return;
+    let key = String(c.key == null ? '' : c.key).trim().replace(/^[【「\[]+|[】」\]]+$/g, '').replace(/^角色\s*/, '').trim();
+    if (!key) key = String.fromCharCode(65 + (i % 26));
+    const tag = '【角色' + key + '】';
+    if (seen.has(tag)) return;
+    seen.add(tag);
+    roster.push({ key, tag, name: String(c.name || '').trim() });
   });
-  const weights = merged.map((s) => {
-    const m = String(s.dur || '').match(/\d+(?:\.\d+)?/);
-    const n = m ? Number(m[0]) : 0;
-    return n > 0 && n <= 600 ? n : 5;
-  });
-  const weightSum = weights.reduce((a, b) => a + b, 0) || 1;
-  const raw = weights.map((w) => (w / weightSum) * target);
-  const durs = raw.map((v) => Math.max(1, Math.floor(v)));
-  const fracOrder = raw.map((v, i) => ({ i, frac: v - Math.floor(v) })).sort((a, b) => b.frac - a.frac).map((x) => x.i);
-  let sum = durs.reduce((a, b) => a + b, 0);
-  let guard = 0;
-  while (sum < target && guard++ < 1000) {
-    for (const i of fracOrder) { if (sum >= target) break; durs[i]++; sum++; }
-  }
-  guard = 0;
-  while (sum > target && guard++ < 1000) {
-    for (let k = fracOrder.length - 1; k >= 0 && sum > target; k--) {
-      const i = fracOrder[k];
-      if (durs[i] > 1) { durs[i]--; sum--; }
+  return roster;
+}
+
+function formatCharRosterForPrompt(data) {
+  const roster = buildCharRoster(data);
+  if (!roster.length) return '（未提供角色表：请按出场顺序为每个角色分配【角色A】【角色B】…代号，严禁写名字或外貌）';
+  return '角色代号对照表（tag 是正文里唯一允许的角色写法；name 仅供对照剧本里指的是谁，严禁把 name 写进正文）：\n' +
+    JSON.stringify(roster.map((r) => ({ key: r.key, tag: r.tag, name: r.name })));
+}
+
+function enforceCharTags(text, roster) {
+  const s = String(text || '');
+  if (!s || !Array.isArray(roster) || !roster.length) return s;
+  const entries = roster.slice().sort((a, b) => b.name.length - a.name.length);
+  // 引号“…”内是逐字台词，保持原样不改；只清洗叙述/提示词正文
+  return s.split(/(“[^”]*”)/g).map((seg, idx) => {
+    if (idx % 2 === 1) return seg;
+    let out = seg;
+    for (const r of entries) {
+      out = out.replace(new RegExp('「(角色' + escapeRegExp(r.key) + ')」', 'g'), r.tag);
+      out = out.replace(new RegExp('(?<![【\\[])角色' + escapeRegExp(r.key) + '(?![】\\]])', 'g'), r.tag);
+      if (r.name.length >= 2 && r.name !== '角色' + r.key) {
+        out = out.replace(new RegExp('[【「]?\\s*' + escapeRegExp(r.name) + '\\s*[】」]?', 'g'), r.tag);
+      }
     }
-  }
-  return merged.map((s, i) => ({ ...s, dur: String(durs[i]) }));
+    return out;
+  }).join('');
 }
 
 function buildLlmPrompt(stage, d) {
@@ -675,19 +666,17 @@ function buildLlmPrompt(stage, d) {
       break;
     case 'storyboard': {
       const dur = flow7TargetDuration(d);
-      const shotCount = flow7PlannedShotCount(dur);
-      const plannedDurs = flow7PlanDurations(dur, shotCount);
       out = {
         system: common + '\n' + STAGE_MARKERS.storyboard + '\n任务：根据已定稿剧本与已定稿角色提示词，先产出「全局风格与画幅定调」，再拆分完整分镜脚本表。\n' +
-          '硬性镜数与总时长约束（最高优先级，当剧本篇幅、逐字台词或规则包单镜秒数范围与之冲突时，一律服从本约束）：全片目标总时长严格为 ' + dur + ' 秒，必须正好拆成 ' + shotCount + ' 个分镜（按每镜约 5 秒由总时长推算），shots 数组长度必须正好等于 ' + shotCount + '；' +
-          '各镜建议秒数依次为 ' + plannedDurs.join('、') + ' 秒（可按镜头节奏微调单镜秒数，但每镜 dur 必须为不小于 1 的整数秒字符串，且全部镜头 dur 之和必须精确等于 ' + dur + ' 秒），严禁超出目标总时长。\n' +
-          '若已定稿剧本的情节或台词体量超过 ' + dur + ' 秒容量，必须在分镜内精简非核心动作过渡、压缩或概括非核心台词来适配该时长与镜数（保留核心事件与关键画面信息），严禁靠增加镜头数或延长单镜秒数突破 ' + dur + ' 秒。快速决策后直接输出 JSON。\n' +
-          'JSON 结构：{"globalStyle":"全局风格与画幅定调（含画幅比例、美术风格、色彩色调、材质/胶片质感、跨镜头一致性锁）","aspect":"如 16:9 或 9:16","shots":[{"label":"1","dur":"5","combined":"景别与运镜：...\\n画面与角色动作：...\\n转场：...","sound":"该镜对白/拟音/环境声设计"}]}\n' +
-          '要求：globalStyle 必填且具体可直接指导生图与视频风格统一；aspect 与 globalStyle 里声明的画幅一致；label 用 1、2、3… 顺序镜号且总数为 ' + shotCount + '；dur 为整数秒纯数字字符串且总和等于 ' + dur + '；combined 必须同时含「景别与运镜：」「画面与角色动作：」「转场：」三段内容（冒号用中文全角：）；角色称呼与外观严格沿用角色提示词里的精确角色名与识别特征；sound 写清该镜实际可听见的声音（台词若因时长压缩需标注精简后说法），拟音与环境底声写清，非画内 BGM 留给声音模块统一设计。',
-        user: '目标成片总时长（硬约束）：' + dur + ' 秒（所有镜头 dur 之和必须精确等于 ' + dur + '）\n必须输出的分镜数量（硬约束）：正好 ' + shotCount + ' 个镜头\n建议各镜秒数分配（总和=' + dur + ' 秒）：' + plannedDurs.join('、') + ' 秒\n\n已定稿剧本：\n' + String(d.scriptText || '').slice(0, 8000) +
+          '时长与镜数原则：不固定分镜数量，也不按每镜约 5 秒等分——先按剧情节奏与切镜判断决定拆成几镜，再随每个镜头应该的长短给 dur（依据动作负载、情绪停顿与对白发声预算，关键台词逐字保留、按自然语速给足时间，不为凑秒数删词或让人物加速说话）。\n' +
+          '参考总时长约 ' + dur + ' 秒，不用严格固定秒数：各镜 dur 之和贴近该参考值即可，允许在参考值基础上适当增加 0–5 秒（即总和落在 ' + dur + '–' + (dur + 5) + ' 秒之间）。剧情完整与自然语速优先于卡秒数。快速决策后直接输出 JSON。\n' +
+          'JSON 结构：{"globalStyle":"全局风格与画幅定调（含画幅、美术风格、色彩色调、材质/胶片质感、跨镜头一致性锁）","aspect":"如 16:9 或 9:16","shots":[{"label":"1","dur":"5","combined":"景别与运镜：...\\n画面与角色动作：...\\n转场：...","sound":"该镜对白/拟音/环境声设计"}]}\n' +
+          '画幅写法硬性要求：globalStyle 里画幅只写成「X:Y 画幅」（如「9:16 画幅」），绝不写「竖画幅/横画幅/竖屏/横屏」等方向词，也不写「1080×1920 / 1920×1080」等像素分辨率。\n' +
+          '要求：globalStyle 必填且具体可直接指导生图与视频风格统一；aspect 与 globalStyle 里声明的画幅一致；label 用 1、2、3… 顺序镜号（数量由镜头内容决定）；dur 为不小于 1 的整数秒纯数字字符串（普通叙事约 4–8 秒、动作戏约 3–6 秒、长对白按发声预算给足，单镜尽量不超过 12 秒）；combined 必须同时含「景别与运镜：」「画面与角色动作：」「转场：」三段内容（冒号用中文全角：）；' + CHAR_REF_ONLY_RULE + '；sound 写清该镜实际可听见的声音（逐字台词、拟音与环境底声写清），非画内 BGM 留给声音模块统一设计。',
+        user: '参考总时长：约 ' + dur + ' 秒（非严格固定，各镜 dur 之和可在 ' + dur + '–' + (dur + 5) + ' 秒之间，允许比参考值多 0–5 秒）\n分镜数量与单镜长短：不设固定镜数、不按 5 秒等分，请按镜头内容与自然发声时长决定\n\n已定稿剧本：\n' + String(d.scriptText || '').slice(0, 8000) +
           '\n\n参考画幅：' + String(d.aspect || '16:9') +
           (String(d.globalStyle || '').trim() ? '\n现有全局风格参考（可沿用或优化定调）：\n' + String(d.globalStyle) : '') +
-          '\n\n已定稿角色提示词：\n' + JSON.stringify(d.charPrompts || d.charItems || []),
+          '\n\n' + formatCharRosterForPrompt(d),
         maxTokens: 32768
       };
       break;
@@ -696,9 +685,9 @@ function buildLlmPrompt(stage, d) {
       out = {
         system: common + '\n' + STAGE_MARKERS.keyframe + '\n任务：根据已定稿脚本（景别与运镜/画面与角色动作/转场），为每一个镜头按“首尾成对”规则生成「关键帧首帧生图提示词」（prompt）与配套的「尾帧生图提示词」（lastPrompt）。\n' +
           'JSON 结构：{"items":[{"label":"1","prompt":"完整首帧生图提示词","lastPrompt":"完整尾帧生图提示词"}]}\n' +
-          '要求：items 数量与输入脚本镜头数完全一致，label 与镜头号一一对应；prompt 只投影首帧起点静止画面（删掉终点才有的道具状态/文字/姿态），lastPrompt 只投影终点静止画面，二者同一空间、同一角色造型与画幅、构图轴线可连续过渡；均可直接拿去生图，不写“同上”。',
+          '要求：items 数量与输入脚本镜头数完全一致，label 与镜头号一一对应；prompt 只投影首帧起点静止画面（删掉终点才有的道具状态/文字/姿态），lastPrompt 只投影终点静止画面，二者同一空间、同一组角色与画幅、构图轴线可连续过渡；均可直接拿去生图，不写“同上”。' + CHAR_REF_ONLY_RULE + '。上游脚本里若已出现角色本名外号（如“红铃铛小羊”）或外貌词，只提取动作与站位，角色一律改写为【角色A】格式（生图时外貌由随附的角色参考图提供）。',
         user: '全局风格：' + String(d.globalStyle || '') + '；画幅：' + String(d.aspect || '') +
-          '\n角色参考：' + JSON.stringify(d.charPrompts || []) +
+          '\n' + formatCharRosterForPrompt(d) +
           '\n已定稿分镜脚本：\n' + JSON.stringify(d.shots || d.storyboardShots || []),
         maxTokens: 32768
       };
@@ -707,8 +696,9 @@ function buildLlmPrompt(stage, d) {
       out = {
         system: common + '\n' + STAGE_MARKERS.shot + '\n任务：根据已定稿脚本、关键帧提示词与 user 里给出的各镜头槽位参考图实况，为每一个镜头生成可直接复制去即梦/Seedance 的「视频生成提示词 / 视频描述」。\n' +
           'JSON 结构：{"items":[{"label":"1","prompt":"完整视频生成提示词"}]}\n' +
-          '要求：items 数量与输入脚本镜头数完全一致，label 一一对应；每个镜头严格根据它的参考图实况选择规则包中的情况 A/B/C/D 写法，写清有序动作变化与可验证落点、一个主导运镜、该镜同期声（对白逐字且只出现一次）及该情况要求的锚点句；不把画幅、时长设置参数、分辨率写进正文，不用数字时间戳，不堆画质词。',
+          '要求：items 数量与输入脚本镜头数完全一致，label 一一对应；每个镜头严格根据它的参考图实况选择规则包中的情况 A/B/C/D 写法，写清有序动作变化与可验证落点、一个主导运镜、该镜同期声（对白逐字且只出现一次）及该情况要求的锚点句；不把画幅、时长设置参数、分辨率写进正文，不用数字时间戳，不堆画质词。' + CHAR_REF_ONLY_RULE + '。上游脚本/关键帧文本里若已出现角色本名外号（如“红铃铛小羊”）或外貌词，只提取动作与站位，角色一律改写为【角色A】格式。',
         user: '全局风格：' + String(d.globalStyle || '') + '；画幅：' + String(d.aspect || '') +
+          '\n' + formatCharRosterForPrompt(d) +
           '\n已定稿脚本：\n' + JSON.stringify(d.shots || []) +
           '\n已定稿关键帧提示词：\n' + JSON.stringify(d.keyframes || []) +
           '\n\n' + formatShotRefsForPrompt(d.shotRefs, null),
@@ -718,8 +708,8 @@ function buildLlmPrompt(stage, d) {
     case 'sound':
       out = {
         system: common + '\n' + STAGE_MARKERS.sound + '\n任务：综合剧本与脚本（含各镜声音设计），按内置声音提示词规则输出可直接复制去 AI 音乐/音效工具生成音频的整体 BGM 提示词和逐镜音效提示词。\n' +
-          'JSON 结构：{"bgm":"可直接复制的整体背景音乐生成提示词（全局曲风与速度区间、纯音乐声明与主奏乐器、按剧情分段的乐器进出与能量编排、不压人声、收尾方式）","cues":[{"label":"1","sfx":"可直接复制的该镜音效生成提示词（持续环境底声与关键动作音效：空间+声源动作+材质+远近+触发时机）"}]}\n' +
-          '要求：同场相邻镜头的环境底声保持延续一致，单镜不塞非画内 BGM（画内音乐声源单独标注），对白逐字不改写，cues 覆盖主要镜头与关键声音时间点。',
+          'JSON 结构：{"bgm":"可直接复制的整体背景音乐生成提示词（全局曲风与速度区间、纯音乐声明与主奏乐器、按剧情分段的乐器进出与能量编排、不压人声、收尾方式）","cues":[{"label":"1","sfx":"该镜关键声音提示词（只写1个核心声音，15-40字一句话）"}]}\n' +
+          '要求：每镜 sfx 只保留 1 个最关键的声音（优先关键动作音效，无突出动作声才写环境底声），15-40 字一句话；同场环境底声只在首镜简写一次、后续镜不重复也不写“延续底声”；不堆砌次要拟音，不复述对白台词，不写“约X秒”“底声不压人声”“无对白”等附加说明；单镜不塞非画内 BGM（画内音乐声源单独标注），cues 覆盖主要镜头。',
         user: '剧本：\n' + String(d.scriptText || '').slice(0, 5000) +
           '\n\n分镜脚本（含音乐与音效列）：\n' + JSON.stringify(d.shots || []),
         maxTokens: 16384
@@ -778,7 +768,8 @@ function buildSingleLlmPrompt(stage, d) {
   }
   if (kind === 'charGlobal') {
     const sys = common +
-      '任务：根据已定稿剧本与各角色设定，只重新生成「全局风格与画幅定调」globalStyle 文本（含画幅比例、美术风格、色彩色调、胶片/光影质感、一致性约束）。\n' +
+      '任务：根据已定稿剧本与各角色设定，只重新生成「全局风格与画幅定调」globalStyle 文本（含画幅、美术风格、色彩色调、胶片/光影质感、一致性约束）。\n' +
+      '画幅写法硬性要求：画幅只写成「X:Y 画幅」（如「9:16 画幅」），绝不写「竖画幅/横画幅/竖屏/横屏」等方向词，也不写「1080×1920 / 1920×1080」等像素分辨率。\n' +
       'JSON 结构：{"globalStyle":"全局风格与画幅定调完整文本"}';
     const user = '已定稿剧本：\n' + String(d.scriptText || '').slice(0, 10000) +
       '\n\n当前画幅设定（保持画幅不变）：' + String(d.aspect || '16:9') +
@@ -792,11 +783,11 @@ function buildSingleLlmPrompt(stage, d) {
     const sys = common +
       '任务：根据已定稿剧本、全局风格与已定稿角色提示词，只重新生成分镜脚本表中的一个镜头行。\n' +
       'JSON 结构：{"dur":"5","combined":"景别与运镜：...\\n画面与角色动作：...\\n转场：...","sound":"该镜音乐与音效设计"}\n' +
-      '要求：dur 为建议秒数纯数字字符串（按对白发声+停顿估时与动作负载确定，遵守规则包范围）；combined 必须同时含「景别与运镜：」「画面与角色动作：」「转场：」三段内容（冒号用中文全角：）；角色外观服装引用角色提示词里的特征以保持全片一致；与前后镜头起止边界自然相接。';
+      '要求：dur 为建议秒数纯数字字符串（按对白发声+停顿估时与动作负载确定，遵守规则包范围）；combined 必须同时含「景别与运镜：」「画面与角色动作：」「转场：」三段内容（冒号用中文全角：）；' + CHAR_REF_ONLY_RULE + '；与前后镜头起止边界自然相接。';
     const user = '已定稿剧本：\n' + String(d.scriptText || '').slice(0, 8000) +
       '\n\n全局风格与画幅：\n' + String(d.globalStyle || '') + ' (' + String(d.aspect || '') + ')' +
-      '\n\n已定稿角色提示词：\n' + JSON.stringify(d.charPrompts || d.charItems || []) +
-      '\n\n完整镜头顺序参考（保持镜头位置与前后衔接，不要改镜号）：\n' + JSON.stringify(allShots) +
+      '\n\n' + formatCharRosterForPrompt(d) +
+      '\n\n完整镜头顺序参考（保持镜头位置与前后衔接，不要改镜号；其中旧称呼或外貌词不要照抄，统一改成【角色A】代号）：\n' + JSON.stringify(allShots) +
       '\n\n本次单项重生成目标：镜头 label="' + label + '"（当前秒数 ' + String(targetRow.dur || '5') + '）。只输出该镜行的 JSON 对象。';
     return withMeta({ system: sys + pack.text, user, maxTokens: 8192 });
   }
@@ -807,10 +798,10 @@ function buildSingleLlmPrompt(stage, d) {
       const sysLast = common +
         '任务：根据已定稿脚本、首帧提示词与全局风格，只重新生成一个镜头的「尾帧关键帧生图提示词」（本镜动作终点静止画面）。\n' +
         'JSON 结构：{"lastPrompt":"完整尾帧生图提示词"}\n' +
-        '要求：lastPrompt 写本镜终点静止状态（人物最终位置/姿态/目光、双手与道具新落点、表情结果），与现有首帧同一空间结构、角色造型与画幅、构图轴线可连续过渡；只输出 lastPrompt 字段。';
+        '要求：lastPrompt 写本镜终点静止状态（人物最终位置/姿态/目光、双手与道具新落点、表情结果），与现有首帧同一空间结构、同一组角色与画幅、构图轴线可连续过渡；只输出 lastPrompt 字段。' + CHAR_REF_ONLY_RULE + '。';
       const userLast = '全局风格：' + String(d.globalStyle || '') + '；画幅：' + String(d.aspect || '') +
-        '\n角色参考：' + JSON.stringify(d.charPrompts || []) +
-        '\n该镜现有首帧提示词（尾帧必须与它衔接，不要改动首帧本身）：\n' + String(kfRow.prompt || '') +
+        '\n' + formatCharRosterForPrompt(d) +
+        '\n该镜现有首帧提示词（尾帧动作与构图与它衔接，但不要照抄其中角色名字或外貌词，角色一律写【角色A】代号）：\n' + String(kfRow.prompt || '') +
         '\n已定稿分镜脚本：\n' + JSON.stringify(d.shots || d.storyboardShots || []) +
         '\n\n本次单项重生成目标：镜头 label="' + label + '" 的尾帧关键帧提示词 lastPrompt。该镜脚本行：' + JSON.stringify(targetRow);
       return withMeta({ system: sysLast + pack.text, user: userLast, maxTokens: 8192 });
@@ -818,9 +809,9 @@ function buildSingleLlmPrompt(stage, d) {
     const sys = common +
       '任务：根据已定稿脚本、角色提示词与全局风格，只生成一个镜头的「关键帧首帧生图提示词」及配套「尾帧提示词」（首尾成对）。\n' +
       'JSON 结构：{"prompt":"完整首帧生图提示词","lastPrompt":"完整尾帧生图提示词"}\n' +
-      '要求：prompt 只投影首帧起点静止画面（构图、机位景别、角色造型锚点、姿态与空间位置、光影与画风，删掉终点才有的状态），可直接生图不写“同上”；lastPrompt 只投影同一空间与造型下本镜终点的静止画面。';
+      '要求：prompt 只投影首帧起点静止画面（构图、机位景别、出场角色身份、姿态与空间位置、光影与画风，删掉终点才有的状态），可直接生图不写“同上”；lastPrompt 只投影同一空间与同一组角色下本镜终点的静止画面。' + CHAR_REF_ONLY_RULE + '（生图时角色外貌由随附的角色参考图提供）。';
     const user = '全局风格：' + String(d.globalStyle || '') + '；画幅：' + String(d.aspect || '') +
-      '\n角色参考：' + JSON.stringify(d.charPrompts || []) +
+      '\n' + formatCharRosterForPrompt(d) +
       '\n已定稿分镜脚本：\n' + JSON.stringify(d.shots || d.storyboardShots || []) +
       '\n\n本次单项重生成目标：镜头 label="' + label + '" 的首帧关键帧提示词及配套尾帧 lastPrompt。该镜脚本行：' + JSON.stringify(targetRow);
     return withMeta({ system: sys + pack.text, user, maxTokens: 8192 });
@@ -830,8 +821,9 @@ function buildSingleLlmPrompt(stage, d) {
     const sys = common +
       '任务：根据已定稿脚本、关键帧提示词与该镜槽位参考图实况，只生成一个镜头可直接去即梦/Seedance 的「视频生成提示词 / 视频描述」。\n' +
       'JSON 结构：{"prompt":"完整分镜视频提示词"}\n' +
-      '要求：严格按该镜参考图实况在规则包的情况 A/B/C/D 中选一种写法，写清有序动作变化与可验证落点、一个主导运镜、该镜同期声（对白逐字只出现一次）及对应锚点句；不写画幅/时长设置参数/分辨率/数字时间戳，不堆画质词。';
+      '要求：严格按该镜参考图实况在规则包的情况 A/B/C/D 中选一种写法，写清有序动作变化与可验证落点、一个主导运镜、该镜同期声（对白逐字只出现一次）及对应锚点句；不写画幅/时长设置参数/分辨率/数字时间戳，不堆画质词。' + CHAR_REF_ONLY_RULE + '。上游脚本/关键帧文本里的角色本名外号或外貌词不要照抄，统一改成【角色A】代号。';
     const user = '全局风格：' + String(d.globalStyle || '') + '；画幅：' + String(d.aspect || '') +
+      '\n' + formatCharRosterForPrompt(d) +
       '\n已定稿脚本：\n' + JSON.stringify(d.shots || []) +
       '\n已定稿关键帧提示词：\n' + JSON.stringify(d.keyframes || []) +
       '\n\n' + formatShotRefsForPrompt(d.shotRefs, label) +
@@ -853,8 +845,8 @@ function buildSingleLlmPrompt(stage, d) {
   const cueRow = (d.shots || []).find(function (r) { return labelKey(r.label) === label; }) || {};
   const sys = common +
     '任务：综合剧本与脚本，按内置声音提示词规则只重新生成某一个镜头可直接复制去 AI 音效工具的音效提示词（不改其他镜头）。\n' +
-    'JSON 结构：{"sfx":"可直接复制的该镜音效生成提示词（持续环境底声+关键动作音效：空间+声源动作+材质+远近强弱+触发时机）"}\n' +
-    '要求：同场环境底声与相邻镜延续一致，写具体声源与触发时机，不写抽象情绪词，不塞非画内 BGM。';
+    'JSON 结构：{"sfx":"该镜关键声音提示词（只写1个核心声音，15-40字一句话）"}\n' +
+    '要求：只保留该镜 1 个最关键的声音（优先关键动作音效，无突出动作声才写环境底声），15-40 字一句话；同场非首镜不重复写环境底声；不堆砌次要拟音，不复述对白台词，不写“约X秒”“底声不压人声”等附加说明，不写抽象情绪词，不塞非画内 BGM。';
   const user = '剧本：\n' + String(d.scriptText || '').slice(0, 5000) +
     '\n\n分镜脚本（含音乐与音效列）：\n' + JSON.stringify(d.shots || []) +
     '\n\n当前整体背景音乐建议（配合参考，不要改动）：\n' + String(d.bgm || '') +
@@ -862,9 +854,10 @@ function buildSingleLlmPrompt(stage, d) {
   return withMeta({ system: sys + pack.text, user, maxTokens: 8192 });
 }
 
-export function normalizeSingleStageResult(stage, obj, target) {
+export function normalizeSingleStageResult(stage, obj, target, data) {
   const t = target || {};
   const kind = String(t.kind || '');
+  const roster = buildCharRoster(data);
   if (!obj || typeof obj !== 'object' || SINGLE_KIND_STAGE[kind] !== stage) throw new Error('单条重生成结果与目标类型不匹配');
   if (kind === 'char') {
     const src = (obj.item && typeof obj.item === 'object') ? obj.item : obj;
@@ -873,34 +866,34 @@ export function normalizeSingleStageResult(stage, obj, target) {
     return { item: { key: String(t.key), name: String(src.name || t.name || ('角色' + t.key)).trim() || String(t.key), prompt } };
   }
   if (kind === 'charGlobal') {
-    const globalStyle = String(obj.globalStyle || '').trim();
+    const globalStyle = cleanGlobalStyleAspect(obj.globalStyle);
     if (globalStyle.length < 4) throw new Error('全局风格内容为空或过短');
     return { globalStyle };
   }
   if (kind === 'storyboard') {
     const src = (obj.shot && typeof obj.shot === 'object') ? obj.shot : obj;
-    const combined = ensureCombined(src);
+    const combined = enforceCharTags(ensureCombined(src), roster);
     if (combined.length <= 4) throw new Error('分镜综合提示词为空');
     const dur = String(src.dur || '5').replace(/秒/g, '').trim() || '5';
-    const sound = String(src.sound || src.sfx || '').trim();
+    const sound = enforceCharTags(String(src.sound || src.sfx || '').trim(), roster);
     return { shot: { label: String(t.label), dur, combined, sound } };
   }
       if (kind === 'keyframe') {
     const src = (obj.item && typeof obj.item === 'object') ? obj.item : obj;
-    const prompt = String(src.prompt || '').trim();
+    const prompt = enforceCharTags(String(src.prompt || '').trim(), roster);
     if (!prompt) throw new Error('首帧提示词文本为空');
-    const lastPrompt = String(src.lastPrompt || '').trim();
+    const lastPrompt = enforceCharTags(String(src.lastPrompt || '').trim(), roster);
     return { item: { label: String(t.label), prompt, lastPrompt } };
   }
   if (kind === 'keyframeLast') {
     const src = (obj.item && typeof obj.item === 'object') ? obj.item : obj;
-    const lastPrompt = String(src.lastPrompt || src.prompt || '').trim();
+    const lastPrompt = enforceCharTags(String(src.lastPrompt || src.prompt || '').trim(), roster);
     if (!lastPrompt) throw new Error('尾帧提示词文本为空');
     return { item: { label: String(t.label), lastPrompt } };
   }
   if (kind === 'shot') {
     const src = (obj.item && typeof obj.item === 'object') ? obj.item : obj;
-    const prompt = String(src.prompt || '').trim();
+    const prompt = enforceCharTags(String(src.prompt || '').trim(), roster);
     if (!prompt) throw new Error('提示词文本为空');
     return { item: { label: String(t.label), prompt } };
   }
@@ -952,8 +945,21 @@ function ensureCombined(s) {
   return '景别与运镜：' + a + '\n画面与角色动作：' + b + '\n转场：' + c;
 }
 
+export function cleanGlobalStyleAspect(text) {
+  return String(text || '')
+    .replace(/[（(][^（）()]*\d{3,4}\s*[×xX]\s*\d{3,4}[^（）()]*[）)]/g, '')
+    .replace(/\d{3,4}\s*[×xX]\s*\d{3,4}\s*(?:像素|px)?/gi, '')
+    .replace(/(?:竖屏|横屏)?(?:竖画幅|横画幅)/g, '画幅')
+    .replace(/[（(]\s*[）)]/g, '')
+    .replace(/竖屏|横屏/g, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\s+([，。；、])/g, '$1')
+    .trim();
+}
+
 export function normalizeStageResult(stage, obj, data) {
   if (!obj || typeof obj !== 'object') throw new Error('返回结果不是 JSON 对象');
+  const roster = buildCharRoster(data);
   if (stage === 'script') {
     if (typeof obj.scriptText !== 'string' || obj.scriptText.trim().length < 10) throw new Error('scriptText 为空或过短');
     return {
@@ -975,24 +981,24 @@ export function normalizeStageResult(stage, obj, data) {
     return { globalStyle: String(obj.globalStyle || '').trim(), aspect: String(obj.aspect || '16:9').trim(), items };
   }
   if (stage === 'storyboard') {
-    const globalStyle = String(obj.globalStyle || '').trim();
+    const globalStyle = cleanGlobalStyleAspect(obj.globalStyle);
     if (globalStyle.length < 4) throw new Error('全局风格与画幅定调 globalStyle 为空或过短');
     if (!Array.isArray(obj.shots) || !obj.shots.length) throw new Error('分镜 shots 为空');
     const shots = obj.shots.map((s, i) => ({
-      label: labelKey(s.label || s.num || (i + 1)) || String(i + 1),
-      dur: String(s.dur || '5').replace(/秒/g, '').trim() || '5',
-      combined: ensureCombined(s),
-      sound: String(s.sound || s.sfx || '').trim()
+      label: String(i + 1),
+      dur: normalizeShotDur(s.dur),
+      combined: enforceCharTags(ensureCombined(s), roster),
+      sound: enforceCharTags(String(s.sound || s.sfx || '').trim(), roster)
     })).filter((s) => s.combined.length > 4);
     if (!shots.length) throw new Error('分镜综合提示词为空');
-    return { globalStyle, aspect: String(obj.aspect || '').trim() || '16:9', shots: data ? fitStoryboardShotsToPlan(shots, data.duration) : shots };
+    return { globalStyle, aspect: String(obj.aspect || '').trim() || '16:9', shots };
   }
   if (stage === 'keyframe') {
     if (!Array.isArray(obj.items) || !obj.items.length) throw new Error('关键帧提示词 items 为空');
     const items = obj.items.map((it, i) => ({
       label: labelKey(it.label || it.num || (i + 1)) || String(i + 1),
-      prompt: String(it.prompt || '').trim(),
-      lastPrompt: String(it.lastPrompt || '').trim()
+      prompt: enforceCharTags(String(it.prompt || '').trim(), roster),
+      lastPrompt: enforceCharTags(String(it.lastPrompt || '').trim(), roster)
     })).filter((it) => it.prompt);
     if (!items.length) throw new Error('关键帧提示词文本为空');
     return { items };
@@ -1001,7 +1007,7 @@ export function normalizeStageResult(stage, obj, data) {
     if (!Array.isArray(obj.items) || !obj.items.length) throw new Error('提示词 items 为空');
     const items = obj.items.map((it, i) => ({
       label: labelKey(it.label || it.num || (i + 1)) || String(i + 1),
-      prompt: String(it.prompt || '').trim()
+      prompt: enforceCharTags(String(it.prompt || '').trim(), roster)
     })).filter((it) => it.prompt);
     if (!items.length) throw new Error('提示词文本为空');
     return { items };
@@ -1107,13 +1113,7 @@ export async function runFlow7Generate(opts) {
         if (finish && finish.kind === 'max-tokens') parseErr.truncated = true;
         throw parseErr;
       }
-      if (!target && stage === 'storyboard' && attempt === 0 && Array.isArray(obj.shots)) {
-        const expectedCount = flow7PlannedShotCount(data && data.duration);
-        if (obj.shots.length !== expectedCount) {
-          throw new Error('分镜数量必须为 ' + expectedCount + ' 个（目标总时长 ' + flow7TargetDuration(data) + ' 秒，按每镜约 5 秒推算），上次输出了 ' + obj.shots.length + ' 个');
-        }
-      }
-      const result = target ? normalizeSingleStageResult(stage, obj, target) : normalizeStageResult(stage, obj, target ? undefined : data);
+      const result = target ? normalizeSingleStageResult(stage, obj, target, data) : normalizeStageResult(stage, obj, data);
       return { result, model: { provider: selection.provider, model: selection.model }, usage, promptMeta, truncated: !!(finish && finish.kind === 'max-tokens') };
     } catch (err) {
       lastErr = err;

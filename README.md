@@ -63,6 +63,8 @@
 
 - **项目内**：固定 Markdown 文件是可读的文本落盘副本；素材以不覆盖的方式存入对应模块目录，槽位和当前选用的版本记录在项目根目录的 `.video-workbench-media.json`。把整个项目文件夹复制到别处即可保留其中的文本、媒体与绑定清单；插件管理的草稿和定稿状态见下条。
 - **插件状态**：草稿、定稿状态、上游版本号、逐镜定稿、皮肤偏好与模型选择保存在 `state.json`。若设置了 `$DSH_PROFILE_DIR`，路径为 `$DSH_PROFILE_DIR/video-workbench/state.json`；否则以 `$DSH_HOME`（未设置则为用户主目录）为基目录，路径为 `<基目录>/.dsh/video-workbench/state.json`，默认即 `~/.dsh/video-workbench/state.json`。最近打开的目录保存在同目录的 `folders.json`。
+- **损坏恢复**：`state.json` 与 `.video-workbench-media.json` 在每次有效写入前保留 `.bak` 备份。主文件损坏时优先从 `.bak` 恢复，原损坏文件另存为 `.corrupt-*.json` 供排查；若没有可用备份，插件返回明确错误、保留原文件并暂停界面自动保存，不会按空状态覆盖。用户也可在错误提示中点击「重置损坏状态」并确认：损坏原件仍保留副本，当前状态与旧备份会被清除。
+- **并发保存合并**：看板按上次同步快照只提交本次改动的字段，服务端合并后再落盘，避免多开标签页时旧快照覆盖皮肤或其他独立修改；同一字段被两边同时修改时后保存者生效，数组按整体字段处理。皮肤带更新时间戳，旧请求不能回写更新的皮肤选择。
 - **本地优先**：项目文件的读取、写入和预览都在本机完成，不需要额外服务、账号或数据库，也不做云同步。只有文本生成会调用 DSH 当前配置的模型服务，密钥由 DSH 管理，插件不自带模型 API Key。
 - **不会动用户原有素材**：插件只新增副本、写绑定清单，并管理自己创建的暂存与导入副本；卸载插件不会删除 DSH profile 里的状态，也不会删除已写入项目目录的固定 Markdown 文件。
 
@@ -84,11 +86,12 @@
 │   ├── lib/
 │   │   ├── host.js               Host 路由、状态、文件夹选择与只读媒体流
 │   │   ├── flow7.js              七模块流程、模型调用、Markdown 读写
+│   │   ├── flow7-config.js       七阶段定义、目录、文件名与上下游唯一配置源
 │   │   ├── folder-scan.js        项目目录扫描与旧结构兼容
 │   │   ├── media-import.js       媒体导入、去重、版本与绑定清单
 │   │   ├── prompt-packs.js       按环节加载和组装提示词规则包
-│   │   └── client.js             前端构建产物（由构建脚本生成）
-│   ├── src/                      前端源码、模板与七模块样式
+│   │   └── client.js             前端构建产物（由构建脚本生成，不要手改）
+│   ├── src/                      正式前端源码（runtime-core、flow7/01–08 分片）、模板与样式
 │   ├── prompt-packs/             六份生成规则及其来源、许可说明
 │   ├── assets/                   内置样片素材与手帐字体
 │   ├── test/                     Playwright 端到端测试与样式回归
@@ -96,7 +99,7 @@
 │   ├── cordis.patch.yml          DSH Host 插件注册
 │   └── package.json              插件清单与版本约束
 ├── workbench-prototype.html      可独立打开的纯前端交互原型
-├── prototype.css / prototype.js  原型样式与运行逻辑
+├── prototype.css / prototype.js  原型样式与运行逻辑（仅设计演示，不参与插件构建）
 ├── workbench-handmade-board.html 手作手帐风格选型稿
 ├── workbench-dark-studio.html    暗场剪辑台风格选型稿
 ├── PRODUCT.md                    原型的产品事实与范围
@@ -112,26 +115,45 @@
 
 ## 开发与验证
 
-前端产物 [plugin/lib/client.js](plugin/lib/client.js) 由构建脚本根据根目录原型运行时和 [plugin/src](plugin/src) 生成，不要直接手改。修改后先构建并检查语法：
+需要 Node.js 22。`plugin/package.json` 提供标准脚本，`plugin/package-lock.json` 锁定测试依赖；Playwright 与 Chromium 不写死本机路径。
+
+首次安装（PowerShell）：
 
 ```powershell
-node plugin/scripts/build.mjs
-node --check plugin/lib/client.js
-node --check plugin/lib/host.js
-node --check plugin/lib/flow7.js
+cd plugin
+npm ci
+npx playwright install chromium
 ```
 
-运行回归测试：
+常用命令（在 `plugin` 目录执行）：
 
-```powershell
-node plugin/test/run-ui-test.mjs
-node plugin/test/run-style-audit.mjs
-node plugin/test/run-duration-test.mjs
-```
+| 命令 | 内容 |
+|---|---|
+| `npm run build` | 组合 `plugin/src` 正式源码与 `flow7-config.js`，生成 `plugin/lib/client.js` |
+| `npm run check:build` | 校验已提交的 `client.js` 与当前正式源码重新组合的结果一致 |
+| `npm run check:syntax` | 对 `lib`、`scripts`、`src`、`test` 下全部 JS/MJS 做语法检查 |
+| `npm run test:unit` | Node 原生快速单元测试，覆盖 Markdown、模型归一化、路径校验、命名、清单迁移与构建契约 |
+| `npm run test:e2e` | 主流程、时长、空状态迁移、状态恢复、并发合并五套浏览器测试 |
+| `npm run test:style` | 三款皮肤、多宽度的响应式布局审计 |
+| `npm test` | 单元测试 + 全部浏览器与样式回归 |
+| `npm run verify` | 构建 + 产物一致性 + 全量语法检查 + 完整 `npm test` |
 
-- 构建需要 Node.js；插件本身没有额外的 npm 运行时依赖。
-- 端到端测试启动本地 HTTP 服务，复用真实 Host 处理逻辑，只把 `ctx.llm.stream` 替换为确定性的 mock；样式回归还覆盖三款皮肤、七个模块及多种宽度的布局溢出检查。测试截图与结果输出到被忽略的 `.impeccable/review/`。
-- **当前测试脚本包含本机环境假设**：Playwright 与 Chromium 使用写死的 Windows 路径，端到端夹具还引用固定位置的本地样片目录。换一台机器运行前，需要先调整 [run-ui-test.mjs](plugin/test/run-ui-test.mjs) 和 [run-style-audit.mjs](plugin/test/run-style-audit.mjs) 中的这些路径。
+- 七阶段的 key、目录名、固定文件名、图标与上下游关系只在 `plugin/lib/flow7-config.js` 维护：Host 直接导入，构建时注入前端 `FLOW7_SHARED_CONFIG` 后派生各映射。
+- `plugin/lib/client.js` 是生成产物（`.gitattributes` 标记 `linguist-generated`），评审代码请看 `plugin/src/`；修改前端或阶段配置后先运行 `npm run build` 再提交产物。
+
+- 插件没有额外的 npm 运行时依赖；`playwright` 仅为 `devDependencies`。如需复用外部浏览器，仍可设置 `CHROMIUM_EXECUTABLE_PATH`；如需复用外部 Playwright 包，可设置 `PLAYWRIGHT_PACKAGE_DIR`。
+- 端到端测试启动本地 HTTP 服务，复用真实 Host 处理逻辑，只把 `ctx.llm.stream` 替换为确定性的 mock；测试使用临时自生成夹具，不读写用户私人项目。截图与结果写入被忽略的 `.impeccable/review/`。
+- CI 配置位于 [.github/workflows/ci.yml](.github/workflows/ci.yml)：Windows + Node 22 上执行 `npm ci`、浏览器安装、构建、语法检查、单元测试、浏览器测试、样式审计，并检查重建后的 `client.js` 与已提交产物一致。
+- Gitee Go 旧版 `build@nodejs` 模板最高仅 Node 15，不适用本项目的 Node 22 测试；在 Gitee Go 中使用 CI 时需选用带 Node 22 的执行环境，再进入 `plugin` 执行 `npm run verify`。
+
+### 可选本机路径配置
+
+生产代码默认不扫描任何个人目录，也不假定存在样片原片：
+
+- `DSH_VIDEO_WORKBENCH_SCAN_DIRS`：默认候选扫描根目录，多个目录按系统路径分隔符分隔（Windows 用 `;`，macOS/Linux 用 `:`），不存在的目录自动忽略。已在文件夹管理里保存的扫描根目录仍优先。
+- `DSH_VIDEO_WORKBENCH_ORIGINAL_DIRS`：可选演示原片目录 JSON 映射，例如 `{"xmas":"/path/to/project"}`。未配置或目录不存在时接口正常返回 404，前端继续使用内置预览视频。
+
+修改这两个环境变量后重启 DSH 生效。
 - 部署更新后，纯前端 bundle 改动通常刷新工作台或按 `Ctrl+R` 即可；[host.js](plugin/lib/host.js)、[flow7.js](plugin/lib/flow7.js) 或 `prompt-packs/` 规则包改动后，需要**完全退出并重新打开 DSH** 才能加载新 Host 代码与规则缓存。
 
 ## 范围与当前边界

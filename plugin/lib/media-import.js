@@ -102,7 +102,7 @@ export function targetSelectionKey(t) {
   return t.targetType + ':' + t.targetKey + ':' + t.slot;
 }
 
-function baseStemForTarget(t) {
+export function baseStemForTarget(t) {
   if (t.targetType === 'char') return '角色' + safeFilePart(t.targetKey) + (t.slot === 'ref' ? '-参考' : '');
   if (t.targetType === 'keyframe') return '镜头' + t.targetKey + (t.slot === 'first' ? '-首帧' : t.slot === 'last' ? '-尾帧' : '-参考');
   if (t.targetType === 'shot') return '镜头' + t.targetKey;
@@ -166,7 +166,7 @@ function cleanTargetRef(v) {
   return { targetType: t.targetType, targetKey: t.targetKey, slot: t.slot };
 }
 
-function cleanManifest(raw) {
+export function cleanManifest(raw) {
   const out = emptyManifest();
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
   if (Array.isArray(raw.items)) {
@@ -213,19 +213,50 @@ function cleanManifest(raw) {
   return out;
 }
 
-export function readMediaManifest(rootReal) {
+function readManifestJsonObject(file) {
   try {
-    const file = manifestFileAbs(rootReal);
-    if (!fs.existsSync(file)) return emptyManifest();
-    return cleanManifest(JSON.parse(fs.readFileSync(file, 'utf8')));
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+  } catch { /* handled by caller */ }
+  throw Object.assign(new Error('媒体绑定清单已损坏'), { code: 'MEDIA_MANIFEST_CORRUPT' });
+}
+
+export function readMediaManifest(rootReal, opts = {}) {
+  const file = manifestFileAbs(rootReal);
+  if (!fs.existsSync(file)) return emptyManifest();
+  try {
+    return cleanManifest(readManifestJsonObject(file));
   } catch {
-    return emptyManifest();
+    let backup = null;
+    try { backup = readManifestJsonObject(file + '.bak'); } catch {
+      if (opts.allowCorrupt) return emptyManifest();
+      throw Object.assign(new Error('媒体绑定清单已损坏且没有可用备份，原文件已保留，拒绝按空清单继续：' + file), { status: 500, code: 'MEDIA_MANIFEST_CORRUPT' });
+    }
+    if (opts.recover === false) return cleanManifest(backup);
+    try {
+      fs.copyFileSync(file, file + '.corrupt-' + Date.now() + '-' + randomUUID().slice(0, 8) + '.json');
+      writeMediaManifest(rootReal, backup, false);
+      return cleanManifest(backup);
+    } catch (err) {
+      throw Object.assign(new Error('媒体绑定清单恢复失败：' + (err && err.message ? err.message : String(err))), { status: 500, code: 'MEDIA_MANIFEST_RECOVERY_FAILED' });
+    }
   }
 }
 
-function writeMediaManifest(rootReal, manifest) {
+function writeMediaManifest(rootReal, manifest, makeBackup = true) {
   const clean = cleanManifest(manifest);
   const file = manifestFileAbs(rootReal);
+  let backupTmp = '';
+  if (makeBackup && fs.existsSync(file)) {
+    try {
+      readManifestJsonObject(file);
+      backupTmp = file + '.bak.' + process.pid + '.tmp';
+      fs.copyFileSync(file, backupTmp);
+      fs.renameSync(backupTmp, file + '.bak');
+    } catch {
+      try { if (backupTmp && fs.existsSync(backupTmp)) fs.unlinkSync(backupTmp); } catch { /* ignore */ }
+    }
+  }
   const tmp = file + '.' + process.pid + '.' + randomUUID().slice(0, 8) + '.tmp';
   try {
     fs.writeFileSync(tmp, JSON.stringify(clean, null, 2) + '\n', 'utf8');
@@ -673,6 +704,7 @@ export async function stageAndCommitInboxUpload(opts) {
   const staged = await stageStreamToTemp(opts.stream, dirAbs, opts.maxBytes || MAX_MEDIA_UPLOAD_BYTES, 'vw-inbox');
   return withMediaLock(rootReal, async () => {
     try {
+      readMediaManifest(rootReal);
       // Deduplicate identical bytes already staged in inbox (hash only same-size files).
       for (const ef of listInboxFiles(rootReal)) {
         if (ef.size !== staged.size) continue;
