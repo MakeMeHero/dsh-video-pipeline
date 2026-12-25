@@ -535,7 +535,7 @@ export function scanFlow7Disk(rootInput, opts = {}) {
     },
     text,
     media: listFlow7Media(rootReal),
-    mediaBindings: readMediaManifest(rootReal),
+    mediaBindings: readMediaManifest(rootReal, { recover: false, allowCorrupt: true }),
     inboxFiles: listInboxFiles(rootReal)
   };
 }

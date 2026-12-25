@@ -5863,6 +5863,7 @@ root.addEventListener('click', function (e) {
   if (Number.isFinite(initial.selectedShotIdx)) state.selectedShotIdx = initial.selectedShotIdx;
   if (initial.scriptColsOverride) state.scriptColsOverride = initial.scriptColsOverride;
   if (initial.skin && SKINS.some(function (sk) { return sk.id === initial.skin; })) state.skin = initial.skin;
+  state.skinUpdatedAt = Number(initial.skinUpdatedAt) || 0;
   let saveErrorNotified = false;
   bridge.onSaveError = function (info) {
     if (saveErrorNotified || root.__vsDestroyed) return;
@@ -5884,6 +5885,7 @@ root.addEventListener('click', function (e) {
     return {
       version: 1,
       skin: state.skin || 'paper',
+      skinUpdatedAt: state.skinUpdatedAt || 0,
       projectId: state.projectId,
       lastLocalProjectId: (function () {
         const pick = function (id) { return vsIsLocalProject(id) && !vsIsWorkspaceContainer(id) ? id : ''; };
@@ -5898,9 +5900,10 @@ root.addEventListener('click', function (e) {
     };
   }
 
-  function setSkin(skin) {
+  function setSkin(skin, skinUpdatedAt) {
     if (!SKINS.some(function (sk) { return sk.id === skin; })) return false;
     state.skin = skin;
+    state.skinUpdatedAt = Number(skinUpdatedAt) || Date.now();
     root.setAttribute('data-skin', skin);
     renderAll();
     return true;
@@ -5947,14 +5950,28 @@ function WorkbenchPage() {
     }
     shadow.innerHTML = '<style>' + __VS_CSS__ + '</style><div class="vs-root" data-skin="paper" data-theme="light">' + __VS_SHELL__ + '</div>';
     const root = shadow.querySelector('.vs-root');
+    let stateWriteBlocked = false;
+    let syncedState = null;
+    let saveChain = Promise.resolve();
+    const cloneState = function (value) { return JSON.parse(JSON.stringify(value || {})); };
     const saveNow = function () {
-      if (!runtime || disposed) return;
-      try {
-        const body = JSON.stringify(runtime.exportSnapshot());
-        fetch('/video-workbench/api/state', { method: 'POST', headers: { 'content-type': 'application/json' }, body: body })
-          .then(function (r) { if (!r.ok && !disposed && runtime && typeof bridge.onSaveError === 'function') bridge.onSaveError(r.status); })
+      if (!runtime || disposed || stateWriteBlocked) return;
+      saveChain = saveChain.catch(function () {}).then(function () {
+        if (!runtime || disposed || stateWriteBlocked) return;
+        const snapshot = runtime.exportSnapshot();
+        snapshot._baseState = cloneState(syncedState);
+        return fetch('/video-workbench/api/state', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(snapshot) })
+          .then(function (r) {
+            return r.json().catch(function () { return null; }).then(function (j) {
+              if (!r.ok || !j || !j.ok) throw new Error('HTTP ' + r.status);
+              if (j.state && typeof j.state === 'object') {
+                syncedState = cloneState(j.state);
+                if (runtime && j.state.skin && runtime.getState().skin !== j.state.skin && typeof runtime.setSkin === 'function') runtime.setSkin(j.state.skin, j.state.skinUpdatedAt);
+              }
+            });
+          })
           .catch(function (err) { if (!disposed && runtime && typeof bridge.onSaveError === 'function') bridge.onSaveError((err && err.message) || 'network'); });
-      } catch (e) {}
+      });
     };
     const bridge = {
       onChange: function () {
@@ -5963,30 +5980,80 @@ function WorkbenchPage() {
       }
     };
     const onSkinEvent = function (ev) {
-      if (!disposed && runtime && ev && ev.detail && ev.detail.skin) runtime.setSkin(ev.detail.skin);
+      if (!disposed && runtime && ev && ev.detail && ev.detail.skin) runtime.setSkin(ev.detail.skin, ev.detail.skinUpdatedAt);
     };
     window.addEventListener('dsh-video-workbench:skin', onSkinEvent);
     fetch('/video-workbench/api/state', { headers: { accept: 'application/json' }, cache: 'no-store' })
-      .then(function (res) { return res.ok ? res.json() : null; })
-      .catch(function () { return null; })
-      .then(function (payload) {
+      .then(function (res) {
+        return res.text().then(function (text) {
+          let body = null;
+          try { body = text ? JSON.parse(text) : null; } catch (e) {}
+          return { status: res.status, body: body };
+        });
+      })
+      .catch(function (err) { return { status: 0, body: null, error: (err && err.message) || '网络连接失败' }; })
+      .then(function (info) {
         if (disposed) return;
+        const payload = info.body;
         const saved = payload && payload.ok && payload.state && typeof payload.state === 'object' ? payload.state : {};
+        if (!payload || !payload.ok) stateWriteBlocked = true;
+        syncedState = cloneState(saved);
         runtime = bootWorkbench(root, bridge, saved);
         root.setAttribute('data-skin', runtime.getState().skin || 'paper');
+        root.setAttribute('data-state-write-blocked', stateWriteBlocked ? '1' : '0');
+        if (payload && payload.recovered || stateWriteBlocked) {
+          const notice = document.createElement('div');
+          notice.className = stateWriteBlocked ? 'f7-errorbar' : 'f7-new-ver-note';
+          notice.setAttribute('role', stateWriteBlocked ? 'alert' : 'status');
+          const detail = payload && payload.error ? payload.error : (info.error || ('HTTP ' + info.status));
+          notice.textContent = stateWriteBlocked
+            ? ('状态读取失败：' + detail + '。已暂停自动保存，原文件不会被覆盖。')
+            : '检测到原状态文件损坏，已从最近的备份恢复。';
+          if (stateWriteBlocked) {
+            const retryBtn = document.createElement('button');
+            retryBtn.type = 'button';
+            retryBtn.className = 'btn btn-sm';
+            retryBtn.textContent = '重新加载';
+            retryBtn.addEventListener('click', function () { window.location.reload(); });
+            notice.appendChild(document.createTextNode(' '));
+            notice.appendChild(retryBtn);
+          }
+          if (stateWriteBlocked && payload && payload.code === 'STATE_CORRUPT') {
+            const resetBtn = document.createElement('button');
+            resetBtn.type = 'button';
+            resetBtn.className = 'btn btn-sm';
+            resetBtn.setAttribute('data-state-reset', '1');
+            resetBtn.textContent = '重置损坏状态';
+            resetBtn.addEventListener('click', function () {
+              if (!window.confirm('将把损坏原件另存为 .corrupt 副本并清除当前状态与备份，确定继续？')) return;
+              resetBtn.disabled = true;
+              fetch('/video-workbench/api/reset', { method: 'POST' })
+                .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+                .then(function () { window.location.reload(); })
+                .catch(function (err) { resetBtn.disabled = false; window.alert('状态重置失败：' + (err && err.message || err)); });
+            });
+            notice.appendChild(document.createTextNode(' '));
+            notice.appendChild(resetBtn);
+          }
+          root.insertBefore(notice, root.firstChild);
+        }
       });
     return function () {
       disposed = true;
       window.removeEventListener('dsh-video-workbench:skin', onSkinEvent);
       if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
       if (runtime) {
-        try {
-          const body = JSON.stringify(runtime.exportSnapshot());
-          // Chromium caps keepalive bodies at 64 KiB — only use keepalive when it fits.
-          const opts = { method: 'POST', headers: { 'content-type': 'application/json' }, body: body };
-          if (body.length < 60000) opts.keepalive = true;
-          fetch('/video-workbench/api/state', opts).catch(function () {});
-        } catch (e) {}
+        if (!stateWriteBlocked) {
+          try {
+            const snapshot = runtime.exportSnapshot();
+            snapshot._baseState = cloneState(syncedState);
+            const body = JSON.stringify(snapshot);
+            // Chromium caps keepalive bodies at 64 KiB — only use keepalive when it fits.
+            const opts = { method: 'POST', headers: { 'content-type': 'application/json' }, body: body };
+            if (body.length < 60000) opts.keepalive = true;
+            fetch('/video-workbench/api/state', opts).catch(function () {});
+          } catch (e) {}
+        }
         try { runtime.destroy(); } catch (e) {}
         runtime = null;
       }
@@ -6213,19 +6280,25 @@ function BundleSkinSettings() {
       if (busy || !metaOf(next) || next === skin) return;
       focusAfterPaint = next;
       busy = true; msg = '保存中…'; msgKind = ''; paint();
+      let skinUpdatedAt = 0;
       fetch('/video-workbench/api/state', { cache: 'no-store' })
         .then(function (r) { return r.ok ? r.json() : { ok: false }; })
         .then(function (j) {
           const saved = j && j.ok && j.state && typeof j.state === 'object' ? j.state : {};
+          const baseSaved = JSON.parse(JSON.stringify(saved));
           saved.skin = next;
+          saved.skinUpdatedAt = Date.now();
+          skinUpdatedAt = saved.skinUpdatedAt;
+          saved._baseState = baseSaved;
           return fetch('/video-workbench/api/state', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(saved) })
             .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
         })
-        .then(function () {
+        .then(function (savedResult) {
           if (disposed) return;
+          if (savedResult && savedResult.state && savedResult.state.skinUpdatedAt) skinUpdatedAt = savedResult.state.skinUpdatedAt;
           skin = next; busy = false; msg = '已切换到「' + metaOf(next).name + '」，立即生效。'; msgKind = 'ok';
           focusAfterPaint = next; paint();
-          try { window.dispatchEvent(new CustomEvent('dsh-video-workbench:skin', { detail: { skin: next } })); } catch (e) {}
+          try { window.dispatchEvent(new CustomEvent('dsh-video-workbench:skin', { detail: { skin: next, skinUpdatedAt: skinUpdatedAt } })); } catch (e) {}
         })
         .catch(function (err) {
           if (disposed) return;

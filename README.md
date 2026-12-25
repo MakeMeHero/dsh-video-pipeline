@@ -63,6 +63,8 @@
 
 - **项目内**：固定 Markdown 文件是可读的文本落盘副本；素材以不覆盖的方式存入对应模块目录，槽位和当前选用的版本记录在项目根目录的 `.video-workbench-media.json`。把整个项目文件夹复制到别处即可保留其中的文本、媒体与绑定清单；插件管理的草稿和定稿状态见下条。
 - **插件状态**：草稿、定稿状态、上游版本号、逐镜定稿、皮肤偏好与模型选择保存在 `state.json`。若设置了 `$DSH_PROFILE_DIR`，路径为 `$DSH_PROFILE_DIR/video-workbench/state.json`；否则以 `$DSH_HOME`（未设置则为用户主目录）为基目录，路径为 `<基目录>/.dsh/video-workbench/state.json`，默认即 `~/.dsh/video-workbench/state.json`。最近打开的目录保存在同目录的 `folders.json`。
+- **损坏恢复**：`state.json` 与 `.video-workbench-media.json` 在每次有效写入前保留 `.bak` 备份。主文件损坏时优先从 `.bak` 恢复，原损坏文件另存为 `.corrupt-*.json` 供排查；若没有可用备份，插件返回明确错误、保留原文件并暂停界面自动保存，不会按空状态覆盖。用户也可在错误提示中点击「重置损坏状态」并确认：损坏原件仍保留副本，当前状态与旧备份会被清除。
+- **并发保存合并**：看板按上次同步快照只提交本次改动的字段，服务端合并后再落盘，避免多开标签页时旧快照覆盖皮肤或其他独立修改；同一字段被两边同时修改时后保存者生效，数组按整体字段处理。皮肤带更新时间戳，旧请求不能回写更新的皮肤选择。
 - **本地优先**：项目文件的读取、写入和预览都在本机完成，不需要额外服务、账号或数据库，也不做云同步。只有文本生成会调用 DSH 当前配置的模型服务，密钥由 DSH 管理，插件不自带模型 API Key。
 - **不会动用户原有素材**：插件只新增副本、写绑定清单，并管理自己创建的暂存与导入副本；卸载插件不会删除 DSH profile 里的状态，也不会删除已写入项目目录的固定 Markdown 文件。
 
@@ -127,11 +129,13 @@ node --check plugin/lib/flow7.js
 node plugin/test/run-ui-test.mjs
 node plugin/test/run-style-audit.mjs
 node plugin/test/run-duration-test.mjs
+node plugin/test/run-state-recovery-test.mjs
+node plugin/test/run-state-merge-test.mjs
 ```
 
 - 构建需要 Node.js；插件本身没有额外的 npm 运行时依赖。
-- 端到端测试启动本地 HTTP 服务，复用真实 Host 处理逻辑，只把 `ctx.llm.stream` 替换为确定性的 mock；样式回归还覆盖三款皮肤、七个模块及多种宽度的布局溢出检查。测试截图与结果输出到被忽略的 `.impeccable/review/`。
-- **当前测试脚本包含本机环境假设**：Playwright 与 Chromium 使用写死的 Windows 路径，端到端夹具还引用固定位置的本地样片目录。换一台机器运行前，需要先调整 [run-ui-test.mjs](plugin/test/run-ui-test.mjs) 和 [run-style-audit.mjs](plugin/test/run-style-audit.mjs) 中的这些路径。
+- 端到端测试启动本地 HTTP 服务，复用真实 Host 处理逻辑，只把 `ctx.llm.stream` 替换为确定性的 mock；主套件、状态恢复与并发合并测试使用临时自生成夹具（并发合并测试还覆盖两个真实页面的在途请求换肤竞态），样式回归覆盖三款皮肤、七个模块及多种宽度的布局溢出检查。测试截图与结果输出到被忽略的 `.impeccable/review/`。
+- **当前测试脚本包含本机环境假设**：部分 Playwright 与 Chromium 路径仍是 Windows 本机路径，可通过 `PLAYWRIGHT_PACKAGE_DIR`、`CHROMIUM_EXECUTABLE_PATH` 覆盖；换一台机器运行前需要按环境配置。
 - 部署更新后，纯前端 bundle 改动通常刷新工作台或按 `Ctrl+R` 即可；[host.js](plugin/lib/host.js)、[flow7.js](plugin/lib/flow7.js) 或 `prompt-packs/` 规则包改动后，需要**完全退出并重新打开 DSH** 才能加载新 Host 代码与规则缓存。
 
 ## 范围与当前边界
