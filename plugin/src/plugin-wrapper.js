@@ -454,7 +454,7 @@ function apply(ctx) {
     return ctx.slots.register({ name: 'sidebar.panellist', id: 'video-workbench', order: 24, label: '造梦工厂' }, VideoWorkbenchIcon);
   });
   ctx.slots.inject('plugins.bundle.config', function () {
-    return ctx.slots.register({ name: 'plugins.bundle.config', key: '@makemehero/dsh-video-pipeline' }, BundleSkinSettings);
+    return ctx.slots.register({ name: 'plugins.bundle.config', key: '@makemehero008/dsh-video-pipeline' }, BundleSkinSettings);
   });
 }
 

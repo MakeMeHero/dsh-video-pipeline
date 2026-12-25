@@ -1,4 +1,4 @@
-# @makemehero/dsh-video-pipeline · 造梦工厂
+# @makemehero008/dsh-video-pipeline · 造梦工厂
 
 DSH（DeepSeek Harness）插件：一个 **7 模块 AI 视频制作工作台**——
 **剧本 → 角色 → 脚本 → 关键帧 → 分镜 → 声音 → 成品**。
@@ -11,7 +11,7 @@ DSH（DeepSeek Harness）插件：一个 **7 模块 AI 视频制作工作台**�
 - 只改了前端 bundle（`lib/client.js`）：在 DSH 工作台按 `Ctrl+R` 刷新即可。
 - 改了 `lib/host.js` / `lib/flow7.js`（Host 路由、模型调用）：**需要完全退出并重开 DSH 桌面 App** 才会加载新的 Host 代码。
 
-**皮肤设置的唯一入口：DSH 插件管理 → 造梦工厂 → 设置**（`plugins.bundle.config` 槽位，key 为包名 `@makemehero/dsh-video-pipeline`）。工作台内不展示皮肤设置入口或页面，导航只保留顶部 7 步流线；在插件设置里切换后，返回工作台即应用并自动保存，与看板共用同一份偏好。
+**皮肤设置的唯一入口：DSH 插件管理 → 造梦工厂 → 设置**（`plugins.bundle.config` 槽位，key 为包名 `@makemehero008/dsh-video-pipeline`）。工作台内不展示皮肤设置入口或页面，导航只保留顶部 7 步流线；在插件设置里切换后，返回工作台即应用并自动保存，与看板共用同一份偏好。
 
 **选择本地 AI 视频文件夹**：在工作台左上角项目下拉框旁点击 **「选择文件夹」左段**→ **直接弹出 Windows 系统文件夹选择框**，不再弹中间的「选择 AI 视频文件夹」窗口；选好即扫描打开，取消系统窗口则不改动当前项目。「选择文件夹」为两段式按钮：左段保持原按钮，右侧竖线隔开的 `?` 段在**鼠标悬浮 / 键盘聚焦 / 点击**时显示「文件夹结构说明」卡片（Esc、移出或点外部关闭），说明可选哪一级目录、推荐的 7 个模块目录（`01.剧本` … `07.成品`）加「素材收件箱」暂存目录与兼容的旧目录/散放素材结构。可以选择一个**外层文件夹 A**（里面放多个 AI 视频项目，甚至暂时为空），也可以选择某个具体项目。扫描器自动识别剧本 `.md`（故事正文、分镜表、角色表、画幅与风格词）、`角色资产` 定妆照、`关键帧`（首/尾帧）、`视频素材` 片段、`成片` 原片和音频，并读取 MP4 头计算真实时长与分辨率（自动比对画幅差异）。媒体经 `/video-workbench/folder-media/...` 只读流式提供（支持 `Range` 拖动）。插件管理的固定文本文件名见下表，推荐结构里列出的 `.md` 名称即插件定稿时写入的文件。
 
@@ -123,7 +123,7 @@ DSH（DeepSeek Harness）插件：一个 **7 模块 AI 视频制作工作台**�
 ```
 plugin/
   package.json          DSH bundle manifest（dsh.bundle.patch / dsh.client）
-  cordis.patch.yml      Host 插件行：id=video-workbench, name=@makemehero/dsh-video-pipeline
+  cordis.patch.yml      Host 插件行：id=video-workbench, name=@makemehero008/dsh-video-pipeline
   icon.svg              插件图标
   locale/{zh,en}.json   插件管理器的标题 / 描述
   docs/MANUAL.md        插件手册（不在插件设置页展示）
@@ -186,7 +186,7 @@ npm run check:syntax  # 检查 lib/scripts/src/test 下全部 JS/MJS 语法
 1. 样式：原样拼接 `src/base.css` + `src/extra.css` + `src/flow7.css`（字号均已是最终像素值，构建不再统一 +2px），加上 `shell.html`、`lxgw-wenkai-screen.css` 与 `bundle.css` 作为字符串常量注入。
 2. 脚本：把 `src/runtime-core.js`、按固定顺序排列的 `src/flow7/01…08` 八个职责分片、`src/runtime-tail.js` 包进同一个 `bootWorkbench(root, bridge, initial)` 闭包——各分片共享闭包作用域，分片之间靠函数声明/顶层初始化顺序协作，新增或调整普通函数无需改构建脚本。
 3. 七阶段单一事实源：`lib/flow7-config.js` 的 `FLOW7_CONFIG` 是阶段 key、view、名称、`01.剧本`–`07.成品` 目录名、固定 `.md` 文件名、图标与 `upstream` 的唯一出处。Host 的 `flow7.js` 直接导入；构建把 `FLOW7_CONFIG` 以 JSON 注入为 `FLOW7_SHARED_CONFIG`，前端 `01-state.js` 据此派生顺序、meta、上游/下一阶段映射与初始版本对象，界面上的目录/文件提示也由此格式化。调整阶段定义只改 `flow7-config.js` 一处后重新构建即可。
-4. 生成 Client bundle：通过 `window.__ModuleLoader__.load({ id, factory })` 注册 `main`（key `video-workbench`）、`sidebar.panellist`（id `video-workbench`，order 24，label 造梦工厂）与 `plugins.bundle.config`（key `@makemehero/dsh-video-pipeline`，渲染 `BundleSkinSettings`）。
+4. 生成 Client bundle：通过 `window.__ModuleLoader__.load({ id, factory })` 注册 `main`（key `video-workbench`）、`sidebar.panellist`（id `video-workbench`，order 24，label 造梦工厂）与 `plugins.bundle.config`（key `@makemehero008/dsh-video-pipeline`，渲染 `BundleSkinSettings`）。
 5. 产物维护：`lib/client.js` 是生成产物（文件头标明 do not edit by hand，`.gitattributes` 标记 `linguist-generated=true`），评审看 `plugin/src/` 与 `plugin/lib/` 源码即可。修改源码后运行 `npm run build` 并一并提交产物；CI 与本地 `npm run verify` 都会先跑 `check:build`，并用 `git diff --exit-code -- lib/client.js` 确认提交产物与干净重建一致。
 6. 组件用 open Shadow DOM 挂载；首次挂载 `GET /video-workbench/api/state` 恢复状态，变更后 500ms 防抖 `POST` 保存。插件设置页保存皮肤后通过 `dsh-video-workbench:skin` window 事件通知已挂载的看板，看板重新挂载时也读取同一份偏好。
 
