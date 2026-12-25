@@ -681,6 +681,11 @@
   .vs-root .f7-inbox-drawer { width: calc(100% - 12px); }
 }
 
+@container vs-workbench (max-width: 400px) {
+  .vs-root .f7-duration-ctrl { display: flex; flex-wrap: wrap; width: 100%; max-width: 100%; }
+  .vs-root .f7-duration-slider-box { order: 3; flex: 1 1 100%; width: 100%; min-width: 0; max-width: none; }
+}
+
 /* ---------- Reset-progress confirmation: native dialog styled with each skin ---------- */
 .vs-root dialog.f7-reset-dialog {
   width: min(480px, calc(100vw - 32px));

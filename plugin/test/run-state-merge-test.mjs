@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { launchChromium } from './browser-runtime.mjs';
 import { createHandler } from '../lib/host.js';
 
 const workspace = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -109,22 +109,7 @@ try {
   });
 
   await check('in-flight workbench save cannot revert skin saved from settings page', async () => {
-    const require = createRequire(import.meta.url);
-    let chromium = null;
-    for (const candidate of [
-      process.env.PLAYWRIGHT_PACKAGE_DIR,
-      'C:/Users/xingchen.li/Documents/Codex/2026-12-17/html/work/node_modules/playwright-core',
-      'playwright-core',
-      'playwright'
-    ].filter(Boolean)) {
-      try { chromium = require(candidate).chromium; break; } catch { /* try next */ }
-    }
-    assert.ok(chromium, 'Playwright not found');
-    const defaultChrome = 'C:/Users/xingchen.li/AppData/Local/ms-playwright/chromium-1234/chrome-win64/chrome.exe';
-    const browser = await chromium.launch({
-      headless: true,
-      executablePath: process.env.CHROMIUM_EXECUTABLE_PATH || (fs.existsSync(defaultChrome) ? defaultChrome : undefined)
-    });
+    const browser = await launchChromium({ headless: true });
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     try {
       const projectDir = path.join(profile, 'merge-project');
@@ -192,6 +177,74 @@ try {
       assert.ok(sentBodies.every((sent) => sent._baseState && typeof sent._baseState === 'object'), 'workbench save should carry merge base');
       await workPage.waitForSelector('[data-dsh-video-workbench]', { timeout: 1000 });
       await workPage.waitForFunction(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.vs-root').getAttribute('data-skin') === 'studio');
+    } finally {
+      await context.close();
+      await browser.close();
+    }
+  });
+  await check('an older in-flight save response cannot revert a newer local skin change', async () => {
+    const reset = await fetch(baseUrl + '/video-workbench/api/reset', { method: 'POST' });
+    assert.equal(reset.status, 200);
+    const seedAt = Date.now();
+    const seed = await api('POST', {
+      version: 1, skin: 'handmade', skinUpdatedAt: seedAt, projectId: 'p-race', view: 'fs-script',
+      projects: { 'p-race': { id: 'p-race', name: '响应竞态项目', dir: profile, external: true, shots: [], chars: [] } },
+      flow7ByProject: { 'p-race': { scriptText: '', done: {} } }
+    });
+    assert.equal(seed.status, 200);
+
+    const browser = await launchChromium({ headless: true });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    try {
+      const harnessHtml = fs.readFileSync(path.join(workspace, 'plugin/test/harness.html'), 'utf8');
+      const clientJs = fs.readFileSync(path.join(workspace, 'plugin/lib/client.js'), 'utf8');
+      const page = await context.newPage();
+      const pageErrors = [];
+      page.on('pageerror', (err) => pageErrors.push(String(err && err.stack || err)));
+      await page.route('**/*', async (route) => {
+        const url = new URL(route.request().url());
+        if (url.pathname === '/') return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: harnessHtml });
+        if (url.pathname === '/client.js') return route.fulfill({ status: 200, contentType: 'text/javascript; charset=utf-8', body: clientJs });
+        return route.continue();
+      });
+      let holdPosts = false;
+      const held = [];
+      await page.route('**/video-workbench/api/state', async (route) => {
+        if (route.request().method() === 'POST' && holdPosts) {
+          held.push(route);
+          return;
+        }
+        return route.continue();
+      });
+      await page.goto(baseUrl + '/', { waitUntil: 'load' });
+      await page.waitForFunction(() => window.__vsReady && document.querySelector('[data-dsh-video-workbench]')?.shadowRoot?.querySelector('.vs-root')?.getAttribute('data-skin') === 'handmade');
+
+      holdPosts = true;
+      await page.locator('#pipeline-bar [data-view="fs-script"]').click();
+      const deadline = Date.now() + 5000;
+      while (!held.length && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.ok(held.length, 'initial handmade save should be in flight');
+      assert.equal(JSON.parse(held[0].request().postData()).skin, 'handmade');
+
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('dsh-video-workbench:skin', { detail: { skin: 'studio' } })));
+      await page.waitForFunction(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.vs-root').getAttribute('data-skin') === 'studio');
+
+      const responsePromise = page.waitForResponse((r) => r.url().includes('/video-workbench/api/state') && r.request().method() === 'POST');
+      holdPosts = false;
+      const routes = held.splice(0);
+      await Promise.all(routes.map((route) => route.continue()));
+      await responsePromise;
+      await page.waitForTimeout(100);
+      assert.equal(await page.evaluate(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.vs-root').getAttribute('data-skin')), 'studio');
+
+      const saveDeadline = Date.now() + 5000;
+      while (Date.now() < saveDeadline) {
+        if ((await api('GET')).json.state.skin === 'studio') break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      const finalState = (await api('GET')).json.state;
+      assert.deepEqual(pageErrors, []);
+      assert.equal(finalState.skin, 'studio', JSON.stringify({ pageErrors, finalAt: finalState.skinUpdatedAt }));
     } finally {
       await context.close();
       await browser.close();

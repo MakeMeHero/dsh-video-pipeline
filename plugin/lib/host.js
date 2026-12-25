@@ -28,6 +28,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { scanProjectFolder, discoverCandidateFolders, resolveExistingDir, folderIdFor } from './folder-scan.js';
+import { defaultScanRoots as configuredDefaultScanRoots, builtinOriginalDirs } from './runtime-config.js';
 import { scanFlow7Disk, writeFlow7File, writeFlow7Payload, runFlow7Generate, resolveDefaultModelSelection, normalizeModelSelection, createFlow7Project, resolveFlow7Root, listFlow7Media, FLOW7_STAGES } from './flow7.js';
 import { stageAndCommitUpload, importMediaPaths, updateMediaBindings, stageAndCommitInboxUpload, handleInboxAction, listInboxFiles, MAX_MEDIA_UPLOAD_BYTES } from './media-import.js';
 
@@ -351,10 +352,8 @@ function modelSettingsPayload(cat) {
 }
 
 // ---------------- Folder registry (persisted under DSH profile) ----------------
-const DEFAULT_SCAN_CANDIDATES = ['D:\\Study\\AI视频', 'D:\\Study\\AIGC'];
-
 function defaultScanRoots() {
-  return DEFAULT_SCAN_CANDIDATES.filter((p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } });
+  return configuredDefaultScanRoots(process.env);
 }
 
 let regCache = { mtime: null, data: null, mediaMap: null };
@@ -618,41 +617,39 @@ function serveAsset(req, res, fileName) {
   return streamFile(req, res, file, MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'public, max-age=3600');
 }
 
-// Read-only original videos (with their sound tracks) for the two built-in sample projects.
-// Bundled *-preview-*.mp4 files are silent transcodes; playback opens these originals when present.
-const BUILTIN_ORIGINAL_DIRS = {
-  xmas: 'D:\\Study\\AI视频\\今晚，把快乐拆开！',
-  su: 'D:\\Study\\AIGC\\初体验\\算力之巅'
-};
-let builtinOrigCache = { at: 0, data: null };
+// Optional read-only originals are configured through DSH_VIDEO_WORKBENCH_ORIGINAL_DIRS.
+// Bundled *-preview-*.mp4 files remain the fallback when an original folder is absent.
+let builtinOrigCache = { at: 0, key: '', data: null };
 
-function builtinOriginalRel(pid, num) {
-  if (!Object.prototype.hasOwnProperty.call(BUILTIN_ORIGINAL_DIRS, pid)) return null;
+function builtinOriginalRel(pid, num, dirs) {
+  if (!Object.prototype.hasOwnProperty.call(dirs, pid)) return null;
   if (!Number.isInteger(num) || num < 1 || num > 500) return null;
-  if (!builtinOrigCache.data || Date.now() - builtinOrigCache.at > 20000) {
+  const cacheKey = JSON.stringify(dirs);
+  if (!builtinOrigCache.data || builtinOrigCache.key !== cacheKey || Date.now() - builtinOrigCache.at > 20000) {
     const data = {};
-    Object.keys(BUILTIN_ORIGINAL_DIRS).forEach((k) => {
+    Object.keys(dirs).forEach((k) => {
       const m = {};
       try {
-        const proj = scanProjectFolder(BUILTIN_ORIGINAL_DIRS[k]);
+        const proj = scanProjectFolder(dirs[k]);
         (proj.shots || []).forEach((s) => {
           const rel = s.videoPath || String(s.video || '').split('/').slice(5).map(decodeURIComponent).join('/');
           const key = Number(s.num || s.label);
           if (rel && Number.isFinite(key)) m[key] = rel;
         });
-      } catch { /* built-in folder unavailable on this machine -> client falls back */ }
+      } catch { /* optional folder unavailable -> client uses bundled preview */ }
       data[k] = m;
     });
-    builtinOrigCache = { at: Date.now(), data };
+    builtinOrigCache = { at: Date.now(), key: cacheKey, data };
   }
   return builtinOrigCache.data[pid] ? builtinOrigCache.data[pid][num] || null : null;
 }
 
 function serveBuiltinOriginalVideo(req, res, pid, numStr) {
   if (!/^\d{1,3}$/.test(numStr)) return sendJson(res, 404, { ok: false, error: 'not found' });
-  const dir = Object.prototype.hasOwnProperty.call(BUILTIN_ORIGINAL_DIRS, pid) ? BUILTIN_ORIGINAL_DIRS[pid] : null;
+  const dirs = builtinOriginalDirs(process.env);
+  const dir = Object.prototype.hasOwnProperty.call(dirs, pid) ? dirs[pid] : null;
   if (!dir) return sendJson(res, 404, { ok: false, error: 'unknown project' });
-  const rel = builtinOriginalRel(pid, Number(numStr));
+  const rel = builtinOriginalRel(pid, Number(numStr), dirs);
   if (!rel || rel.includes('\0') || rel.includes('\\')) return sendJson(res, 404, { ok: false, error: 'original video not found' });
   const ext = path.extname(rel).toLowerCase();
   const type = MEDIA_MIME[ext];

@@ -14,28 +14,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { launchChromium } from './browser-runtime.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pluginDir = path.resolve(here, '..');
 const workspace = path.resolve(pluginDir, '..');
 const shotDir = path.join(workspace, '.impeccable', 'review');
 fs.mkdirSync(shotDir, { recursive: true });
-
-function loadChromium() {
-  const require = createRequire(import.meta.url);
-  const candidates = [
-    process.env.PLAYWRIGHT_PACKAGE_DIR,
-    'C:/Users/xingchen.li/Documents/Codex/2026-12-17/html/work/node_modules/playwright-core',
-    'playwright-core',
-    'playwright'
-  ].filter(Boolean);
-  for (const c of candidates) {
-    try { return require(c).chromium; } catch {}
-  }
-  throw new Error('未找到 Playwright：请设置 PLAYWRIGHT_PACKAGE_DIR');
-}
 
 const tmpProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-dur-profile-'));
 process.env.DSH_PROFILE_DIR = tmpProfile;
@@ -137,9 +123,7 @@ try {
     })
   });
 
-  const chromium = loadChromium();
-  const exe = process.env.CHROMIUM_EXECUTABLE_PATH || (fs.existsSync('C:/Users/xingchen.li/AppData/Local/ms-playwright/chromium-1234/chrome-win64/chrome.exe') ? 'C:/Users/xingchen.li/AppData/Local/ms-playwright/chromium-1234/chrome-win64/chrome.exe' : undefined);
-  browser = await chromium.launch({ headless: true, executablePath: exe });
+  browser = await launchChromium({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.on('dialog', (d) => d.accept().catch(() => {}));
   const pageErrors = [], consoleErrors = [], writeResponses = [];

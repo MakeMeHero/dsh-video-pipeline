@@ -120,7 +120,7 @@
   const BASE_PROJECTS = {
     xmas: {
       id: 'xmas', name: '今晚，把快乐拆开！',
-      dir: 'D:\\Study\\AI视频\\今晚，把快乐拆开！',
+      dir: 'demo-projects/xmas',
       layoutTag: '01–05 五目录结构',
       folderHint: '01.剧本脚本 / 02.图片 / 03.视频 / 04.音乐 / 05.成品',
       scriptFile: '01.剧本脚本\\圣诞短剧_剧本与分镜脚本.md',
@@ -146,7 +146,7 @@
     },
     su: {
       id: 'su', name: '算力之巅（第 1 集）',
-      dir: 'D:\\Study\\AIGC\\初体验\\算力之巅',
+      dir: 'demo-projects/su',
       layoutTag: '角色资产 / 关键帧 / 视频素材 结构',
       folderHint: '角色资产/ · 关键帧/第1集/ · 视频素材/第1集/ · 成片/（导入时自动识别，不强制搬目录）',
       scriptFile: '01-剧本与脚本.md',

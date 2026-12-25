@@ -13,16 +13,16 @@
  * else — HTTP routes, JSON validation, disk read/write, markdown serialization,
  * legacy import — is the real production code.
  *
- * Tests run against a hard-linked temp copy of the 7-folder structure so the
- * real user project folder is never written to.
+ * Tests run against self-generated fixtures in temporary folders so real user
+ * project folders are never read or written.
  */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import zlib from 'node:zlib';
-import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { launchChromium } from './browser-runtime.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pluginDir = path.resolve(here, '..');
@@ -224,10 +224,7 @@ const server = http.createServer((req, res) => {
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const base = 'http://127.0.0.1:' + server.address().port;
 
-const requireCjs = createRequire(import.meta.url);
-const defaultPwPath = 'C:/Users/11518/AppData/Local/Programs/dreamina-desktop/resources/agent/bundle/bin/node_modules/@playwright/cli/node_modules/playwright/index.js';
-const pwPath = process.env.PLAYWRIGHT_PACKAGE_DIR || (fs.existsSync(defaultPwPath) ? defaultPwPath : 'C:/Users/xingchen.li/Documents/Codex/2026-12-17/html/work/node_modules/playwright-core');
-const { chromium } = requireCjs(pwPath);
+
 
 const results = [];
 function check(name, cond, detail) {
@@ -717,12 +714,7 @@ console.log('\n[0b] 开始造梦：创建接口、目录校验与空工作区');
   check('the newly created project is registered in the recent folders list', regJson.ok === true && (regJson.recent || []).some((r) => r.path === fs.realpathSync(projectDir) && r.name === '夜航测试'), JSON.stringify((regJson.recent || []).slice(0, 3).map((r) => r.name)));
 }
 
-const defaultChromePath = 'C:/Users/11518/AppData/Local/ms-playwright/chromium-1259/chrome-win64/chrome.exe';
-const chromePath = process.env.CHROMIUM_EXECUTABLE_PATH || (fs.existsSync(defaultChromePath) ? defaultChromePath : 'C:/Users/xingchen.li/AppData/Local/ms-playwright/chromium-1234/chrome-win64/chrome.exe');
-const browser = await chromium.launch({
-  headless: true,
-  executablePath: chromePath
-});
+const browser = await launchChromium({ headless: true });
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
 await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
 const page = await context.newPage();
@@ -2789,7 +2781,7 @@ try {
     const currentState = await getState();
     const legacy = JSON.parse(JSON.stringify(currentState));
     // Reproduce the saved state from the user's machine: projectId points at the built-in xmas
-    // demo (whose name/path collide with D:\Study\AI视频\今晚，把快乐拆开！), real local projects
+    // demo snapshot (whose name/placeholder path differ from the local folder), real local projects
     // exist, and older saves have no lastLocalProjectId / localTouchedAt.
     legacy.projectId = 'xmas';
     delete legacy.lastLocalProjectId;

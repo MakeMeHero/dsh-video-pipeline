@@ -1621,7 +1621,7 @@ function WorkbenchPage() {
               if (!r.ok || !j || !j.ok) throw new Error('HTTP ' + r.status);
               if (j.state && typeof j.state === 'object') {
                 syncedState = cloneState(j.state);
-                if (runtime && j.state.skin && runtime.getState().skin !== j.state.skin && typeof runtime.setSkin === 'function') runtime.setSkin(j.state.skin, j.state.skinUpdatedAt);
+                if (runtime && j.state.skin && runtime.getState().skin !== j.state.skin && Number(j.state.skinUpdatedAt || 0) >= Number(runtime.getState().skinUpdatedAt || 0) && typeof runtime.setSkin === 'function') runtime.setSkin(j.state.skin, j.state.skinUpdatedAt);
               }
             });
           })

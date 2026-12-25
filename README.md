@@ -114,28 +114,41 @@
 
 ## 开发与验证
 
-前端产物 [plugin/lib/client.js](plugin/lib/client.js) 由构建脚本根据根目录原型运行时和 [plugin/src](plugin/src) 生成，不要直接手改。修改后先构建并检查语法：
+需要 Node.js 22。`plugin/package.json` 提供标准脚本，`plugin/package-lock.json` 锁定测试依赖；Playwright 与 Chromium 不写死本机路径。
+
+首次安装（PowerShell）：
 
 ```powershell
-node plugin/scripts/build.mjs
-node --check plugin/lib/client.js
-node --check plugin/lib/host.js
-node --check plugin/lib/flow7.js
+cd plugin
+npm ci
+npx playwright install chromium
 ```
 
-运行回归测试：
+常用命令（在 `plugin` 目录执行）：
 
-```powershell
-node plugin/test/run-ui-test.mjs
-node plugin/test/run-style-audit.mjs
-node plugin/test/run-duration-test.mjs
-node plugin/test/run-state-recovery-test.mjs
-node plugin/test/run-state-merge-test.mjs
-```
+| 命令 | 内容 |
+|---|---|
+| `npm run build` | 从原型与 `plugin/src` 重新生成 `plugin/lib/client.js` |
+| `npm run check:syntax` | 对 `lib`、`scripts`、`src`、`test` 下全部 JS/MJS 做语法检查 |
+| `npm run test:unit` | Node 原生快速单元测试，覆盖 Markdown、模型归一化、路径校验、命名与清单迁移 |
+| `npm run test:e2e` | 主流程、时长、空状态迁移、状态恢复、并发合并五套浏览器测试 |
+| `npm run test:style` | 三款皮肤、多宽度的响应式布局审计 |
+| `npm test` | 单元测试 + 全部浏览器与样式回归 |
+| `npm run verify` | 构建 + 全量语法检查 + 完整 `npm test` |
 
-- 构建需要 Node.js；插件本身没有额外的 npm 运行时依赖。
-- 端到端测试启动本地 HTTP 服务，复用真实 Host 处理逻辑，只把 `ctx.llm.stream` 替换为确定性的 mock；主套件、状态恢复与并发合并测试使用临时自生成夹具（并发合并测试还覆盖两个真实页面的在途请求换肤竞态），样式回归覆盖三款皮肤、七个模块及多种宽度的布局溢出检查。测试截图与结果输出到被忽略的 `.impeccable/review/`。
-- **当前测试脚本包含本机环境假设**：部分 Playwright 与 Chromium 路径仍是 Windows 本机路径，可通过 `PLAYWRIGHT_PACKAGE_DIR`、`CHROMIUM_EXECUTABLE_PATH` 覆盖；换一台机器运行前需要按环境配置。
+- 插件没有额外的 npm 运行时依赖；`playwright` 仅为 `devDependencies`。如需复用外部浏览器，仍可设置 `CHROMIUM_EXECUTABLE_PATH`；如需复用外部 Playwright 包，可设置 `PLAYWRIGHT_PACKAGE_DIR`。
+- 端到端测试启动本地 HTTP 服务，复用真实 Host 处理逻辑，只把 `ctx.llm.stream` 替换为确定性的 mock；测试使用临时自生成夹具，不读写用户私人项目。截图与结果写入被忽略的 `.impeccable/review/`。
+- CI 配置位于 [.github/workflows/ci.yml](.github/workflows/ci.yml)：Windows + Node 22 上执行 `npm ci`、浏览器安装、构建、语法检查、单元测试、浏览器测试、样式审计，并检查重建后的 `client.js` 与已提交产物一致。
+- Gitee Go 旧版 `build@nodejs` 模板最高仅 Node 15，不适用本项目的 Node 22 测试；在 Gitee Go 中使用 CI 时需选用带 Node 22 的执行环境，再进入 `plugin` 执行 `npm run verify`。
+
+### 可选本机路径配置
+
+生产代码默认不扫描任何个人目录，也不假定存在样片原片：
+
+- `DSH_VIDEO_WORKBENCH_SCAN_DIRS`：默认候选扫描根目录，多个目录按系统路径分隔符分隔（Windows 用 `;`，macOS/Linux 用 `:`），不存在的目录自动忽略。已在文件夹管理里保存的扫描根目录仍优先。
+- `DSH_VIDEO_WORKBENCH_ORIGINAL_DIRS`：可选演示原片目录 JSON 映射，例如 `{"xmas":"/path/to/project"}`。未配置或目录不存在时接口正常返回 404，前端继续使用内置预览视频。
+
+修改这两个环境变量后重启 DSH 生效。
 - 部署更新后，纯前端 bundle 改动通常刷新工作台或按 `Ctrl+R` 即可；[host.js](plugin/lib/host.js)、[flow7.js](plugin/lib/flow7.js) 或 `prompt-packs/` 规则包改动后，需要**完全退出并重新打开 DSH** 才能加载新 Host 代码与规则缓存。
 
 ## 范围与当前边界

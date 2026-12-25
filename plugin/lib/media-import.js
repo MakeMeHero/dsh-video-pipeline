@@ -102,7 +102,7 @@ export function targetSelectionKey(t) {
   return t.targetType + ':' + t.targetKey + ':' + t.slot;
 }
 
-function baseStemForTarget(t) {
+export function baseStemForTarget(t) {
   if (t.targetType === 'char') return '角色' + safeFilePart(t.targetKey) + (t.slot === 'ref' ? '-参考' : '');
   if (t.targetType === 'keyframe') return '镜头' + t.targetKey + (t.slot === 'first' ? '-首帧' : t.slot === 'last' ? '-尾帧' : '-参考');
   if (t.targetType === 'shot') return '镜头' + t.targetKey;
@@ -166,7 +166,7 @@ function cleanTargetRef(v) {
   return { targetType: t.targetType, targetKey: t.targetKey, slot: t.slot };
 }
 
-function cleanManifest(raw) {
+export function cleanManifest(raw) {
   const out = emptyManifest();
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
   if (Array.isArray(raw.items)) {

@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { launchChromium } from './browser-runtime.mjs';
 import { Readable } from 'node:stream';
 import { createHandler } from '../lib/host.js';
 import { readMediaManifest, stageAndCommitUpload, stageAndCommitInboxUpload, MEDIA_MANIFEST_NAME } from '../lib/media-import.js';
@@ -194,20 +194,7 @@ try {
     assert.equal(fs.readFileSync(file, 'utf8'), corruptText);
   });
 
-  const require = createRequire(import.meta.url);
-  const pwCandidates = [
-    process.env.PLAYWRIGHT_PACKAGE_DIR,
-    'C:/Users/xingchen.li/Documents/Codex/2026-12-17/html/work/node_modules/playwright-core',
-    'playwright-core',
-    'playwright'
-  ].filter(Boolean);
-  let chromium = null;
-  for (const candidate of pwCandidates) {
-    try { chromium = require(candidate).chromium; break; } catch { /* try next */ }
-  }
-  assert.ok(chromium, 'Playwright not found');
-  const defaultChrome = 'C:/Users/xingchen.li/AppData/Local/ms-playwright/chromium-1234/chrome-win64/chrome.exe';
-  browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_EXECUTABLE_PATH || (fs.existsSync(defaultChrome) ? defaultChrome : undefined) });
+  browser = await launchChromium({ headless: true });
   const harnessHtml = fs.readFileSync(path.join(workspace, 'plugin/test/harness.html'), 'utf8');
   const clientJs = fs.readFileSync(path.join(workspace, 'plugin/lib/client.js'), 'utf8');
 

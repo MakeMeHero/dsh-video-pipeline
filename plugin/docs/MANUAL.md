@@ -146,6 +146,12 @@ plugin/
   test/harness.html     测试用最小 React 兼容渲染器 / 假 DSH __ModuleLoader__ 挂载页
 ```
 
+## 可选路径配置
+
+- `DSH_VIDEO_WORKBENCH_SCAN_DIRS`：未在 `folders.json` 配置 `scanRoots` 时使用的额外默认扫描目录，按系统路径分隔符拆分，缺失目录忽略，默认值为空。
+- `DSH_VIDEO_WORKBENCH_ORIGINAL_DIRS`：内置演示 ID 到本地原片目录的 JSON 映射，例如 `{"xmas":"/path/to/project"}`。非法 JSON、未知 ID、目录不存在或原片缺失时均安全返回 404，前端回退内置预览素材。
+- CI 文件 `.github/workflows/ci.yml` 在 Windows + Node 22 环境执行标准 npm 脚本，验证构建、语法、单元测试、浏览器回归、样式审计和客户端构建产物一致性。Gitee Go 若启用，需选择 Node 22 执行环境后在 `plugin` 目录运行 `npm run verify`（旧 `build@nodejs` 最高 Node 15 不适用）。
+
 ## 构建
 
 需要工作区根目录的 `prototype.js` / `prototype.css`（基础运行时与数据快照）以及 `plugin/src/flow7-ui.js` / `flow7.css`：
@@ -167,18 +173,24 @@ node --check plugin/lib/flow7.js
 4. 生成 Client bundle：`window.__ModuleLoader__.load({ id, factory })`，factory 内注册 `main`（key `video-workbench`）、`sidebar.panellist`（id `video-workbench`，order 24，label 造梦工厂）与 `plugins.bundle.config`（key `dsh-video-workbench`，渲染 `BundleSkinSettings`）。
 5. 组件用 open Shadow DOM 挂载；首次挂载 `GET /video-workbench/api/state` 恢复状态，变更后 500ms 防抖 `POST` 保存。插件设置页保存皮肤后通过 `dsh-video-workbench:skin` window 事件通知已挂载的看板，看板重新挂载时也读取同一份偏好。
 
-## 测试
+## 测试与持续集成
+
+首次安装（Node.js 22，在仓库根目录执行）：
 
 ```powershell
-node plugin/test/run-ui-test.mjs
-node plugin/test/run-style-audit.mjs
-node plugin/test/run-empty-default-test.mjs
-node plugin/test/run-state-recovery-test.mjs
-node plugin/test/run-state-merge-test.mjs
-node plugin/test/run-duration-test.mjs
+cd plugin
+npm ci
+npx playwright install chromium
+npm run verify
 ```
 
-`run-empty-default-test.mjs` 是不依赖真实样片目录的专项回归：全新 profile 启动时页面为空状态、下拉框只有禁用的「未选择文件夹」占位（DOM 里没有 xmas / su 选项）、旧版只含内置样片的 `state.json` 会被清理；从空状态「选择文件夹」打开真实项目后只列本地项目，刷新后恢复。若 Playwright 不在常规模块解析路径，可设置 `PLAYWRIGHT_PACKAGE_DIR` 指向 playwright 包目录。
+也可以按层运行：`npm run test:unit`（Node 原生 `node:test` 快速测试，无浏览器）、`npm run test:e2e`（五套核心浏览器流程）、`npm run test:style`（响应式布局审计），或 `npm test`（全部测试）。`npm run check:syntax` 统一检查所有 JS/MJS 文件。
+
+所有 Playwright 测试统一通过 `test/browser-runtime.mjs` 加载依赖并启动浏览器：默认使用已安装依赖对应的 Chromium；仅在外部环境特殊需要时设置 `PLAYWRIGHT_PACKAGE_DIR` 或 `CHROMIUM_EXECUTABLE_PATH`，仓库和测试代码不再包含个人机器路径。
+
+单元测试直接导入 `lib/flow7.js`、`lib/media-import.js`、`lib/folder-scan.js` 与 `lib/runtime-config.js` 的纯逻辑，覆盖 Markdown 往返解析、模型 JSON/结果归一化、项目与素材路径校验、素材命名、清单迁移、可选扫描/原片配置与接口降级。
+
+`run-empty-default-test.mjs` 是不依赖真实样片目录的专项回归：全新 profile 启动时页面为空状态、下拉框只有禁用的「未选择文件夹」占位（DOM 里没有 xmas / su 选项）、旧版只含内置样片的 `state.json` 会被清理；从空状态「选择文件夹」打开真实项目后只列本地项目，刷新后恢复。
 
 主套件会启动本地 HTTP 服务器（直接复用 `lib/host.js` 的 handler，状态目录指向临时 profile），通过假的 DSH `__ModuleLoader__` 与极简 React 兼容渲染器挂载**真实的 WorkbenchPage 组件**与 **BundleSkinSettings 组件**（`?bundle=1`），再用 Playwright 验证 306 项断言。测试在系统临时目录自生成十镜剧本、角色图片、分镜视频和成片夹具，不读写用户项目目录；只把 `ctx.llm.stream` 替换为可控 mock，并把原生选目录子进程调用替换为可控 mock，路由、落盘与校验均走真实代码。`run-state-merge-test.mjs` 额外验证三路合并的嵌套字段/删除/旧客户端兼容，以及两个真实页面间「工作台在途保存 + 设置页换肤」的竞态。
 

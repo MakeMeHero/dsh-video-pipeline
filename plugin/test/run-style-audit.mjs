@@ -19,8 +19,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { launchChromium } from './browser-runtime.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pluginDir = path.resolve(here, '..');
@@ -35,8 +35,7 @@ const hostModule = await import(pathToFileURL(path.join(pluginDir, 'lib', 'host.
 const { createHandler } = hostModule;
 const clientJs = fs.readFileSync(path.join(pluginDir, 'lib', 'client.js'), 'utf8');
 const harnessHtml = fs.readFileSync(path.join(pluginDir, 'test', 'harness.html'), 'utf8');
-const requireCjs = createRequire(import.meta.url);
-const { chromium } = requireCjs('C:/Users/11518/AppData/Local/Programs/dreamina-desktop/resources/agent/bundle/bin/node_modules/@playwright/cli/node_modules/playwright/index.js');
+
 
 const missingRoot = 'Z:\\__dsh-video-workbench-style-audit_no_such_folder__';
 const apiHandler = createHandler({
@@ -125,10 +124,7 @@ const saved = await fetch(base + '/video-workbench/api/state', {
 });
 if (!saved.ok) throw new Error('unable to seed audit state: HTTP ' + saved.status);
 
-const browser = await chromium.launch({
-  headless: true,
-  executablePath: 'C:/Users/11518/AppData/Local/ms-playwright/chromium-1259/chrome-win64/chrome.exe'
-});
+const browser = await launchChromium({ headless: true });
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
 const page = await context.newPage();
 const consoleErrors = [];
@@ -367,7 +363,7 @@ for (const skin of skins) {
         const dlg = sr.querySelector('#' + dialogId);
         if (dlg.open) dlg.close();
         if (dialogId === 'dlg-dream') {
-          sr.querySelector('#dream-root-preview').textContent = 'D:\\Study\\AI视频\\一个很长很长的外层工作区目录名称\\今晚，把快乐拆开，长项目文件夹名称验证';
+          sr.querySelector('#dream-root-preview').textContent = 'D:\\DemoProjects\\一个很长很长的外层工作区目录名称\\长项目文件夹名称验证';
           sr.querySelector('#dream-name-input').value = '';
         }
         dlg.showModal();
