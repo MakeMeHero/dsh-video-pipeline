@@ -276,7 +276,7 @@ console.log('\n[0] Node-level flow7 unit & API checks');
   check('extractJsonObject accepts ```json fenced output', flow7.extractJsonObject('```json\n{"a":1}\n```').a === 1);
   let threw = null; try { flow7.extractJsonObject('no json here'); } catch (e) { threw = e; }
   check('extractJsonObject rejects non-JSON output', !!threw);
-  // Storyboard duration consistency: shot count inferred from duration, sum(dur) == duration
+  // Storyboard duration: flexible shot count & per-shot length, reference total + 0..5s slack
   {
     const makeShots = (n, durList) => ({
       globalStyle: '日系二维手绘暖色胶片风', aspect: '16:9',
@@ -298,24 +298,25 @@ console.log('\n[0] Node-level flow7 unit & API checks');
       };
     };
     const sel = { provider: 'mock', model: 'mock-model' };
-    const baseData = { scriptText: '角色A在客厅追逐飘落的红色丝带并接住它。', duration: 5, existingShots: Array.from({ length: 7 }, (_, i) => ({ label: String(i + 1) })) };
-    const llm5 = makeLlm([makeShots(7, [3, 3, 3, 3, 3, 3, 4]), makeShots(7, [3, 3, 3, 3, 3, 3, 4])]);
-    const r5 = await flow7.runFlow7Generate({ llm: llm5, selection: sel, stage: 'storyboard', data: baseData });
-    const sum5 = r5.result.shots.reduce((a, b) => a + Number(b.dur), 0);
-    check('5秒目标：模型两次都返回7镜（合计22秒）时，重试带硬约束反馈且最终结果收敛为1镜共5秒',
-      r5.result.shots.length === 1 && sum5 === 5 && r5.result.shots[0].dur === '5' && r5.result.shots[0].label === '1' &&
-      llm5.calls.length === 2 && llm5.calls[0].user.includes('正好 1 个镜头') && !llm5.calls[0].user.includes('现有分镜行数参考') &&
-      llm5.calls[1].user.includes('上次输出未通过硬性校验') && /恰好|必须正好拆成 1 个/.test(llm5.calls[0].system),
-      JSON.stringify({ len: r5.result.shots.length, sum: sum5, calls: llm5.calls.length }));
-    const llm10 = makeLlm([makeShots(2, [6, 4])]);
-    const r10 = await flow7.runFlow7Generate({ llm: llm10, selection: sel, stage: 'storyboard', data: { scriptText: baseData.scriptText, duration: 10 } });
-    check('10秒目标：按每镜约5秒推算为2镜，模型合规输出直接保留且总和精确为10秒',
-      llm10.calls.length === 1 && r10.result.shots.length === 2 && r10.result.shots.reduce((a, b) => a + Number(b.dur), 0) === 10 && r10.result.shots[0].dur === '6',
-      JSON.stringify(r10.result.shots.map((s) => s.dur)));
+    const baseData = { scriptText: '角色A在客厅追逐飘落的红色丝带并接住它。', duration: 15 };
+    const llm15 = makeLlm([makeShots(4, [6, 4, 3, 5])]);
+    const r15 = await flow7.runFlow7Generate({ llm: llm15, selection: sel, stage: 'storyboard', data: baseData });
+    check('15秒参考：模型按镜头长短返回4镜[6,4,3,5]（合计18=15+3），不重试、不改镜数、不改单镜秒数',
+      llm15.calls.length === 1 && r15.result.shots.length === 4 &&
+      r15.result.shots.map((s) => s.dur).join(',') === '6,4,3,5' &&
+      r15.result.shots.map((s) => s.label).join(',') === '1,2,3,4' &&
+      llm15.calls[0].user.includes('15–20 秒') && llm15.calls[0].system.includes('不按每镜约 5 秒等分') && !llm15.calls[0].system.includes('必须正好拆成'),
+      JSON.stringify({ durs: r15.result.shots.map((s) => s.dur), calls: llm15.calls.length }));
+    const llm5 = makeLlm([makeShots(7, [3, 3, 3, 3, 3, 3, '4秒'])]);
+    const r5 = await flow7.runFlow7Generate({ llm: llm5, selection: sel, stage: 'storyboard', data: { scriptText: baseData.scriptText, duration: 5 } });
+    check('5秒参考：模型返回7镜也不强制合并成1镜，仅清洗秒数格式并原样保留各镜长短',
+      llm5.calls.length === 1 && r5.result.shots.length === 7 && r5.result.shots[6].dur === '4' &&
+      r5.result.shots.every((s, i) => s.dur === (i < 6 ? '3' : '4')),
+      JSON.stringify(r5.result.shots.map((s) => s.dur)));
     const llm30 = makeLlm([makeShots(6, [3, 4, 6, 5, 4, 6])]);
     const r30 = await flow7.runFlow7Generate({ llm: llm30, selection: sel, stage: 'storyboard', data: { scriptText: baseData.scriptText, duration: 30 } });
-    check('30秒目标：模型返回6镜但单镜秒数总和为28秒时，保持6镜并将总秒数精确校准为30秒',
-      llm30.calls.length === 1 && r30.result.shots.length === 6 && r30.result.shots.reduce((a, b) => a + Number(b.dur), 0) === 30,
+    check('30秒参考：模型返回6镜合计28秒时保持模型原秒数，不机械拉伸到30秒',
+      llm30.calls.length === 1 && r30.result.shots.length === 6 && r30.result.shots.reduce((a, b) => a + Number(b.dur), 0) === 28,
       JSON.stringify(r30.result.shots.map((s) => s.dur)));
     let scriptSys = '';
     const sLlm = { stream(o) { scriptSys = o.system; return (async function* () { yield { type: 'text-delta', text: JSON.stringify({ scriptText: '角色A推门看见礼盒，惊喜地笑了起来。', globalStyle: '暖色胶片手绘' }) }; yield { type: 'finish', reason: { kind: 'stop' } }; })(); } };
@@ -844,7 +845,7 @@ try {
   check('workbench hides old skin button & settings view (no #btn-skin / data-view=settings)', !initInfo.hasOldSkinBtn && !initInfo.hasSettingsView);
   check('顶栏仅保留「造梦工厂」品牌文字，副标题、提示胶囊和模块标题均已移除', initInfo.titlebarText === '造梦工厂' && initInfo.titlebarExtras === 0, JSON.stringify({ text: initInfo.titlebarText, extras: initInfo.titlebarExtras }));
   check('顶部路径标签、项目路径文字与 01–07 目录结构标签都已移除', !initInfo.layoutTag && !initInfo.hasPathChip && !initInfo.hasProjectPath, JSON.stringify({ layoutTag: initInfo.layoutTag, hasPathChip: initInfo.hasPathChip, hasProjectPath: initInfo.hasProjectPath }));
-  check('顶部胶囊区去掉项目名标签，刷新项目素材紧跟在素材收件箱右侧', initInfo.pillActs.join(',') === 'f7-inbox-open,f7-refresh-disk,f7-reset' && initInfo.pillTags.length === 2 && initInfo.pillTags.every((t) => !t.includes('今晚，把快乐拆开')), JSON.stringify({ acts: initInfo.pillActs, tags: initInfo.pillTags }));
+  check('顶部胶囊区去掉项目名标签，刷新项目素材紧跟在素材收件箱右侧', initInfo.pillActs.join(',') === 'f7-inbox-open,f7-refresh-disk,f7-reset' && initInfo.pillTags.length === 1 && initInfo.pillTags.every((t) => !t.includes('今晚，把快乐拆开')), JSON.stringify({ acts: initInfo.pillActs, tags: initInfo.pillTags }));
   check('顶部只保留一个「刷新项目素材」入口，旧的项目目录重扫按钮已移除', initInfo.legacyRefreshBtns === 0 && initInfo.refreshDiskBtns === 1, JSON.stringify({ legacy: initInfo.legacyRefreshBtns, refresh: initInfo.refreshDiskBtns }));
   check('模块页头不再有批量导入 / 刷新项目素材按钮', initInfo.headInboxBtns === 0 && initInfo.headRefreshBtns === 0, JSON.stringify({ inbox: initInfo.headInboxBtns, refresh: initInfo.headRefreshBtns }));
   check('fonts bumped +2px (root 15px, f7 textarea 15px)', initInfo.rootFs === '15px' && initInfo.textareaFs === '15px', JSON.stringify({ r: initInfo.rootFs, t: initInfo.textareaFs }));
@@ -1080,7 +1081,7 @@ try {
     sbAutoCalls.length === 0 && sbPreserved.count === 10 && sbPreserved.first.indexOf('MOCK-') === -1 && sbPreserved.todo && !existsFixture('03.脚本/分镜脚本.md') && /未自动覆盖/.test(skipSbToast) && sbPreserved.headRegen,
     JSON.stringify({ sbCalls: sbAutoCalls.length, preservedCount: sbPreserved.count, toast: skipSbToast.slice(-90) }));
   // Manual whole-script regenerate button DOES overwrite on explicit user click.
-  // Align target duration to 15s (3 shots at ~5s/shot) so the deterministic mock's 3 shots match the inferred count.
+  // Set reference target duration to 15s for the deterministic mock's 3 shots.
   await nav('fs-script');
   await page.locator('[data-f7="durationInput"]').fill('15');
   await page.locator('[data-f7="durationInput"]').dispatchEvent('change');
@@ -1141,10 +1142,10 @@ try {
   await page.locator('.f7-script-row[data-f7-label="1"] [data-f7="sbCombined"]').fill(sbInfo.rows[0].combined);
   await page.waitForTimeout(900);
   const sbTotalDur = sbInfo.rows.reduce((a, r) => a + Number(r.dur), 0);
-  check('脚本表镜头建议秒数之和等于目标总时长15秒，页面标题显示合计/目标秒数',
-    sbTotalDur === 15 && await page.evaluate(() => {
+  check('脚本表保留模型给出的单镜秒数[5,5,4]合计14s（不被强制缩放），页面标题显示合计14s/目标15s',
+    sbTotalDur === 14 && await page.evaluate(() => {
       const h = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-scriptboard-card h3');
-      return h && h.textContent.includes('3 镜') && h.textContent.includes('合计 15s / 目标 15s');
+      return h && h.textContent.includes('3 镜') && h.textContent.includes('合计 14s / 目标 15s');
     }), JSON.stringify(sbInfo.rows.map((r) => r.dur)));
   const expectedAll = sbInfo.rows.map((r) => '镜头' + r.label + '（建议 ' + r.dur + 's）\n' + r.combined.trim()).join('\n\n');
   await copyAndCheck('[data-act="f7-copy"][data-f7-copy="storyboard-all"]', expectedAll, '脚本页右上角 复制整份脚本');

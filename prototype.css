@@ -2,14 +2,14 @@
    默认浅色；深色为同一系统的暖炭「夜班」变体（模拟跟随 DSH 主题）。规范见 DESIGN.md。 */
 :root {
   /* 纸面与层次 */
-  --bg: #f7f5f1;
-  --rail-bg: #fbfaf8;
-  --subnav-bg: #fbfaf8;
+  --bg: #f9fafb;
+  --rail-bg: #ffffff;
+  --subnav-bg: #ffffff;
   --panel: #ffffff;
-  --panel-2: #f6f4ef;
-  --panel-3: #efebe4;
-  --hover: #f3f1ec;
-  --border: #ebe7e0;
+  --panel-2: #f7f7f6;
+  --panel-3: #f0f0ee;
+  --hover: #f4f4f2;
+  --border: #ebebe8;
   --border-strong: #d9d4ca;
   --text: #1c1b18;
   --text-2: #4c4841;

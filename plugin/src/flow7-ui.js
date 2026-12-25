@@ -20,7 +20,7 @@ const FLOW7_TODO_HINT = {
   keyframe: '图片直接拖到首帧/尾帧槽位、点导入或 Ctrl+V 粘贴，由插件自动落盘；定稿后生成镜头提示词',
   shot: '视频提示词已按每镜槽位参考图自动适配写法，一键复制去即梦；每个镜头单独定稿，全部定稿后本模块变绿',
   sound: '生成可直接复制去 AI 音乐/音效工具的整体 BGM 与逐镜音效提示词；确认后定稿',
-  final: '剪映等工具导出的成片可直接拖入或导入到 07.成品，在这里带声播放验收后确认定稿'
+  final: '成片可拖入或导入到 07.成品 带声播放验收后定稿；不上传成片也可直接点「确认成片定稿」完成流程'
 };
 const FLOW7_BUSY_TEXT = {
   script: '正在调用模型生成剧本…（通常 10–60 秒，请稍候）',
@@ -782,7 +782,7 @@ function renderFsScript(f) {
     f7StatusHtml('script', f, '') +
     '<section class="panel f7-card f7-idea-card">' +
       '<div class="f7-card-head f7-idea-head"><h3>' + ic('spark') + ' 想生成的视频描述</h3><div class="f7-idea-head-right">' +
-        '<div class="f7-duration-ctrl" role="group" aria-label="选择视频生成时长" title="拖动滑块或直接输入 5–60 秒，剧本与分镜总时长以此为准">' +
+        '<div class="f7-duration-ctrl" role="group" aria-label="选择视频生成时长" title="拖动滑块或直接输入 5–60 秒：作为剧本容量与分镜参考总时长；分镜按镜头应有长短拆分，总时长可在参考值基础上浮动 0–5 秒">' +
           '<span class="f7-duration-label">视频时长</span>' +
           '<div class="f7-duration-slider-box">' +
             '<input type="range" class="f7-duration-range" min="' + FLOW7_MIN_DURATION + '" max="' + FLOW7_MAX_DURATION + '" step="1" value="' + dur + '" data-f7="duration" aria-label="视频时长滑块" style="--f7-dur-pct:' + durPct + '" ' + (f.busy ? 'disabled' : '') + '>' +
@@ -1105,10 +1105,8 @@ function renderFlow7Chrome() {
   const pills = byId('project-pills');
   if (pills) {
     const doneCount = FLOW7_ORDER.filter(function (stg) { return flow7IsDone(stg, f); }).length;
-    const prP = flow7ShotProgress(f);
     pills.innerHTML =
       '<span class="tag tag-blue" title="7 个模块的定稿进度（成品为确认成片定稿）">' + ic('checkCircle') + '已定稿 ' + doneCount + '/7 模块</span>' +
-      '<span class="tag" title="分镜模块逐镜定稿进度">' + ic('film') + '分镜 ' + prP.done + '/' + prP.total + '</span>' +
       '<button type="button" class="btn btn-ghost btn-sm f7-top-reset f7-inbox-top-btn" data-act="f7-inbox-open" aria-expanded="' + (flow7Inbox.open ? 'true' : 'false') + '" aria-controls="f7-inbox-layer" title="批量拖入图片或视频，自动预匹配后确认归档">' + (flow7Inbox.items.length ? '素材收件箱 (' + flow7Inbox.items.length + ')' : '素材收件箱') + '</button>' +
       '<button type="button" class="btn btn-ghost btn-sm f7-top-reset f7-refresh-top-btn" data-act="f7-refresh-disk"' + (f.busy ? ' disabled' : '') + ' title="重新扫描当前项目文件夹，读取新落盘的素材（只读）">' + ic('refresh') + ' 刷新项目素材</button>' +
       '<button type="button" class="btn btn-ghost btn-sm f7-top-reset" data-act="f7-reset" title="重置当前项目在插件里保存的 7 模块文本与定稿进度（不会删除项目文件夹里的文件）">' + ic('refresh') + '重置进度</button>';
@@ -1225,7 +1223,7 @@ function flow7GenerateData(stage, f, p) {
   if (stage === 'char') return { scriptText: f.scriptText, aspect: f.aspect, globalStyle: f.globalStyle, styleHint: f.styleHint || f.globalStyle || '', projectName: p.name, rootDir: f.rootDir, charactersHint: f.characters };
   if (stage === 'storyboard') return { scriptText: f.scriptText, duration: dur, globalStyle: f.globalStyle, aspect: f.aspect, charPrompts: f.charPrompts, projectName: p.name, rootDir: f.rootDir, existingShots: f.storyboard };
   if (stage === 'keyframe') return { scriptText: f.scriptText, globalStyle: f.globalStyle, aspect: f.aspect, charPrompts: f.charPrompts, shots: f.storyboard, projectName: p.name, rootDir: f.rootDir };
-  if (stage === 'shot') return { scriptText: f.scriptText, globalStyle: f.globalStyle, aspect: f.aspect, shots: f.storyboard, keyframes: f.keyframes, projectName: p.name, rootDir: f.rootDir };
+  if (stage === 'shot') return { scriptText: f.scriptText, globalStyle: f.globalStyle, aspect: f.aspect, charPrompts: f.charPrompts, shots: f.storyboard, keyframes: f.keyframes, projectName: p.name, rootDir: f.rootDir };
   if (stage === 'sound') return { scriptText: f.scriptText, shots: f.storyboard, soundCues: f.soundCues, bgm: f.soundBgm, projectName: p.name, rootDir: f.rootDir };
   return {};
 }
@@ -1396,7 +1394,7 @@ function flow7AutoGenerateNext(nextStage, f, p) {
     shot: {
       busy: '关键帧提示词已定稿并保存，正在调用模型生成各镜头分镜提示词…（通常 20–90 秒）',
       errPrefix: '关键帧提示词已定稿，但生成分镜提示词失败：', saveLabel: '分镜提示词已生成，但保存失败：',
-      data: function () { return { scriptText: f.scriptText, globalStyle: f.globalStyle, aspect: f.aspect, shots: f.storyboard, keyframes: f.keyframes, projectName: p.name, rootDir: f.rootDir }; }
+      data: function () { return { scriptText: f.scriptText, globalStyle: f.globalStyle, aspect: f.aspect, charPrompts: f.charPrompts, shots: f.storyboard, keyframes: f.keyframes, projectName: p.name, rootDir: f.rootDir }; }
     }
   };
   const spec = specs[nextStage];
@@ -1421,7 +1419,6 @@ function flow7Confirm(stage) {
   if (stage === 'storyboard' && (!f.storyboard.length || f.storyboard.some(function (r) { return !String(r.combined || '').trim(); }))) { toast('请先生成并补全所有镜头的综合提示词再定稿', 'info'); return; }
   if (stage === 'keyframe' && (!f.keyframes.length || f.keyframes.some(function (k) { return !String(k.prompt || '').trim(); }))) { toast('请先生成并补全所有镜头关键帧提示词再定稿', 'info'); return; }
   if (stage === 'sound' && !String(f.soundBgm || '').trim() && !f.soundCues.length) { toast('还没有声音建议，请先生成或填写', 'info'); return; }
-  if (stage === 'final' && !flow7FallbackFinalVideos(f, p).length) { toast('07.成品 文件夹里还没有成片视频，请先放入最终合成视频', 'info'); return; }
   f.busy = 'confirm:' + stage;
   f.busyStage = ({ script: 'char', char: 'storyboard', storyboard: 'keyframe', keyframe: 'shot' })[stage] || stage;
   f.busyText = FLOW7_CONFIRM_BUSY[stage] || '正在保存定稿…'; f.error = ''; f.errorStage = stage;
@@ -1443,7 +1440,8 @@ function flow7Confirm(stage) {
     if (skippedNext) {
       toast(FLOW7_META[stage].name + '已定稿并保存；「' + FLOW7_META[skippedNext].name + '」已有内容，已保留未自动覆盖（可在「' + FLOW7_META[skippedNext].name + '」模块点「重新生成」手动更新）', 'checkCircle');
     } else {
-      toast(FLOW7_CONFIRM_DONE[stage] || '已定稿', 'checkCircle');
+      const finalSkipped = stage === 'final' && !flow7FallbackFinalVideos(f, curP()).length;
+      toast(finalSkipped ? '未放入成片，已直接确认定稿完成流程' : (FLOW7_CONFIRM_DONE[stage] || '已定稿'), 'checkCircle');
     }
     renderAll();
   }).catch(function (err) {

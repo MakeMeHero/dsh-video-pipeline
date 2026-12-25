@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * Regression test: storyboard shot count and sum(dur) must match the configured
- * target duration (e.g. 5s -> 1 shot / 5s total, 10s -> 2 shots / 10s total).
+ * Regression test: storyboard shot count and per-shot durations follow shot
+ * content rather than strict 5s slicing. Target duration is a reference with an
+ * allowed 0-5s overshoot; the plugin must not merge shots or rescale durations.
  *
  * Uses the real built client, real host.js handler and real flow7.js logic; only
- * ctx.llm.stream is replaced with a deterministic model that deliberately returns
- * 7 over-budget shots to verify both retry feedback and deterministic fitting.
+ * ctx.llm.stream is replaced with a deterministic model returning non-uniform shots.
  *
  * Run: node plugin/test/run-duration-test.mjs
  * Optional env: PLAYWRIGHT_PACKAGE_DIR, CHROMIUM_EXECUTABLE_PATH
@@ -56,9 +56,16 @@ try {
     fs.mkdirSync(path.join(fixtureRoot, d), { recursive: true });
   }
 
-  check('分镜数量推算表（每镜约5秒）符合预期',
-    [[5, 1], [6, 1], [7, 1], [8, 2], [10, 2], [12, 2], [13, 3], [15, 3], [30, 6], [60, 12]].every(([d, n]) => flow7.flow7PlannedShotCount(d) === n));
+  check('归一化不再按 5 秒推算合并镜头或缩放秒数',
+    (() => {
+      const r = flow7.normalizeStageResult('storyboard', {
+        globalStyle: '日系二维手绘暖色胶片风',
+        shots: [4, 7, 3, '6秒'].map((dur, i) => ({ label: String(i + 1), dur, combined: '景别与运镜：固定中景\n画面与角色动作：动作' + i + '\n转场：硬切', sound: '声' + i }))
+      }, { duration: 5 });
+      return r.shots.length === 4 && r.shots.map((s) => s.dur).join(',') === '4,7,3,6';
+    })());
 
+  let mockDurs = [4, 7, 3];
   const llmCalls = [];
   const mockLlm = {
     stream(opts) {
@@ -66,8 +73,8 @@ try {
       llmCalls.push({ system: opts.system || '', user });
       const payload = {
         globalStyle: '日系二维手绘，暖色胶片质感，16:9', aspect: '16:9',
-        shots: Array.from({ length: 7 }, (_, i) => ({
-          label: String(i + 1), dur: i === 6 ? '4' : '3',
+        shots: mockDurs.map((d, i) => ({
+          label: String(i + 1), dur: String(d),
           combined: '景别与运镜：固定中景\n画面与角色动作：角色A执行动作' + (i + 1) + '\n转场：硬切',
           sound: '角色A脚步声' + (i + 1)
         }))
@@ -171,23 +178,24 @@ try {
   })()`);
   await page.waitForFunction(`!!(${SR}) && !!${SR}.querySelector('[data-act="f7-regen"][data-f7-stage="storyboard"]')`);
   await page.locator('.f7-view-head [data-act="f7-regen"][data-f7-stage="storyboard"]').click();
-  await page.waitForFunction(`!!(${SR}) && ${SR}.querySelectorAll('#content .f7-script-row:not(.f7-script-thead)').length === 1 && !${SR}.querySelector('.f7-busybar')`, null, { timeout: 20000 });
+  await page.waitForFunction(`!!(${SR}) && ${SR}.querySelectorAll('#content .f7-script-row:not(.f7-script-thead)').length === 3 && !${SR}.querySelector('.f7-busybar')`, null, { timeout: 20000 });
   await page.waitForTimeout(500);
   const b5 = await readBoard();
   await page.locator('[data-act="f7-confirm"][data-f7-stage="storyboard"]').click();
   await page.waitForTimeout(1500);
   const diskPath5 = path.join(fixtureRoot, '03.脚本', '分镜脚本.md');
   const disk5 = fs.existsSync(diskPath5) ? flow7.parseStageContent('storyboard', fs.readFileSync(diskPath5, 'utf8')).storyboardShots : [];
-  check('UI 设置 5 秒后生成脚本：即使模型每次都返回 7 镜，页面最终只有 1 镜、5 秒、标题合计一致',
-    b5.count === 1 && b5.durs.join() === '5' && b5.head.includes('1 镜') && b5.head.includes('合计 5s / 目标 5s'),
+  check('UI 设置 5 秒后生成脚本：模型按镜头长短返回 3 镜 [4,7,3]，页面保留 3 镜原秒数不合并、标题合计一致',
+    b5.count === 3 && b5.durs.join() === '4,7,3' && b5.head.includes('3 镜') && b5.head.includes('合计 14s / 目标 5s'),
     b5);
-  check('5 秒分镜落盘 03.脚本/分镜脚本.md 只有 1 行且秒数为 5',
-    disk5.length === 1 && String(disk5[0].dur) === '5', JSON.stringify({ disk: disk5.map((r) => ({ label: r.label, dur: r.dur })), writeResponses }));
+  check('5 秒参考分镜落盘 03.脚本/分镜脚本.md 保留 3 行与原秒数',
+    disk5.length === 3 && disk5.map((r) => String(r.dur)).join(',') === '4,7,3', JSON.stringify({ disk: disk5.map((r) => ({ label: r.label, dur: r.dur })), writeResponses }));
   const sbCalls5 = llmCalls.filter((c) => c.system.includes('[flow7-stage:storyboard]'));
-  check('5 秒生成请求把硬约束 5 秒与 1 镜传给模型（非默认 30 秒）',
-    sbCalls5.length > 0 && sbCalls5.every((c) => c.system.includes('全片目标总时长严格为 5 秒') && c.user.includes('正好 1 个镜头')));
+  check('5 秒生成请求把 5 秒作为参考值并说明 0–5 秒浮动与不固定镜数（非硬约束、非每镜 5 秒等分）',
+    sbCalls5.length > 0 && sbCalls5.every((c) => c.system.includes('参考总时长约 5 秒') && c.system.includes('0–5 秒') && c.user.includes('参考总时长：约 5 秒') && !c.system.includes('必须正好拆成') && !c.system.includes('按每镜约 5 秒由总时长推算')));
 
   // Change duration to 10s and regenerate
+  mockDurs = [7, 4, 3];
   await page.evaluate(`(() => { ${SR}.querySelector('#pipeline-bar [data-view="fs-script"]').click(); })()`);
   await page.waitForFunction(`!!(${SR}) && !!${SR}.querySelector('[data-f7="durationInput"]')`);
   await page.locator('[data-f7="durationInput"]').fill('10');
@@ -196,14 +204,14 @@ try {
   await page.waitForFunction(`!!(${SR}) && !!${SR}.querySelector('.f7-view-head [data-act="f7-regen"][data-f7-stage="storyboard"]')`);
   const callsBefore10 = llmCalls.length;
   await page.locator('.f7-view-head [data-act="f7-regen"][data-f7-stage="storyboard"]').click();
-  await page.waitForFunction(`(() => { const sr = ${SR}; return sr.querySelectorAll('#content .f7-script-row:not(.f7-script-thead)').length === 2 && !sr.querySelector('.f7-busybar'); })()`, null, { timeout: 20000 });
+  await page.waitForFunction(`(() => { const sr = ${SR}; return sr.querySelectorAll('#content .f7-script-row:not(.f7-script-thead)').length === 3 && !sr.querySelector('.f7-busybar') && sr.querySelector('[data-f7="sbDur"]').value === '7'; })()`, null, { timeout: 20000 });
   await page.waitForTimeout(500);
   const b10 = await readBoard();
   const sum10 = b10.durs.reduce((a, d) => a + Number(d), 0);
-  check('改为 10 秒后重新生成：推算为 2 镜且秒数之和精确为 10 秒',
-    b10.count === 2 && sum10 === 10 && b10.head.includes('2 镜') && b10.head.includes('合计 10s / 目标 10s'), b10);
-  check('10 秒模型请求包含 2 镜硬约束与 10 秒总时长',
-    llmCalls.slice(callsBefore10).some((c) => c.user.includes('正好 2 个镜头') && c.system.includes('全片目标总时长严格为 10 秒')));
+  check('改为 10 秒后重新生成：保留模型给的 3 镜与秒数 [7,4,3]（总和 14 落在 10–15 区间），不被改写成 2 镜',
+    b10.count === 3 && b10.durs.join() === '7,4,3' && sum10 === 14 && b10.head.includes('3 镜') && b10.head.includes('合计 14s / 目标 10s'), b10);
+  check('10 秒模型请求包含参考总时长 10 秒与 10–15 秒区间、不限制固定镜数',
+    llmCalls.slice(callsBefore10).some((c) => c.user.includes('参考总时长：约 10 秒') && c.user.includes('10–15 秒') && !c.user.includes('正好') && c.system.includes('不固定分镜数量')));
 
 await page.screenshot({ path: path.join(shotDir, 'duration-consistency-storyboard.png') });
   const bodyText = await page.evaluate(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.textContent);

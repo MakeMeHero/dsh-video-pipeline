@@ -78,7 +78,7 @@
 .vs-bskin-pv .pv-lines i:last-child { width: 70%; }
 .vs-bskin-pv .pv-cards { display: flex; gap: 4px; height: 22px; }
 .vs-bskin-pv .pv-cards i { display: block; flex: 1; border-radius: 3px; background: var(--pv-card, #fff); border: 1px solid var(--pv-card-border, #ddd); }
-.vs-bskin-pv-paper { background: #f7f5f1; color: #d9411c; --pv-thumb: linear-gradient(135deg, #f0d2bf, #b47d5e); --pv-title: #1c1b18; --pv-line: #8d867b; --pv-card: #fff; --pv-card-border: #e4dfd6; }
+.vs-bskin-pv-paper { background: #f9fafb; color: #d9411c; --pv-thumb: linear-gradient(135deg, #f0d2bf, #b47d5e); --pv-title: #1c1b18; --pv-line: #8d867b; --pv-card: #fff; --pv-card-border: #e4dfd6; }
 .vs-bskin-pv-handmade { background: #e9dcc2; color: #b23a24; --pv-thumb: linear-gradient(135deg, #d7b78a, #7a5a3a); --pv-title: #2f2820; --pv-line: #5a4d3c; --pv-card: #f4ecd8; --pv-card-border: #c3ad8c; }
 .vs-bskin-pv-handmade .pv-cards i { border-style: dashed; }
 .vs-bskin-pv-studio { background: #0f1013; color: #f58a1f; --pv-thumb: linear-gradient(135deg, #2b3140, #11141a 70%); --pv-title: #eceef2; --pv-line: #6e7480; --pv-card: #1d1f24; --pv-card-border: #2d313a; }
