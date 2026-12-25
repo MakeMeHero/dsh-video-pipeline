@@ -18,7 +18,18 @@ function collect(dir) {
 for (const sub of ['lib', 'scripts', 'src', 'test']) collect(path.join(pluginDir, sub));
 files.sort();
 
+const srcDir = path.join(pluginDir, 'src') + path.sep;
+
 for (const file of files) {
+  if (file.startsWith(srcDir)) {
+    try {
+      new Function(fs.readFileSync(file, 'utf8'));
+      continue;
+    } catch (err) {
+      process.stderr.write(`语法检查失败：${path.relative(pluginDir, file)}\n${err.stack || err.message}\n`);
+      process.exit(1);
+    }
+  }
   const result = spawnSync(process.execPath, ['--check', file], { encoding: 'utf8' });
   if (result.status !== 0) {
     process.stderr.write(`语法检查失败：${path.relative(pluginDir, file)}\n${result.stderr || result.stdout}`);

@@ -86,11 +86,12 @@
 │   ├── lib/
 │   │   ├── host.js               Host 路由、状态、文件夹选择与只读媒体流
 │   │   ├── flow7.js              七模块流程、模型调用、Markdown 读写
+│   │   ├── flow7-config.js       七阶段定义、目录、文件名与上下游唯一配置源
 │   │   ├── folder-scan.js        项目目录扫描与旧结构兼容
 │   │   ├── media-import.js       媒体导入、去重、版本与绑定清单
 │   │   ├── prompt-packs.js       按环节加载和组装提示词规则包
-│   │   └── client.js             前端构建产物（由构建脚本生成）
-│   ├── src/                      前端源码、模板与七模块样式
+│   │   └── client.js             前端构建产物（由构建脚本生成，不要手改）
+│   ├── src/                      正式前端源码（runtime-core、flow7/01–08 分片）、模板与样式
 │   ├── prompt-packs/             六份生成规则及其来源、许可说明
 │   ├── assets/                   内置样片素材与手帐字体
 │   ├── test/                     Playwright 端到端测试与样式回归
@@ -98,7 +99,7 @@
 │   ├── cordis.patch.yml          DSH Host 插件注册
 │   └── package.json              插件清单与版本约束
 ├── workbench-prototype.html      可独立打开的纯前端交互原型
-├── prototype.css / prototype.js  原型样式与运行逻辑
+├── prototype.css / prototype.js  原型样式与运行逻辑（仅设计演示，不参与插件构建）
 ├── workbench-handmade-board.html 手作手帐风格选型稿
 ├── workbench-dark-studio.html    暗场剪辑台风格选型稿
 ├── PRODUCT.md                    原型的产品事实与范围
@@ -128,13 +129,17 @@ npx playwright install chromium
 
 | 命令 | 内容 |
 |---|---|
-| `npm run build` | 从原型与 `plugin/src` 重新生成 `plugin/lib/client.js` |
+| `npm run build` | 组合 `plugin/src` 正式源码与 `flow7-config.js`，生成 `plugin/lib/client.js` |
+| `npm run check:build` | 校验已提交的 `client.js` 与当前正式源码重新组合的结果一致 |
 | `npm run check:syntax` | 对 `lib`、`scripts`、`src`、`test` 下全部 JS/MJS 做语法检查 |
-| `npm run test:unit` | Node 原生快速单元测试，覆盖 Markdown、模型归一化、路径校验、命名与清单迁移 |
+| `npm run test:unit` | Node 原生快速单元测试，覆盖 Markdown、模型归一化、路径校验、命名、清单迁移与构建契约 |
 | `npm run test:e2e` | 主流程、时长、空状态迁移、状态恢复、并发合并五套浏览器测试 |
 | `npm run test:style` | 三款皮肤、多宽度的响应式布局审计 |
 | `npm test` | 单元测试 + 全部浏览器与样式回归 |
-| `npm run verify` | 构建 + 全量语法检查 + 完整 `npm test` |
+| `npm run verify` | 构建 + 产物一致性 + 全量语法检查 + 完整 `npm test` |
+
+- 七阶段的 key、目录名、固定文件名、图标与上下游关系只在 `plugin/lib/flow7-config.js` 维护：Host 直接导入，构建时注入前端 `FLOW7_SHARED_CONFIG` 后派生各映射。
+- `plugin/lib/client.js` 是生成产物（`.gitattributes` 标记 `linguist-generated`），评审代码请看 `plugin/src/`；修改前端或阶段配置后先运行 `npm run build` 再提交产物。
 
 - 插件没有额外的 npm 运行时依赖；`playwright` 仅为 `devDependencies`。如需复用外部浏览器，仍可设置 `CHROMIUM_EXECUTABLE_PATH`；如需复用外部 Playwright 包，可设置 `PLAYWRIGHT_PACKAGE_DIR`。
 - 端到端测试启动本地 HTTP 服务，复用真实 Host 处理逻辑，只把 `ctx.llm.stream` 替换为确定性的 mock；测试使用临时自生成夹具，不读写用户私人项目。截图与结果写入被忽略的 `.impeccable/review/`。

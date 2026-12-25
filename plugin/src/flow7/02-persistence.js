@@ -1,0 +1,254 @@
+function flow7PayloadFor(stage, f) {
+  if (stage === 'script') return { scriptText: f.scriptText };
+  if (stage === 'char') return { items: f.charPrompts };
+  if (stage === 'storyboard') return { globalStyle: f.globalStyle, aspect: f.aspect, shots: f.storyboard };
+  if (stage === 'keyframe') return { items: f.keyframes };
+  if (stage === 'shot') return { items: f.shotPrompts };
+  if (stage === 'sound') return { bgm: f.soundBgm, cues: f.soundCues };
+  return null;
+}
+function flow7WriteToDisk(stage, quiet) {
+  const f = flow7State(); const p = curP();
+  const payload = flow7PayloadFor(stage, f);
+  if (!f || !p || !payload) return Promise.resolve({ ok: false, error: '当前没有可保存的项目内容' });
+  return fetch('/video-workbench/api/flow7/write', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ rootDir: f.rootDir, fileKey: stage, payload: payload })
+  }).then(function (r) {
+    return r.text().then(function (text) {
+      let j = null;
+      try { j = text ? JSON.parse(text) : null; } catch (e) { /* non-JSON error page */ }
+      if (j && typeof j === 'object' && j.error) return { ok: !!(r.ok && j.ok), error: String(j.error), httpStatus: r.status };
+      if (r.ok && j && j.ok) return { ok: true, httpStatus: r.status };
+      return { ok: false, httpStatus: r.status, error: 'HTTP ' + r.status + (r.status === 404 || r.status === 405 ? '（保存接口不可用：插件后端可能尚未加载最新版本，请重载插件或重启 DSH）' : '') };
+    });
+  }).then(function (res) {
+    if (!res.ok && !quiet) toast('写入文件夹失败：' + (res.error || '未知错误'), 'warn');
+    return res;
+  }).catch(function (err) {
+    const msg = '网络异常（' + String(err && err.message || err) + '）';
+    if (!quiet) toast('写入文件夹失败：' + msg, 'warn');
+    return { ok: false, error: msg };
+  });
+}
+function flow7SaveFailText(stage, res) {
+  const meta = FLOW7_META[stage];
+  return '保存「' + ((meta && meta.name) || stage) + '」到项目文件夹失败：' + ((res && res.error) || '未知错误');
+}
+function flow7SaveGenerated(stage, f) {
+  return flow7WriteToDisk(stage, true).then(function (wr) {
+    if (!wr.ok) { f.error = '草稿已生成，但写入项目文件夹失败：' + (wr.error || '未知错误'); f.errorStage = stage; renderAll(); }
+    return wr;
+  });
+}
+function flow7ScheduleSave(stage) {
+  const p = curP(); if (!p) return;
+  const key = p.id + ':' + stage;
+  if (flow7SaveTimers[key]) clearTimeout(flow7SaveTimers[key]);
+  flow7SaveTimers[key] = setTimeout(function () {
+    flow7SaveTimers[key] = null;
+    flow7WriteToDisk(stage, true).then(function (wr) {
+      if (wr.ok) return;
+      const f = flow7State();
+      if (f) { f.error = '自动保存草稿到项目文件夹失败：' + (wr.error || '未知错误'); f.errorStage = stage; renderAll(); }
+    });
+  }, 800);
+}
+function flow7CallGenerate(stage, data) {
+  const f = flow7State();
+  const payloadData = Object.assign({}, data || {});
+  if (stage === 'shot' && f && curP() && !payloadData.shotRefs) {
+    const p = curP();
+    const rows = (f.storyboard && f.storyboard.length ? f.storyboard : (f.shotPrompts || []));
+    payloadData.shotRefs = rows.map(function (r) {
+      const lbl = String(r.label);
+      const st = flow7KfSlotState(f, p, lbl);
+      const hf = !!(st && st.first && !st.firstIsProto);
+      const hl = !!(st && st.last && !st.lastIsProto);
+      const rc = st && Array.isArray(st.refs) ? st.refs.filter(function (im) { return im && !im.proto && !im.offDisk; }).length : 0;
+      return { label: lbl, hasFirst: hf, hasLast: hl, refCount: rc };
+    });
+  }
+  return fetch('/video-workbench/api/flow7/generate', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ stage: stage, data: payloadData })
+  }).then(function (r) {
+    return r.json().catch(function () { return null; }).then(function (j) {
+      return { ok: r.ok && j && j.ok, result: j && j.result, promptMeta: j && j.promptMeta, error: (j && j.error) || ('HTTP ' + r.status) };
+    });
+  });
+}
+function flow7ShotRowFromPrototype(s, i) {
+  const label = String(s.label || s.num || (i + 1));
+  const dur = String(s.dur || Math.round(s.actualDur || 5));
+  return {
+    label: label, dur: dur,
+    combined: '景别与运镜：' + (s.shotSize || '待填写') + (s.camera ? '，' + s.camera : '') + '\n画面与角色动作：' + (s.desc || '') + '\n转场：' + (s.transition || '硬切'),
+    sound: s.sound || s.line || ''
+  };
+}
+function flow7ApplyMediaArrays(f, m) {
+  if (!m) return;
+  f.charImages = Array.isArray(m.charImages) ? m.charImages : [];
+  f.keyframeImages = Array.isArray(m.keyframeImages) ? m.keyframeImages : [];
+  f.shotVideos = Array.isArray(m.shotVideos) ? m.shotVideos : [];
+  f.soundFiles = Array.isArray(m.soundFiles) ? m.soundFiles : [];
+  f.finalVideos = Array.isArray(m.finalVideos) ? m.finalVideos : [];
+}
+function flow7MediaSignature(f) {
+  const pack = (arr) => (arr || []).map(function (x) { return [x.rel || x.name, x.size || 0, x.mtimeMs || 0]; });
+  const mb = flow7Manifest(f);
+  return JSON.stringify([pack(f.charImages), pack(f.keyframeImages), pack(f.shotVideos), pack(f.soundFiles), pack(f.finalVideos), mb.items.length, mb.selected]);
+}
+function flow7LoadDisk(opts) {
+  const force = !!(opts && opts.force);
+  const auto = !!(opts && opts.auto);
+  const f = flow7State(); const p = curP();
+  if (!f || !p) return;
+  if (f.loadingDisk && !force) return Promise.resolve(false);
+  if (!f.rootDir) return Promise.resolve(false);
+  f.loadingDisk = true;
+  const pid = p.id;
+  return fetch('/video-workbench/api/flow7/disk?rootDir=' + encodeURIComponent(f.rootDir), { cache: 'no-store' })
+    .then(function (res) { return res.json().catch(function () { return null; }); })
+    .then(function (data) {
+      f.loadingDisk = false; f.diskLoaded = true;
+      if (!data || !data.ok) {
+        if (force) toast('读取项目文件夹失败：' + ((data && data.error) || '未知错误'), 'warn');
+        return false;
+      }
+      if (!curP() || curP().id !== pid) return false;
+      const prevSig = flow7MediaSignature(f);
+      const prevIbSig = flow7InboxListSig();
+      const t = data.text || {}; const m = data.media || {};
+      flow7ApplyMediaArrays(f, m);
+      if (data.mediaBindings && Array.isArray(data.mediaBindings.items)) f.mediaBindings = data.mediaBindings;
+      if (data.folderId) f.folderId = data.folderId;
+      if (Array.isArray(data.inboxFiles)) {
+        f.inboxFiles = data.inboxFiles;
+        flow7SyncInboxFromServer(data.inboxFiles, f.mediaBindings || {});
+      }
+      f.legacyFileName = (data.files && data.files.legacyFileName) || '';
+      const fill = !f.hydrated || force;
+      if (!f.hydrated) {
+        f.hydrated = true;
+        // First hydration: never clobber text already persisted in plugin state; fill empty fields from disk/legacy
+        if (!f.scriptText && t.scriptText) f.scriptText = t.scriptText;
+        if (!f.scriptText) f.scriptText = p.scriptText || '';
+        if (t.globalStyle && !f.globalStyle) f.globalStyle = t.globalStyle;
+        if (t.aspect) f.aspect = t.aspect;
+        if (Array.isArray(t.charItems) && t.charItems.length && !f.charPrompts.length) {
+          f.charPrompts = t.charItems.map(function (it) { return { key: it.key, name: it.name, prompt: it.prompt, edited: false }; });
+        }
+        if (!f.storyboard.length) {
+          if (Array.isArray(t.storyboardShots) && t.storyboardShots.length) f.storyboard = t.storyboardShots;
+          else if (p.shots && p.shots.length) f.storyboard = p.shots.map(flow7ShotRowFromPrototype);
+        }
+        if (Array.isArray(t.keyframes) && t.keyframes.length && !f.keyframes.length) f.keyframes = t.keyframes;
+        if (Array.isArray(t.shotPrompts) && t.shotPrompts.length && !f.shotPrompts.length) f.shotPrompts = t.shotPrompts;
+        if (t.soundBgm) f.soundBgm = t.soundBgm;
+        if (Array.isArray(t.soundCues) && t.soundCues.length && !f.soundCues.length) f.soundCues = t.soundCues;
+      } else if (fill) {
+        if (!f.scriptText && t.scriptText) f.scriptText = t.scriptText;
+        if (!f.globalStyle && t.globalStyle) f.globalStyle = t.globalStyle;
+        if (!f.charPrompts.length && Array.isArray(t.charItems)) f.charPrompts = t.charItems;
+        if (!f.keyframes.length && Array.isArray(t.keyframes)) f.keyframes = t.keyframes;
+        if (!f.shotPrompts.length && Array.isArray(t.shotPrompts)) f.shotPrompts = t.shotPrompts;
+        if (!f.soundBgm && t.soundBgm) f.soundBgm = t.soundBgm;
+        if (!f.soundCues.length && Array.isArray(t.soundCues)) f.soundCues = t.soundCues;
+      }
+      if (auto && prevSig === flow7MediaSignature(f)) {
+        flow7RenderInboxBadge();
+        if (flow7Inbox.open && prevIbSig !== flow7InboxListSig()) flow7RenderInbox();
+        return true;
+      }
+      if (auto && root.__vsFileDragOver) return true;
+      if (force) toast('已重新扫描项目文件夹：图片 / 视频 / 音频素材已更新', 'refresh');
+      renderAll();
+      flow7RenderInboxBadge();
+      return true;
+    })
+    .catch(function () { f.loadingDisk = false; if (force) toast('读取项目文件夹失败：网络异常', 'warn'); return false; });
+}
+function flow7EnsureLoaded() {
+  const f = flow7State();
+  if (!f) return;
+  if (f.hydrated || f.loadingDisk) return;
+  flow7LoadDisk({ force: false });
+}
+
+// ---------------- Clipboard fast copy button ----------------
+function flow7CopyText(text) {
+  const s = String(text == null ? '' : text);
+  if (!s.trim()) { toast('没有可复制的内容', 'info'); return; }
+  const done = function () { toast('已复制到剪贴板，可直接粘贴到外部平台', 'check'); };
+  const fallback = function () {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = s;
+      ta.style.position = 'fixed'; ta.style.left = '-9999px'; ta.style.top = '0';
+      (root || document.body).appendChild(ta);
+      ta.focus(); ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      if (ok) done(); else toast('复制失败，请手动选中文字按 Ctrl+C', 'warn');
+    } catch (e) { toast('复制失败，请手动选中文字按 Ctrl+C', 'warn'); }
+  };
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    navigator.clipboard.writeText(s).then(done).catch(fallback);
+  } else fallback();
+}
+function flow7StoryboardAllText(f) {
+  return (f.storyboard || []).map(function (r) {
+    return '镜头' + r.label + '（建议 ' + (r.dur || '5') + 's）\n' + String(r.combined || '').trim();
+  }).join('\n\n');
+}
+function flow7SoundAllText(f) {
+  const lines = ['【整体背景音乐建议】', String(f.soundBgm || '').trim(), ''];
+  (f.soundCues || []).forEach(function (c) {
+    lines.push('【镜头 ' + c.label + ' · 音效建议】', String(c.sfx || '').trim(), '');
+  });
+  return lines.join('\n').trim();
+}
+function flow7CopyPayload(f, key) {
+  const k = String(key || '');
+  if (k === 'script') return f.scriptText;
+  if (k === 'global') return '画幅：' + (f.aspect || '16:9') + '\n' + (f.globalStyle || '');
+  if (k.indexOf('char:') === 0) {
+    const cp = (f.charPrompts || []).find(function (c) { return String(c.key) === k.slice(5); });
+    return cp ? cp.prompt : '';
+  }
+  if (k === 'storyboard-all') return flow7StoryboardAllText(f);
+  if (k.indexOf('storyboard:') === 0) {
+    const r = (f.storyboard || []).find(function (x) { return String(x.label) === k.slice(11); });
+    return r ? r.combined : '';
+  }
+  if (k === 'keyframes-all') {
+    return (f.keyframes || []).map(function (it) {
+      const lp = String(it.lastPrompt || '').trim();
+      return '镜头' + it.label + '\n' + String(it.prompt || '').trim() + (lp ? '\n\n【尾帧提示词】\n' + lp : '');
+    }).join('\n\n');
+  }
+  if (k.indexOf('keyframe:') === 0) {
+    const it = (f.keyframes || []).find(function (x) { return String(x.label) === k.slice(9); });
+    return it ? it.prompt : '';
+  }
+  if (k.indexOf('keyframe-last:') === 0) {
+    const it = (f.keyframes || []).find(function (x) { return String(x.label) === k.slice(14); });
+    return it ? (it.lastPrompt || '') : '';
+  }
+  if (k === 'shots-all') return (f.shotPrompts || []).map(function (it) { return '镜头' + it.label + '\n' + it.prompt; }).join('\n\n');
+  if (k.indexOf('shot:') === 0) {
+    const it = (f.shotPrompts || []).find(function (x) { return String(x.label) === k.slice(5); });
+    return it ? it.prompt : '';
+  }
+  if (k === 'sound-all') return flow7SoundAllText(f);
+  if (k === 'sound-bgm') return f.soundBgm || '';
+  if (k.indexOf('sound:') === 0) {
+    const c = (f.soundCues || []).find(function (x) { return String(x.label) === k.slice(6); });
+    return c ? c.sfx : '';
+  }
+  return '';
+}
+
+// ---------------- Media helpers (slot bindings + current version + disk fallback) ----------------

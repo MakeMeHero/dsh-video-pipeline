@@ -7,6 +7,7 @@
   "main": "./lib/host.js",
   "scripts": {
     "build": "node scripts/build.mjs",
+    "check:build": "node scripts/check-build.mjs",
     "check:syntax": "node scripts/check-syntax.mjs",
     "test:unit": "node --test \"test/unit/*.test.mjs\"",
     "test:ui": "node test/run-ui-test.mjs",
@@ -17,7 +18,7 @@
     "test:style": "node test/run-style-audit.mjs",
     "test:e2e": "npm run test:ui && npm run test:duration && npm run test:empty && npm run test:recovery && npm run test:merge",
     "test": "npm run test:unit && npm run test:e2e && npm run test:style",
-    "verify": "npm run build && npm run check:syntax && npm test"
+    "verify": "npm run check:build && npm run build && npm run check:syntax && npm test"
   },
   "devDependencies": {
     "playwright": "1.66.0"

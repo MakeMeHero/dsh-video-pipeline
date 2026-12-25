@@ -30,6 +30,8 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Install Chromium
         run: npx playwright install chromium
+      - name: Verify committed client bundle is up to date
+        run: npm run check:build
       - name: Build client bundle
         run: npm run build
       - name: Check syntax
@@ -40,5 +42,5 @@ jobs:
         run: npm run test:e2e
       - name: Responsive layout audit
         run: npm run test:style
-      - name: Verify committed client bundle is up to date
+      - name: Verify git tree has no uncommitted build changes
         run: git diff --exit-code -- lib/client.js

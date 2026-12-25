@@ -16,18 +16,9 @@ import crypto, { randomUUID } from 'node:crypto';
 import { parseShotInfo, readMp4Info } from './folder-scan.js';
 import { readMediaManifest, listInboxFiles, ensureInboxDir } from './media-import.js';
 import { buildStagePromptPack } from './prompt-packs.js';
+import { FLOW7_CONFIG, FLOW7_STAGES, FLOW7_UPSTREAM } from './flow7-config.js';
 
-export const FLOW7_STAGES = [
-  { key: 'script', view: 'fs-script', name: '剧本', subdir: '01.剧本', file: '剧本.md', icon: 'script', desc: '输入描述生成剧本 · 定稿出角色提示词' },
-  { key: 'char', view: 'fs-char', name: '角色', subdir: '02.角色', file: '角色提示词.md', icon: 'users', desc: '提示词调试与复制 · 定稿自动生成脚本' },
-  { key: 'storyboard', view: 'fs-storyboard', name: '脚本', subdir: '03.脚本', file: '分镜脚本.md', icon: 'board', desc: '全局风格与画幅定调 + 分镜脚本表 · 定稿出关键帧提示词' },
-  { key: 'keyframe', view: 'fs-keyframe', name: '关键帧', subdir: '04.关键帧', file: '关键帧提示词.md', icon: 'image', desc: '关键帧提示词与图片 · 定稿自动生成镜头提示词' },
-  { key: 'shot', view: 'fs-shot', name: '分镜', subdir: '05.分镜', file: '分镜提示词.md', icon: 'film', desc: '分镜提示词与镜头视频 · 逐镜分镜定稿' },
-  { key: 'sound', view: 'fs-sound', name: '声音', subdir: '06.声音', file: '声音方案.md', icon: 'audio', desc: '对应位置特效音与整体 BGM 建议' },
-  { key: 'final', view: 'fs-final', name: '成品', subdir: '07.成品', file: null, icon: 'clapper', desc: '最终合成成片 · 只读带声播放' }
-];
-
-export const FLOW7_UPSTREAM = { char: 'script', storyboard: 'char', keyframe: 'storyboard', shot: 'keyframe' };
+export { FLOW7_CONFIG, FLOW7_STAGES, FLOW7_UPSTREAM };
 
 export function getFlow7Spec(keyOrView) {
   return FLOW7_STAGES.find((s) => s.key === keyOrView || s.view === keyOrView) || null;
@@ -441,11 +432,11 @@ function listMediaFiles(rootReal, subdir, exts, folderId, withShotNum, isVideo) 
 export function listFlow7Media(rootReal) {
   const folderId = folderIdFor(rootReal);
   return {
-    charImages: listMediaFiles(rootReal, '02.角色', IMG_EXTS, folderId, false, false),
-    keyframeImages: listMediaFiles(rootReal, '04.关键帧', IMG_EXTS, folderId, true, false),
-    shotVideos: listMediaFiles(rootReal, '05.分镜', VID_EXTS, folderId, true, true),
-    soundFiles: listMediaFiles(rootReal, '06.声音', AUD_EXTS, folderId, false, false),
-    finalVideos: listMediaFiles(rootReal, '07.成品', VID_EXTS, folderId, false, true)
+    charImages: listMediaFiles(rootReal, getFlow7Spec('char').subdir, IMG_EXTS, folderId, false, false),
+    keyframeImages: listMediaFiles(rootReal, getFlow7Spec('keyframe').subdir, IMG_EXTS, folderId, true, false),
+    shotVideos: listMediaFiles(rootReal, getFlow7Spec('shot').subdir, VID_EXTS, folderId, true, true),
+    soundFiles: listMediaFiles(rootReal, getFlow7Spec('sound').subdir, AUD_EXTS, folderId, false, false),
+    finalVideos: listMediaFiles(rootReal, getFlow7Spec('final').subdir, VID_EXTS, folderId, false, true)
   };
 }
 
@@ -493,9 +484,10 @@ export function scanFlow7Disk(rootInput, opts = {}) {
 
   let legacy = { scriptText: '', storyboardShots: [], legacyFileName: '' };
   if (!sFile.exists || !sbFile.exists) {
-    const scriptDir = path.resolve(rootReal, '01.剧本');
+    const scriptSpec = getFlow7Spec('script');
+    const scriptDir = path.resolve(rootReal, scriptSpec.subdir);
     try {
-      const mds = fs.readdirSync(scriptDir).filter((f) => f.toLowerCase().endsWith('.md') && f !== '剧本.md').sort(naturalCompare);
+      const mds = fs.readdirSync(scriptDir).filter((f) => f.toLowerCase().endsWith('.md') && f !== scriptSpec.file).sort(naturalCompare);
       if (mds.length) {
         legacy = parseLegacyScriptMd(fs.readFileSync(path.join(scriptDir, mds[0]), 'utf8'), mds[0]);
       }
