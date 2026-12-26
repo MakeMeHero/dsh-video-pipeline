@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Dream Foundry · AI Video Production Workbench",
-    "description": "A 7-stage AI video production workbench (script → characters → storyboard script → keyframes → shot prompts → sound → final cut). Edit text and prompts per project folder, copy them with one click, finalize to lock them and auto-generate the next stage with a DSH model (follow DSH's default model or pick any selectable DSH model in plugin settings). Red = draft, green = finalized, amber = upstream changed; per-shot finalization; writes only fixed files per folder and never overwrites legacy scripts. Create a new project and its seven module folders inside a selected outer folder with Start Dreaming. Three skins: Luminous Light, Handmade Journal and Dark Studio."
+    "description": "Take one idea and seven clear stages through an AI short film. Dream Foundry brings Script → Characters → Storyboard Script → Keyframes → Shots → Sound → Final Cut into one local workbench: draft or rewrite text and prompts with a DSH model, copy them in one click, and sign off each stage; organize local images, video, and audio by shot, preview them, and keep multiple versions. Select an outer folder to create a project with Start Dreaming, then choose the model and one of three skins in DSH Plugin Manager → Dream Foundry → Settings. Text generation uses the model configured in DSH. The plugin creates text and organizes media only; it does not generate images, video, or audio. The native folder picker currently supports Windows only."
   }
 }

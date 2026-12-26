@@ -2,11 +2,25 @@
 
 English | [简体中文](README.md)
 
+**From one idea to a well-organized AI short film.**
+
 **Dream Foundry** is a local AI video production workbench for DeepSeek Harness (DSH). The repository is `dsh-video-pipeline`; the installable plugin package is `@makemehero008/dsh-video-pipeline`.
 
-It organizes an AI-assisted video project into seven stages: **Script → Characters → Storyboard Script → Keyframes → Shots → Sound → Final Cut**. Write or generate and refine text and prompts in the workbench, finalize each stage, copy prompts to external tools to produce media, then bring images, videos, and audio back into the project to choose versions, preview, and approve them in one place.
+It organizes an AI-assisted video project into seven stages: **Script → Characters → Storyboard Script → Keyframes → Shots → Sound → Final Cut**. Write or have a DSH model draft and refine text and prompts in the workbench, finalize each stage, copy prompts to external tools to produce media, then bring images, videos, and audio back into the project to organize them by shot, choose versions, preview with sound, and approve the final cut in one place.
 
 > It is not an image, video, or audio generator, and it is not a video editor. It covers the creative planning and prompt work before generation, asset organization after generation, and the human approvals and handoffs between stages.
+
+## Interface preview
+
+**Characters · turn a description into reusable prompts**
+
+![Dream Foundry Characters page: two sets of character prompts, copy buttons, and reference portraits side by side](plugin/docs/market-roles.png)
+
+**Shots · move each shot toward sign-off**
+
+![Dream Foundry Shots page: ten shot cards showing video prompts, the selected media version, and per-shot sign-off status](plugin/docs/market-storyboard.png)
+
+> Both screenshots use the Dark Studio skin. The same project can switch between Luminous Light, Handmade Journal, and Dark Studio.
 
 The workbench UI is currently in Chinese. UI labels below are quoted in Chinese with an English gloss where useful; the interface and detailed linked docs have not been fully localized yet.
 

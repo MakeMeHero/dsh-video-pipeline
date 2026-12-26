@@ -1,7 +1,7 @@
 {
   "name": "@makemehero008/dsh-video-pipeline",
   "version": "0.1.0",
-  "description": "造梦工厂 · 7 模块 AI 视频制作工作台：剧本→角色→脚本→关键帧→分镜→声音→成品；定稿门禁、一键复制提示词、调用 DSH 模型生成下一步文本（可在插件设置中选择跟随默认或指定 DSH 可选模型），红/绿/琥珀状态与逐镜分镜定稿，内置晨光纸白、手作手帐、暗场剪辑台三款皮肤。",
+  "description": "造梦工厂：把一句灵感推进成一部有章法的 AI 短片。七步串起剧本、角色、脚本、关键帧、分镜、声音与成品；DSH 模型起草提示词，逐环节定稿、一键复制，本地素材按镜头归档并保留版本，带声预览成片，内置三款皮肤。",
   "type": "module",
   "main": "./lib/host.js",
   "scripts": {
@@ -41,6 +41,7 @@
     "assets",
     "locale",
     "docs",
+    "screenshots.json",
     "icon.svg",
     "cordis.patch.yml"
   ],
