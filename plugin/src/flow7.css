@@ -427,13 +427,23 @@
 .vs-root .f7-noprj-card .f7-empty-actions .btn { display: inline-flex; align-items: center; gap: 6px; }
 .vs-root .f7-noprj-card .f7-empty-actions .ic { width: 16px; height: 16px; }
 .vs-root .f7-noprj-hint { font-size: 14px; color: var(--muted); opacity: .85; }
+/* 顶部胶囊区三个动作（素材收件箱 / 刷新项目素材 / 重置进度）共用同一套实体按钮外观：
+   卡片底 + 发丝描边 + 圆角，悬浮与收件箱展开态统一转成强调色描边。 */
 .vs-root .pb-right .f7-top-reset {
-  height: var(--project-bar-control-height, 30px); min-height: 0; padding: 0 10px; font-size: 14px; line-height: 1; border-radius: 8px; gap: 5px; white-space: nowrap;
+  height: var(--project-bar-control-height, 30px); min-height: 0; padding: 0 10px;
+  font-size: 14px; line-height: 1; font-weight: 600; border-radius: 8px; gap: 5px; white-space: nowrap;
+  border: 1px solid var(--border-strong); background: var(--panel); color: var(--text); box-shadow: var(--shadow-sm);
 }
-.vs-root .pb-right .f7-top-reset .ic { width: 14px; height: 14px; }
-.vs-root[data-skin="studio"] .pb-right .f7-top-reset { border-radius: 4px; background: transparent; border: 1px solid #2a2d34; color: #b3b8c2; }
-.vs-root[data-skin="studio"] .pb-right .f7-top-reset:hover { background: #1f2228; color: #eceef2; }
-.vs-root[data-skin="handmade"] .pb-right .f7-top-reset { font-family: var(--font-sans); border-style: dashed; }
+.vs-root .pb-right .f7-top-reset .ic { width: 14px; height: 14px; flex: none; }
+.vs-root .pb-right .f7-top-reset:hover:not(:disabled),
+.vs-root .pb-right .f7-top-reset[aria-expanded="true"] {
+  border-color: var(--accent); color: var(--accent-strong); background: var(--accent-soft);
+}
+.vs-root .pb-right .f7-top-reset:disabled { opacity: .55; }
+.vs-root[data-skin="studio"] .pb-right .f7-top-reset { border-radius: 4px; }
+.vs-root[data-skin="studio"] .pb-right .f7-top-reset:hover:not(:disabled),
+.vs-root[data-skin="studio"] .pb-right .f7-top-reset[aria-expanded="true"] { background: #1f2228; border-color: var(--accent); color: #eceef2; }
+.vs-root[data-skin="handmade"] .pb-right .f7-top-reset { border-radius: 5px; font-family: var(--font-sans); }
 .vs-root .f7-readonly-tag, .vs-root .f7-draft-tag {
   display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; font-size: 12.5px; font-weight: 700; white-space: nowrap; border: 1px solid transparent;
 }
@@ -676,13 +686,7 @@
   .vs-root .f7-inbox-body { grid-column: 1 / -1; grid-row: 2; }
 }
 
-.vs-root #project-pills .f7-inbox-top-btn {
-  border: 1px solid var(--border-strong); background: var(--panel); color: var(--text);
-  height: var(--project-bar-control-height, 30px); padding: 0 10px; border-radius: 8px; font-weight: 600;
-}
-.vs-root #project-pills .f7-inbox-top-btn:hover, .vs-root #project-pills .f7-inbox-top-btn[aria-expanded="true"] {
-  border-color: var(--accent); color: var(--accent-strong); background: var(--accent-soft);
-}
+.vs-root #project-pills .f7-inbox-top-btn { /* 仅作收件箱开关的状态钩子；按钮外观来自 .f7-top-reset */ }
 .vs-root .toast-wrap { transition: right .18s ease-out; }
 .vs-root .toast-wrap { position: absolute; right: 16px; bottom: 16px; max-width: min(420px, calc(100% - 32px)); }
 .vs-root.f7-inbox-open .toast-wrap { right: 428px; max-width: min(380px, calc(100% - 448px)); }

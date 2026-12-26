@@ -378,9 +378,11 @@ function renderFlow7Chrome() {
     const doneCount = FLOW7_ORDER.filter(function (stg) { return flow7IsDone(stg, f); }).length;
     pills.innerHTML =
       '<span class="tag tag-blue" title="7 个模块的定稿进度（成品为确认成片定稿）">' + ic('checkCircle') + '已定稿 ' + doneCount + '/7 模块</span>' +
-      '<button type="button" class="btn btn-ghost btn-sm f7-top-reset f7-inbox-top-btn" data-act="f7-inbox-open" aria-expanded="' + (flow7Inbox.open ? 'true' : 'false') + '" aria-controls="f7-inbox-layer" title="批量拖入图片或视频，自动预匹配后确认归档">' + (flow7Inbox.items.length ? '素材收件箱 (' + flow7Inbox.items.length + ')' : '素材收件箱') + '</button>' +
-      '<button type="button" class="btn btn-ghost btn-sm f7-top-reset f7-refresh-top-btn" data-act="f7-refresh-disk"' + (f.busy ? ' disabled' : '') + ' title="重新扫描当前项目文件夹，读取新落盘的素材（只读）">' + ic('refresh') + ' 刷新项目素材</button>' +
-      '<button type="button" class="btn btn-ghost btn-sm f7-top-reset" data-act="f7-reset" title="重置当前项目在插件里保存的 7 模块文本与定稿进度（不会删除项目文件夹里的文件）">' + ic('refresh') + '重置进度</button>';
+      // 三个顶部动作共用同一套实体按钮外观（素材收件箱 / 刷新项目素材 / 重置进度），
+      // f7-inbox-top-btn 仍是收件箱的状态钩子（aria-expanded 与测试选择器）。
+      '<button type="button" class="btn btn-sm f7-top-reset f7-inbox-top-btn" data-act="f7-inbox-open" aria-expanded="' + (flow7Inbox.open ? 'true' : 'false') + '" aria-controls="f7-inbox-layer" title="批量拖入图片或视频，自动预匹配后确认归档">' + (flow7Inbox.items.length ? '素材收件箱 (' + flow7Inbox.items.length + ')' : '素材收件箱') + '</button>' +
+      '<button type="button" class="btn btn-sm f7-top-reset f7-refresh-top-btn" data-act="f7-refresh-disk"' + (f.busy ? ' disabled' : '') + ' title="重新扫描当前项目文件夹，读取新落盘的素材（只读）">' + ic('refresh') + '刷新项目素材</button>' +
+      '<button type="button" class="btn btn-sm f7-top-reset" data-act="f7-reset" title="重置当前项目在插件里保存的 7 模块文本与定稿进度（不会删除项目文件夹里的文件）">' + ic('refresh') + '重置进度</button>';
   }
   const bar = byId('pipeline-bar');
   if (bar) {
