@@ -166,6 +166,15 @@ function flow7FallbackFinalVideos(f, p) {
 }
 
 // ---------------- HTML fragments ----------------
+// 视频缩略预览：直接用 <video preload="metadata"> 解码展示视频自身第一帧，
+// 底层垫一张参考图/图标兜底（解码中或编码不支持时不至于黑屏），中央常驻播放按钮。
+function f7VideoFirstFrameHtml(url, fallbackImgUrl, altText) {
+  const bg = fallbackImgUrl
+    ? '<img class="f7-first-frame-fallback" src="' + esc(fallbackImgUrl) + '" alt="' + esc(altText || '') + '" loading="lazy" aria-hidden="true">'
+    : '<span class="f7-video-ph" aria-hidden="true">' + ic('film') + '</span>';
+  return bg +
+    '<video class="f7-first-frame-video" src="' + esc(url) + '" preload="metadata" muted playsinline disablepictureinpicture tabindex="-1" aria-hidden="true"></video>';
+}
 function f7ThumbHtml(url, name, title) {
   return '<button type="button" class="f7-thumb-btn" data-act="preview-img" data-src="' + esc(url) + '" data-title="' + esc(title || name || '图片预览') + '" title="点击放大查看图片">' +
     '<img class="f7-thumb" src="' + esc(url) + '" alt="' + esc(name || '') + '" loading="lazy"></button>';

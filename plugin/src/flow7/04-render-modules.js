@@ -244,14 +244,13 @@ function renderFsShot(f) {
       const poster = flow7PosterFor(f, p, key);
       const done = !!(f.shotDone && f.shotDone[key]);
       const mediaInner = vid
-        ? (poster ? '<img class="media-main f7-shot-poster" src="' + esc(poster) + '" alt="镜头' + esc(key) + ' 分镜画面" loading="lazy">' : '<div class="f7-video-ph" aria-hidden="true">' + ic('film') + '</div>') +
-          '<div class="play-center">' + ic('play') + '</div>' +
-          '<span class="f7-video-badge">' + ic('play') + ' 点击播放镜头 ' + esc(key) + ' 片段</span>'
+        ? f7VideoFirstFrameHtml(vid.url, poster, '镜头' + key + ' 视频首帧') +
+          '<div class="play-center" aria-hidden="true">' + ic('play') + '</div>'
         : '<div class="f7-no-video">' + ic('film') + '<span>把镜头 ' + esc(key) + ' 的视频直接拖到这张卡，或点下方「导入视频」<br>自动复制进 ' + esc(flow7DirOf('shot')) + '，无需改名放目录</span></div>';
       return '<article class="shot-card f7-shot-card ' + (done ? 'f7-shot-done' : 'f7-shot-todo') + '" data-f7-label="' + esc(key) + '" data-f7-state="' + (done ? 'done' : 'todo') + '" data-drop-type="shot" data-drop-key="' + esc(key) + '" data-drop-slot="video">' +
         '<div class="shot-card-head"><span class="shot-head-left"><span class="shot-no">镜头 ' + esc(key) + '</span><span class="shot-dur">' + esc(row ? (row.dur + 's') : '') + '</span></span>' +
           '<span class="f7-shot-pill">' + (done ? ic('checkCircle') + ' 已定稿' : ic('clock') + ' 未定稿') + '</span></div>' +
-        '<div class="shot-media f7-shot-media" ' + (vid ? ('data-act="f7-play-video" role="button" tabindex="0" data-f7-url="' + esc(vid.url) + '" data-f7-title="镜头 ' + esc(key) + ' · 分镜视频预览" title="点击打开大视频框带声播放（默认不自动播放）"') : '') + '>' +
+        '<div class="shot-media f7-shot-media" ' + (vid ? ('data-act="f7-play-video" role="button" tabindex="0" data-f7-url="' + esc(vid.url) + '" data-f7-title="镜头 ' + esc(key) + ' · 分镜视频预览" title="点击播放镜头 ' + esc(key) + ' 视频（打开大视频框带声播放）"') : '') + '>' +
           mediaInner + '</div>' +
         f7ShotVersionsHtml(f, key, shotSt) +
         f7ImportRowHtml('shot', key, 'video', '视频', '新版本作为候选保留，不静默顶掉当前选用') +
@@ -331,9 +330,9 @@ function renderFsFinal(f) {
       const poster = flow7PosterFor(f, p, String(f.shotPrompts[i] && f.shotPrompts[i].label || (i + 1)));
       return '<article class="panel f7-card f7-final-card">' +
         '<div class="f7-final-thumb-wrap">' +
-          '<button type="button" class="f7-final-thumb" data-act="play-output" data-src="' + esc(v.url) + '" data-title="' + esc(v.name) + '" title="点击打开大视频框带声播放成片">' +
-            (poster ? '<img src="' + esc(poster) + '" alt="" loading="lazy">' : '<span class="f7-final-ph">' + ic('film') + '</span>') +
-            '<span class="play-center f7-final-play">' + ic('play') + '</span>' +
+          '<button type="button" class="f7-final-thumb" data-act="play-output" data-src="' + esc(v.url) + '" data-title="' + esc(v.name) + '" title="点击播放成片（打开大视频框带声播放）">' +
+            f7VideoFirstFrameHtml(v.url, poster, v.name) +
+            '<span class="play-center f7-final-play" aria-hidden="true">' + ic('play') + '</span>' +
           '</button>' +
         '</div>' +
         '<div class="f7-final-meta"><div class="f7-final-name">' + ic('clapper') + ' ' + esc(v.name) + '</div>' +

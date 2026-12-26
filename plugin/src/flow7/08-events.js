@@ -274,8 +274,8 @@ function flow7BindMediaEvents() {
       const it = flow7Inbox.items.find(function (x) { return x.id === id; });
       if (!it) return;
       if (!it.onDisk) {
-        try { if (it.previewUrl && it.previewUrl.indexOf('blob:') === 0) URL.revokeObjectURL(it.previewUrl); } catch (err) {}
         flow7Inbox.items = flow7Inbox.items.filter(function (x) { return x.id !== id; });
+        flow7RevokeBlobLater(it.previewUrl);
         flow7RenderInbox(); flow7RenderInboxBadge();
         return;
       }
@@ -390,7 +390,7 @@ function flow7BindMediaEvents() {
     doc.removeEventListener('pointerup', onInboxPointerUp, true);
     win.removeEventListener('resize', onInboxWinResize);
     if (flow7InboxGeoObserver) { flow7InboxGeoObserver.disconnect(); flow7InboxGeoObserver = null; }
-    flow7Inbox.items.forEach(function (it) { try { if (it.previewUrl) URL.revokeObjectURL(it.previewUrl); } catch (e) {} });
+    flow7Inbox.items.forEach(function (it) { flow7RevokeBlobLater(it.previewUrl); });
   });
 }
 flow7BindMediaEvents();

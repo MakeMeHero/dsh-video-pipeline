@@ -731,7 +731,7 @@ page.on('request', (r) => { if (r.url().indexOf('/video-workbench/assets/fonts/l
 page.on('response', (r) => { if (r.url().indexOf('/video-workbench/assets/fonts/lxgw-wenkai-screen/') >= 0) fontResponses.push(r.status()); });
 page.on('requestfailed', (r) => {
   const errorText = r.failure() && r.failure().errorText;
-  if (errorText === 'net::ERR_ABORTED' && (/\/video-workbench\/(assets|folder-media|original-video)\//i.test(r.url()) || r.url().includes('/video-workbench/api/state'))) return;
+  if (errorText === 'net::ERR_ABORTED' && (/^blob:/i.test(r.url()) || /\/video-workbench\/(assets|folder-media|original-video)\//i.test(r.url()) || r.url().includes('/video-workbench/api/state'))) return;
   requestFailures.push(r.url() + ' :: ' + errorText);
 });
 
@@ -1219,6 +1219,11 @@ try {
   await nav('fs-shot');
   await page.waitForFunction(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; return sr.querySelectorAll('.f7-shot-card').length === 3; }, null, { timeout: 6000 });
   await page.waitForTimeout(400);
+  await page.waitForFunction(() => {
+    const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+    const vs = Array.from(sr.querySelectorAll('.f7-shot-card .f7-shot-media video.f7-first-frame-video'));
+    return vs.length === 3 && vs.every((v) => v.readyState >= 2 && v.videoWidth > 0 && v.paused);
+  }, null, { timeout: 12000 });
   const shotInit = await page.evaluate(() => {
     const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
     const cards = Array.from(sr.querySelectorAll('.f7-shot-card'));
@@ -1229,7 +1234,19 @@ try {
       states: cards.map((c) => c.getAttribute('data-f7-state')),
       todoCls: cards.every((c) => c.classList.contains('f7-shot-todo')),
       prompts: cards.map((c) => c.querySelector('[data-f7="shotPrompt"]').value),
-      videos: cards.map((c) => { const m = c.querySelector('.f7-shot-media'); return { url: m.getAttribute('data-f7-url'), hasVideo: !!m.getAttribute('data-f7-url'), badge: (m.querySelector('.f7-video-badge') || {}).textContent || '' }; }),
+      videos: cards.map((c) => {
+        const m = c.querySelector('.f7-shot-media');
+        const v = m.querySelector('video.f7-first-frame-video');
+        const pc = m.querySelector('.play-center');
+        const pcs = pc ? getComputedStyle(pc) : null;
+        return {
+          url: m.getAttribute('data-f7-url'),
+          hasVideo: !!m.getAttribute('data-f7-url'),
+          videoSrc: v ? v.getAttribute('src') : '',
+          frameReady: !!(v && v.readyState >= 2 && v.videoWidth > 0 && v.paused),
+          playIconVisible: !!(pcs && pcs.display !== 'none' && Number(pcs.opacity) > 0.5)
+        };
+      }),
       statusTodo: st.classList.contains('f7-state-todo'), statusText: st.textContent,
       pipePartial: sr.querySelector('#pipeline-bar [data-view="fs-shot"]').classList.contains('f7-step-todo'),
       bg: getComputedStyle(cards[0]).backgroundColor,
@@ -1239,7 +1256,7 @@ try {
   });
   check('分镜 page shows 3 shot cards, all red 未定稿 with per-shot 分镜定稿 buttons', shotInit.count === 3 && shotInit.labels.join('') === '123' && shotInit.states.every((s) => s === 'todo') && shotInit.todoCls && shotInit.confirmBtns.every(Boolean) && shotInit.prompts.every((p) => p.includes('MOCK-') && p.includes('视频提示词')), JSON.stringify({ count: shotInit.count, states: shotInit.states }));
   check('分镜 module status text shows 未定稿 · 已定稿 0/3 and pipeline step is red', shotInit.statusTodo && /未定稿.*0\/3/.test(shotInit.statusText) && shotInit.pipePartial, shotInit.statusText.replace(/\s+/g, ' ').slice(0, 120));
-  check('each shot card finds its real 05.分镜/镜头N.mp4 from disk (3 playable video entries)', shotInit.videos.every((v) => v.hasVideo && /\/folder-media\/.+\/05\.%E5%88%86%E9%95%9C\/%E9%95%9C%E5%A4%B4[123]\.mp4/.test(v.url)) && shotInit.videos.every((v) => v.badge.includes('点击播放')), JSON.stringify(shotInit.videos.map((v) => v.url && v.url.slice(-22))));
+  check('each shot card shows its real 05.分镜 video first frame with a visible centered play icon', shotInit.videos.every((v) => v.hasVideo && /\/folder-media\/.+\/05\.%E5%88%86%E9%95%9C\/%E9%95%9C%E5%A4%B4[123]\.mp4/.test(v.url)) && shotInit.videos.every((v) => v.videoSrc === v.url && v.frameReady && v.playIconVisible), JSON.stringify(shotInit.videos.map((v) => ({ src: v.videoSrc && v.videoSrc.slice(-22), ready: v.frameReady, icon: v.playIconVisible }))));
   await copyAndCheck('[data-act="f7-copy"][data-f7-copy="shot:1"]', shotInit.prompts[0], '分镜 镜头1 复制提示词');
   await page.screenshot({ path: shot('26-flow7-shot-todo-paper.png') });
 

@@ -196,7 +196,7 @@ function flow7ProcessInboxStaging() {
         if (lab) lab.textContent = p >= 99 ? '写入收件箱…' : (p + '%');
       }
     }).then(function (res) {
-      try { if (it.previewUrl && it.previewUrl.indexOf('blob:') === 0) URL.revokeObjectURL(it.previewUrl); } catch (e) {}
+      flow7RevokeBlobLater(it.previewUrl);
       it.onDisk = true; it.rel = res.rel; it.name = res.name; it.size = res.size || it.size;
       it.previewUrl = res.url || it.previewUrl; it.file = null; it.status = 'pending'; it.progress = 100;
       if (flow7Inbox.rootDir === rootDir) {
@@ -370,8 +370,13 @@ function flow7OpenInbox(open, triggerEl, opts) {
   flow7RenderInboxBadge();
 }
 
+// 延迟回收 blob URL：先让 DOM 里的旧 <video> 节点卸载完毕，避免在媒体元素仍引用时 revoke 导致请求报错。
+function flow7RevokeBlobLater(url) {
+  if (!url || String(url).indexOf('blob:') !== 0) return;
+  setTimeout(function () { try { URL.revokeObjectURL(url); } catch (e) {} }, 1000);
+}
 function flow7ResetInboxForRoot(rootDir) {
-  flow7Inbox.items.forEach(function (it) { try { if (it.previewUrl) URL.revokeObjectURL(it.previewUrl); } catch (e) {} });
+  flow7Inbox.items.forEach(function (it) { flow7RevokeBlobLater(it.previewUrl); });
   flow7Inbox.items = [];
   flow7Inbox.busy = false;
   flow7Inbox.filter = 'all';
@@ -416,7 +421,9 @@ function flow7RenderInbox() {
       const thumb = (it.kind === 'image' && it.previewUrl)
         ? '<button type="button" class="f7-inbox-thumb is-img" data-act="f7-inbox-preview" data-inbox-id="' + esc(it.id) + '"' + (canDrag ? ' draggable="true" data-inbox-drag="' + esc(it.id) + '"' : '') + ' title="点击预览' + (canDrag ? '；也可拖到卡片上直接移动归档' : '') + '"><img src="' + esc(it.previewUrl) + '" alt=""></button>'
         : (it.kind === 'video' && it.previewUrl
-          ? '<button type="button" class="f7-inbox-thumb is-video" data-act="f7-inbox-preview" data-inbox-id="' + esc(it.id) + '"' + (canDrag ? ' draggable="true" data-inbox-drag="' + esc(it.id) + '"' : '') + ' title="点击预览视频"><span>' + ic('play') + '</span></button>'
+          ? '<button type="button" class="f7-inbox-thumb is-video" data-act="f7-inbox-preview" data-inbox-id="' + esc(it.id) + '"' + (canDrag ? ' draggable="true" data-inbox-drag="' + esc(it.id) + '"' : '') + ' title="点击预览视频">' +
+            '<video class="f7-first-frame-video" src="' + esc(it.previewUrl) + '" preload="metadata" muted playsinline disablepictureinpicture tabindex="-1" aria-hidden="true"></video>' +
+            '<span class="f7-inbox-play-ic" aria-hidden="true">' + ic('play') + '</span></button>'
           : '<div class="f7-inbox-thumb is-icon">' + ic(it.kind === 'audio' ? 'audio' : (it.kind === 'other' ? 'warn' : 'image')) + '</div>');
       const confTag = !it.onDisk && it.status === 'staging'
         ? '<span class="f7-inbox-conf is-mid">正在存入素材收件箱文件夹…</span>'
@@ -447,6 +454,13 @@ function flow7RenderInbox() {
     }).join('');
   }
 
+  const prevVideoThumbs = {};
+  Array.prototype.forEach.call(flow7InboxLayer.querySelectorAll('.f7-inbox-thumb.is-video'), function (btn) {
+    const vid = btn.querySelector('video');
+    const id = btn.getAttribute('data-inbox-id');
+    if (vid && id) prevVideoThumbs[id + '|' + vid.getAttribute('src')] = btn;
+  });
+
   flow7InboxLayer.innerHTML = '<aside class="f7-inbox-drawer" role="dialog" aria-label="素材收件箱" aria-modal="false" tabindex="-1">' +
     '<div class="f7-inbox-head">' +
       '<div><h3>' + ic('folder') + ' 素材收件箱</h3><p>未匹配素材先存进 素材收件箱/ 文件夹 · 选好归属确认后移动进对应模块目录</p></div>' +
@@ -468,6 +482,13 @@ function flow7RenderInbox() {
       '<span class="f7-inbox-foot-hint">' + (unmatched.length ? ('剩余 ' + unmatched.length + ' 个未匹配素材继续保留在 素材收件箱/ 文件夹') : '确认后从 素材收件箱/ 移动到对应模块目录；撤销会移回收件箱') + '</span>' +
     '</div>' +
   '</aside>';
+
+  Array.prototype.forEach.call(flow7InboxLayer.querySelectorAll('.f7-inbox-thumb.is-video'), function (btn) {
+    const vid = btn.querySelector('video');
+    const id = btn.getAttribute('data-inbox-id');
+    const reuse = vid && id ? prevVideoThumbs[id + '|' + vid.getAttribute('src')] : null;
+    if (reuse && reuse !== btn) btn.replaceWith(reuse);
+  });
 
   const list = flow7InboxLayer.querySelector('.f7-inbox-list');
   if (list) list.scrollTop = prevScroll;
