@@ -3,6 +3,38 @@ function flow7Manifest(f) {
   if (!f.mediaBindings.selected) f.mediaBindings.selected = {};
   return f.mediaBindings;
 }
+// Monotonic revision of the local media manifest. The disk poll fires every 4s and can
+// be in flight while the user picks a version; that stale reply would silently overwrite
+// the fresher manifest and flip 「选用这版」 back. Server replies to a binding write are
+// always authoritative (the server is the source of truth for the manifest), so only the
+// background poll is guarded by revision.
+let flow7MediaRev = 0;
+let flow7ManifestRevApplied = 0;
+// A local mutation advanced the trusted revision: mark it so an in-flight poll's reply
+// (captured before the mutation) is recognised as stale.
+function flow7MediaBumpRev() {
+  flow7MediaRev += 1;
+  flow7ManifestRevApplied = flow7MediaRev;
+  return flow7MediaRev;
+}
+// Adopt a disk-poll manifest only when no local mutation happened after the request was
+// sent. rev is the revision captured at send time.
+function flow7AdoptManifestFromPoll(f, manifest, sentRev) {
+  if (!f || !manifest || !Array.isArray(manifest.items)) return false;
+  if (sentRev < flow7ManifestRevApplied) return false;
+  f.mediaBindings = manifest;
+  flow7ManifestRevApplied = sentRev;
+  return true;
+}
+// Adopt a manifest returned by a binding write (select / bind / move / upload / unbind).
+// The server applied the mutation, so its reply wins unconditionally — an upload that
+// intentionally binds+selects the new file must not be overridden by a client-side guess.
+function flow7AdoptManifest(f, manifest) {
+  if (!f || !manifest || !Array.isArray(manifest.items)) return false;
+  f.mediaBindings = manifest;
+  flow7MediaBumpRev();
+  return true;
+}
 function flow7SelectionKey(type, key, slot) { return String(type) + ':' + String(key) + ':' + String(slot); }
 function flow7BoundItems(f, type, key, slot) {
   return flow7Manifest(f).items.filter(function (it) {

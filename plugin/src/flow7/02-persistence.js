@@ -54,7 +54,9 @@ function flow7ScheduleSave(stage) {
     });
   }, 800);
 }
-function flow7CallGenerate(stage, data) {
+function flow7CallGenerate(stage, data, opts) {
+  const o = opts || {};
+  const signal = o.signal;
   const f = flow7State();
   const payloadData = Object.assign({}, data || {});
   if (stage === 'shot' && f && curP() && !payloadData.shotRefs) {
@@ -71,7 +73,8 @@ function flow7CallGenerate(stage, data) {
   }
   return fetch('/video-workbench/api/flow7/generate', {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ stage: stage, data: payloadData })
+    body: JSON.stringify({ stage: stage, data: payloadData, jobId: o.jobId || '' }),
+    signal: signal
   }).then(function (r) {
     return r.json().catch(function () { return null; }).then(function (j) {
       return { ok: r.ok && j && j.ok, result: j && j.result, promptMeta: j && j.promptMeta, error: (j && j.error) || ('HTTP ' + r.status) };
@@ -109,6 +112,10 @@ function flow7LoadDisk(opts) {
   if (!f.rootDir) return Promise.resolve(false);
   f.loadingDisk = true;
   const pid = p.id;
+  // Revision captured when the request is sent. If a local mutation (version pick /
+  // unbind / upload) lands while this poll is in flight, the reply is stale and must
+  // not overwrite the fresher manifest.
+  const sentRev = flow7MediaRev;
   return fetch('/video-workbench/api/flow7/disk?rootDir=' + encodeURIComponent(f.rootDir), { cache: 'no-store' })
     .then(function (res) { return res.json().catch(function () { return null; }); })
     .then(function (data) {
@@ -122,7 +129,7 @@ function flow7LoadDisk(opts) {
       const prevIbSig = flow7InboxListSig();
       const t = data.text || {}; const m = data.media || {};
       flow7ApplyMediaArrays(f, m);
-      if (data.mediaBindings && Array.isArray(data.mediaBindings.items)) f.mediaBindings = data.mediaBindings;
+      if (data.mediaBindings && Array.isArray(data.mediaBindings.items)) flow7AdoptManifestFromPoll(f, data.mediaBindings, sentRev);
       if (data.folderId) f.folderId = data.folderId;
       if (Array.isArray(data.inboxFiles)) {
         f.inboxFiles = data.inboxFiles;

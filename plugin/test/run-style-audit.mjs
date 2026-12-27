@@ -110,6 +110,15 @@ const state = {
       shotDone: {},
       soundBgm: '整体 BGM：轻缓的尼龙吉他分解和弦与极轻的钢琴高音，92BPM；前半段留白，镜头3追逐时加入柔和弦乐，结尾渐弱。',
       soundCues: storyboardRows.map((r) => ({ label: r.label, sfx: r.label === '1' ? longCue : '镜头 ' + r.label + '：' + longCue })),
+      // A retained pre-regeneration version for each text module: the audit must check the
+      // real 对比/恢复/全部版本 bar, not just an empty status bar.
+      history: {
+        script: [{ id: 'h1', stage: 'script', itemKey: '', label: '剧本', at: Date.now() - 60000, source: 'generate',
+          text: '夏夜的风穿过院子，四个朋友从屋内走出来，手里捧着玻璃罐。'.repeat(6) }],
+        char: [{ id: 'h2', stage: 'char', itemKey: 'A', label: '角色A', at: Date.now() - 60000, source: 'generate', itemText: '角色 A 的旧版全身定妆照提示词。' }],
+        keyframe: [{ id: 'h3', stage: 'keyframe', itemKey: '1', label: '镜头 1', at: Date.now() - 60000, source: 'generate', itemText: '镜头 1 旧版首帧提示词。' }],
+        shot: [{ id: 'h4', stage: 'shot', itemKey: '1', label: '镜头 1', at: Date.now() - 60000, source: 'generate', itemText: '镜头 1 旧版分镜提示词。' }]
+      },
       done: { script: true, char: true, storyboard: false, keyframe: true, shot: false, sound: false, final: false },
       ver: { script: 2, char: 2, storyboard: 2, keyframe: 2 },
       builtVer: { char: 2, storyboard: 2, keyframe: 2, shot: 2 }
@@ -400,6 +409,203 @@ for (const skin of skins) {
       await page.evaluate((dialogId) => { const d = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#' + dialogId); if (d.open) d.close(); }, id);
       await page.waitForTimeout(40);
     }
+  }
+}
+
+// Module history bar: the 对比/恢复/全部版本 buttons must fit their row without overflow.
+for (const skin of skins) {
+  await setSkin(skin);
+  await setView('fs-script');
+  for (const size of [{ w: 1440, h: 900 }, { w: 520, h: 520 }, { w: 360, h: 640 }, { w: 320, h: 520 }]) {
+    await page.evaluate(() => { const r = document.getElementById('root'); r.style.width = ''; r.style.flex = ''; });
+    await page.setViewportSize({ width: size.w, height: size.h });
+    await page.waitForTimeout(60);
+    const res = await page.evaluate(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const bars = Array.from(sr.querySelectorAll('.f7-hist-bar'));
+      const btnTextOverflow = [];
+      for (const bar of bars) {
+        const br = bar.getBoundingClientRect();
+        for (const b of bar.querySelectorAll('button')) {
+          const r = b.getBoundingClientRect();
+          if (r.width === 0 || r.height === 0) continue;
+          if (r.right > br.right + 1.5 || r.left < br.left - 1.5) btnTextOverflow.push((b.textContent || '').trim().slice(0, 20));
+        }
+      }
+      const scriptBar = sr.querySelector('.f7-page-script .f7-hist-bar');
+      return {
+        bars: bars.length,
+        scriptBar: !!scriptBar,
+        scriptCompare: !!(scriptBar && scriptBar.querySelector('[data-act="f7-diff-history"]')),
+        scriptRestore: !!(scriptBar && scriptBar.querySelector('[data-act="f7-restore-history"]')),
+        barOverflow: bars.filter((b) => b.scrollWidth > b.clientWidth + 1).length,
+        btnTextOverflow
+      };
+    });
+    check('module history bar ' + skin + ' ' + size.w + 'x' + size.h, 'hist-bar-clipped',
+      !(res.scriptBar && res.scriptCompare && res.scriptRestore && res.barOverflow === 0 && res.btnTextOverflow.length === 0), res);
+  }
+}
+
+// P0 experience dialogs: continuous shot review (incl. A/B) and the history diff panel.
+// Seeded with real content so layout assertions exercise the actual markup, not an empty shell.
+for (const skin of skins) {
+  await setSkin(skin);
+  await setView('fs-shot');
+  for (const size of [{ w: 1440, h: 900 }, { w: 520, h: 520 }, { w: 360, h: 640 }, { w: 320, h: 520 }]) {
+    await page.evaluate(() => { const r = document.getElementById('root'); r.style.width = ''; r.style.flex = ''; });
+    await page.setViewportSize({ width: size.w, height: size.h });
+    await page.waitForTimeout(70);
+    const res = await page.evaluate(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const dlg = sr.querySelector('#dlg-review');
+      if (!dlg) return { missing: true };
+      if (dlg.open) dlg.close();
+      // Give the review dialog real content: prompt text, nav bar, tools, A/B cells.
+      sr.querySelector('#dlg-review-title').textContent = '连续审片 · 镜头 1（1/3）';
+      sr.querySelector('#dlg-review-progress').textContent = '已定稿 0/3 镜';
+      sr.querySelector('#dlg-review-stage').innerHTML =
+        '<div class="f7-rev-player"><video class="dlg-video" controls playsinline preload="none"></video></div>' +
+        '<div class="f7-rev-ab">' +
+          ['版本 A', '版本 B'].map((n) => '<div class="f7-rev-ab-cell"><div class="f7-rev-ab-head"><b>' + n + '</b><span>镜头1-v2.mp4</span>' +
+            '<button type="button" class="btn btn-sm" data-act="f7-select-video">选用这版</button></div>' +
+            '<video class="f7-rev-ab-video" controls playsinline preload="none"></video></div>').join('') +
+        '</div>';
+      sr.querySelector('#dlg-review-meta').innerHTML =
+        '<div class="f7-rev-metas"><div class="f7-rev-kv"><span>建议秒数</span><b>5</b></div>' +
+        '<div class="f7-rev-kv"><span>当前版本</span><b>镜头1-v2.mp4</b></div>' +
+        '<div class="f7-rev-kv"><span>定稿状态</span><b>待审片</b></div></div>' +
+        '<div class="f7-rev-prompt-head">分镜提示词</div>' +
+        '<pre class="f7-rev-prompt">' + '镜头 1 分镜提示词：夏夜低机位缓慢移动，人物动作连贯，玻璃罐中的萤火虫带来细小亮点，环境声与画面对位。'.repeat(3) + '</pre>';
+      sr.querySelector('#dlg-review-bar').innerHTML =
+        '<div class="f7-rev-nav"><button type="button" class="btn btn-sm" data-act="f7-review-prev">上一镜</button>' +
+        '<button type="button" class="btn btn-sm" data-act="f7-review-next">下一镜</button></div>' +
+        '<div class="f7-rev-tools"><button type="button" class="btn btn-sm" data-act="f7-review-ab">A/B 并排对比</button>' +
+        '<button type="button" class="btn btn-sm" data-act="f7-review-autonext">播完自动下一镜</button></div>' +
+        '<div class="f7-rev-acts"><button type="button" class="btn btn-sm btn-primary" data-act="f7-review-confirm">分镜定稿</button></div>';
+      dlg.showModal();
+      const dr = dlg.getBoundingClientRect();
+      const bar = sr.querySelector('#dlg-review-bar');
+      const meta = sr.querySelector('#dlg-review-meta');
+      const stage = sr.querySelector('#dlg-review-stage');
+      const prompt = sr.querySelector('.f7-rev-prompt');
+      const abCells = Array.from(sr.querySelectorAll('.f7-rev-ab-cell'));
+      const abOverflow = abCells.filter((c) => c.scrollWidth > c.clientWidth + 1).length;
+      // Only the fixed bottom bar must always sit inside the dialog; A/B cells live in the
+      // scrollable stage and may legitimately be below the fold.
+      const visibleClipped = Array.from(sr.querySelectorAll('#dlg-review-bar button')).filter((b) => {
+        const r = b.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && (r.left < dr.left - 1 || r.right > dr.right + 1 || r.top < dr.top - 1 || r.bottom > dr.bottom + 1);
+      }).length;
+      return {
+        dialog: { left: +dr.left.toFixed(1), right: +dr.right.toFixed(1), top: +dr.top.toFixed(1), bottom: +dr.bottom.toFixed(1) },
+        viewport: { width: innerWidth, height: innerHeight },
+        stageScrollY: getComputedStyle(stage).overflowY,
+        dialogOverflow: dlg.scrollWidth > dlg.clientWidth + 1 || dlg.scrollHeight > dlg.clientHeight + 1,
+        barOverflow: bar.scrollWidth > bar.clientWidth + 1,
+        metaOverflow: meta.scrollWidth > meta.clientWidth + 1,
+        stageOverflow: stage.scrollWidth > stage.clientWidth + 1,
+        promptWraps: prompt ? getComputedStyle(prompt).whiteSpace !== 'nowrap' : false,
+        promptOverflow: prompt ? prompt.scrollWidth > prompt.clientWidth + 1 : false,
+        abCells: abCells.length,
+        abOverflow,
+        visibleClipped
+      };
+    });
+    // Readability guard: the review dialog is a dark screening room in every skin, so its
+    // prompt panel must keep dark surface + light text (a light page token would render
+    // white text on a near-white panel, invisible even though nothing overflows).
+    const contrast = await page.evaluate(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const p = sr.querySelector('.f7-rev-prompt');
+      const kv = sr.querySelector('.f7-rev-kv span');
+      const lum = (rgb) => {
+        const m = /rgba?\(([^)]+)\)/.exec(rgb);
+        if (!m) return 0;
+        const c = m[1].split(',').slice(0, 3).map((v) => {
+          const x = parseFloat(v.trim()) / 255;
+          return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+      };
+      const ratio = (a, b) => {
+        const la = lum(a), lb = lum(b);
+        return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+      };
+      const pcs = getComputedStyle(p);
+      const dlgCs = getComputedStyle(sr.querySelector('#dlg-review'));
+      const vcs = getComputedStyle(kv);
+      // Composite the prompt text color over the dialog surface if the panel is transparent.
+      const bg = pcs.backgroundColor === 'rgba(0, 0, 0, 0)' || pcs.backgroundColor === 'transparent' ? dlgCs.backgroundColor : pcs.backgroundColor;
+      return {
+        promptColor: pcs.color,
+        promptBg: bg,
+        promptContrast: +ratio(pcs.color, bg).toFixed(2),
+        labelColor: vcs.color,
+        dialogBg: dlgCs.backgroundColor,
+        labelVsDialog: +ratio(vcs.color, dlgCs.backgroundColor).toFixed(2)
+      };
+    });
+    check('review dialog contrast ' + skin + ' ' + size.w + 'x' + size.h, 'review-dialog-unreadable',
+      !(contrast.promptContrast >= 4.5 && contrast.labelVsDialog >= 3), contrast);
+    check('review dialog ' + skin + ' ' + size.w + 'x' + size.h, 'review-dialog-clipped',
+      !(res.missing !== true && res.abCells === 2 && res.abOverflow === 0 && res.visibleClipped === 0 && !res.dialogOverflow && !res.barOverflow &&
+        !res.metaOverflow && !res.stageOverflow && /^(auto|scroll)$/.test(res.stageScrollY) && res.promptWraps && !res.promptOverflow &&
+        res.dialog.left >= 0 && res.dialog.right <= res.viewport.width + 1 && res.dialog.top >= 0 && res.dialog.bottom <= res.viewport.height + 1),
+      res);
+    if (skin === 'paper' && (size.w === 1440 || size.w === 360)) {
+      await page.screenshot({ path: path.join(shotDir, 'style-audit-dlg-review-' + skin + '-' + size.w + 'x' + size.h + '.png') });
+      stats.screenshots++;
+    }
+    await page.evaluate(() => { const d = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#dlg-review'); if (d.open) d.close(); });
+    await page.waitForTimeout(40);
+  }
+}
+
+// History diff dialog with long lines (the diff view must scroll, never clip).
+for (const skin of skins) {
+  await setSkin(skin);
+  for (const size of [{ w: 1440, h: 900 }, { w: 520, h: 520 }, { w: 360, h: 640 }]) {
+    await page.evaluate(() => { const r = document.getElementById('root'); r.style.width = ''; r.style.flex = ''; });
+    await page.setViewportSize({ width: size.w, height: size.h });
+    await page.waitForTimeout(60);
+    const res = await page.evaluate(() => {
+      const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+      const dlg = sr.querySelector('#dlg-diff');
+      if (!dlg) return { missing: true };
+      if (dlg.open) dlg.close();
+      sr.querySelector('#dlg-diff-title').textContent = '对比：分镜（上一版 → 当前）';
+      sr.querySelector('#dlg-diff-summary').textContent = '+2 行 / −1 行';
+      const rows = [];
+      for (let i = 0; i < 40; i++) rows.push('<div class="f7-diff-row is-' + (i % 3 === 0 ? 'add' : (i % 3 === 1 ? 'del' : 'same')) + '"><span class="f7-diff-mark">' + (i % 3 === 0 ? '+' : (i % 3 === 1 ? '−' : ' ')) + '</span><span class="f7-diff-text">镜头 1 分镜提示词：夏夜低机位缓慢移动，人物动作连贯，玻璃罐中的萤火虫带来细小亮点，环境声与画面对位，第 ' + (i + 1) + ' 行。</span></div>');
+      sr.querySelector('#dlg-diff-body').innerHTML = rows.join('');
+      sr.querySelector('#dlg-diff-actions').innerHTML = '<button type="button" class="btn btn-sm" data-act="f7-restore-history">恢复这一版</button><button type="button" class="btn btn-sm" data-close-dlg="dlg-diff">关闭 Esc</button>';
+      dlg.showModal();
+      const dr = dlg.getBoundingClientRect();
+      const body = sr.querySelector('#dlg-diff-body');
+      const actions = sr.querySelector('#dlg-diff-actions');
+      const bodyCs = getComputedStyle(body);
+      return {
+        dialog: { left: +dr.left.toFixed(1), right: +dr.right.toFixed(1), top: +dr.top.toFixed(1), bottom: +dr.bottom.toFixed(1) },
+        viewport: { width: innerWidth, height: innerHeight },
+        rows: sr.querySelectorAll('.f7-diff-row').length,
+        bodyScrollable: /^(auto|scroll)$/.test(bodyCs.overflowY),
+        bodyOverflow: body.scrollWidth > body.clientWidth + 1,
+        rowOverflow: Array.from(sr.querySelectorAll('.f7-diff-row')).filter((r) => r.scrollWidth > r.clientWidth + 1).length,
+        actionsOverflow: actions.scrollWidth > actions.clientWidth + 1,
+        dialogOverflow: dlg.scrollWidth > dlg.clientWidth + 1
+      };
+    });
+    check('diff dialog ' + skin + ' ' + size.w + 'x' + size.h, 'diff-dialog-clipped',
+      !(res.missing !== true && res.rows === 40 && res.bodyScrollable && !res.bodyOverflow && res.rowOverflow === 0 && !res.actionsOverflow && !res.dialogOverflow &&
+        res.dialog.left >= 0 && res.dialog.right <= res.viewport.width + 1 && res.dialog.top >= 0 && res.dialog.bottom <= res.viewport.height + 1),
+      res);
+    if (skin === 'paper' && size.w === 1440) {
+      await page.screenshot({ path: path.join(shotDir, 'style-audit-dlg-diff-' + skin + '-' + size.w + 'x' + size.h + '.png') });
+      stats.screenshots++;
+    }
+    await page.evaluate(() => { const d = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#dlg-diff'); if (d.open) d.close(); });
+    await page.waitForTimeout(40);
   }
 }
 

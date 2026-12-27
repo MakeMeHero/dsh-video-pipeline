@@ -158,7 +158,7 @@ function flow7MediaUpdate(payload, rootDirOverride) {
     return r.json().catch(function () { return null; }).then(function (j) {
       if (!r.ok || !j || !j.ok) throw new Error(flow7MediaApiErrText(r.status, j));
       if (f && f.rootDir === rootDir && rootDir === flow7State().rootDir) {
-        if (j.manifest) f.mediaBindings = j.manifest;
+        if (j.manifest) flow7AdoptManifest(f, j.manifest);
         if (j.media) flow7ApplyMediaArrays(f, j.media);
         if (j.folderId) f.folderId = j.folderId;
         if (Array.isArray(j.inboxFiles)) { f.inboxFiles = j.inboxFiles; flow7SyncInboxFromServer(j.inboxFiles, f.mediaBindings || {}); }
@@ -211,7 +211,7 @@ function flow7InboxApi(body, rootDirOverride) {
     return r.json().catch(function () { return null; }).then(function (j) {
       if (!r.ok || !j || !j.ok) throw new Error(flow7MediaApiErrText(r.status, j));
       if (f && f.rootDir === rootDir && flow7State().rootDir === rootDir) {
-        if (j.manifest) f.mediaBindings = j.manifest;
+        if (j.manifest) flow7AdoptManifest(f, j.manifest);
         if (j.media) flow7ApplyMediaArrays(f, j.media);
         if (j.folderId) f.folderId = j.folderId;
         if (Array.isArray(j.inboxFiles)) f.inboxFiles = j.inboxFiles;
@@ -283,7 +283,7 @@ async function flow7RunDirectUploads(tasks, target) {
       if (!res.duplicate) allIds.push(res.item.id);
       else dupCount++;
       if (f.rootDir === rootDir && flow7State().rootDir === rootDir) {
-        if (res.manifest) f.mediaBindings = res.manifest;
+        if (res.manifest) flow7AdoptManifest(f, res.manifest);
         if (res.media) flow7ApplyMediaArrays(f, res.media);
         if (res.folderId) f.folderId = res.folderId;
         if (itemTarget.targetType === 'shot' && f.shotDone && f.shotDone[itemTarget.targetKey]) {

@@ -314,6 +314,7 @@ function flow7BindMediaEvents() {
       if (mb) {
         mb.items = mb.items.filter(function (x) { return x.id !== id; });
         Object.keys(mb.selected || {}).forEach(function (k) { if (mb.selected[k] === id) delete mb.selected[k]; });
+        flow7MediaBumpRev();
       }
       if (rel) {
         ['charImages', 'keyframeImages', 'shotVideos'].forEach(function (pool) {
@@ -348,6 +349,9 @@ function flow7BindMediaEvents() {
       flow7MediaUpdate(payload).then(function () {
         delete f.shotMediaNotice[label];
         renderAll();
+        // If the shot-review dialog is open (A/B 「选用这版」 lives there), keep its
+        // main player + A/B cells in sync with the newly selected version.
+        if (typeof flow7Review !== 'undefined' && flow7Review.open && byId('dlg-review') && byId('dlg-review').open) flow7RenderReview();
       }).catch(function (err) { toast('选用视频失败：' + (err.message || err), 'warn'); });
     } else if (act === 'f7-assign-media-slot') {
       e.preventDefault();
@@ -421,7 +425,7 @@ root.addEventListener('input', function (e) {
   const fld = el.getAttribute('data-f7');
   if (!fld) return;
   const f = flow7State();
-  if (!f || f.busy) return;
+  if (!f) return;
   const key = el.getAttribute('data-f7-key') || '';
   if (fld === 'idea') { f.idea = el.value; return; }
   if (fld === 'duration') {
@@ -445,15 +449,15 @@ root.addEventListener('input', function (e) {
     return;
   }
   if (fld === 'scriptText') {
-    if (f.done.script) return;
+    if (f.done.script || flow7StageBusy(f, 'script')) return;
     f.scriptText = el.value; f.ver.script++; flow7ScheduleSave('script'); flow7ScheduleChromeRefresh(); return;
   }
   if (fld === 'globalStyle') {
-    if (f.done.storyboard) return;
+    if (f.done.storyboard || flow7StageBusy(f, 'storyboard')) return;
     f.globalStyle = el.value; f.ver.storyboard++; flow7ScheduleSave('storyboard'); flow7ScheduleChromeRefresh(); return;
   }
   if (fld === 'aspect') {
-    if (f.done.storyboard) return;
+    if (f.done.storyboard || flow7StageBusy(f, 'storyboard')) return;
     f.aspect = el.value;
     f.globalStyle = flow7SyncGlobalStyleAspect(f.globalStyle, f.aspect);
     const gsTa = root.querySelector('[data-f7="globalStyle"]');
@@ -468,13 +472,13 @@ root.addEventListener('input', function (e) {
     f.ver.storyboard++; flow7ScheduleSave('storyboard'); flow7ScheduleChromeRefresh(); return;
   }
   if (fld === 'charPrompt') {
-    if (f.done.char) return;
+    if (f.done.char || flow7StageBusy(f, 'char')) return;
     const cp = f.charPrompts.find(function (c) { return String(c.key) === key; });
     if (cp) { cp.prompt = el.value; cp.edited = true; f.ver.char++; flow7ScheduleSave('char'); flow7ScheduleChromeRefresh(); }
     return;
   }
   if (fld === 'sbDur' || fld === 'sbCombined') {
-    if (f.done.storyboard) return;
+    if (f.done.storyboard || flow7StageBusy(f, 'storyboard')) return;
     const row = f.storyboard.find(function (r) { return String(r.label) === key; });
     if (!row) return;
     if (fld === 'sbDur') row.dur = el.value;
@@ -482,13 +486,13 @@ root.addEventListener('input', function (e) {
     row.edited = true; f.ver.storyboard++; flow7ScheduleSave('storyboard'); flow7ScheduleChromeRefresh(); return;
   }
   if (fld === 'keyframePrompt') {
-    if (f.done.keyframe) return;
+    if (f.done.keyframe || flow7StageBusy(f, 'keyframe')) return;
     const kf = f.keyframes.find(function (k) { return String(k.label) === key; });
     if (kf) { kf.prompt = el.value; kf.edited = true; f.ver.keyframe++; flow7ScheduleSave('keyframe'); flow7ScheduleChromeRefresh(); if (bridge && typeof bridge.onChange === 'function') bridge.onChange(); }
     return;
   }
   if (fld === 'lastKeyframePrompt') {
-    if (f.done.keyframe) return;
+    if (f.done.keyframe || flow7StageBusy(f, 'keyframe')) return;
     const kf = f.keyframes.find(function (k) { return String(k.label) === key; });
     if (kf) {
       kf.lastPrompt = el.value; kf.edited = true; f.ver.keyframe++;
@@ -503,17 +507,17 @@ root.addEventListener('input', function (e) {
     return;
   }
   if (fld === 'shotPrompt') {
-    if (f.shotDone && f.shotDone[key]) return;
+    if ((f.shotDone && f.shotDone[key]) || flow7StageBusy(f, 'shot')) return;
     const sp = f.shotPrompts.find(function (s) { return String(s.label) === key; });
     if (sp) { sp.prompt = el.value; sp.edited = true; flow7ScheduleSave('shot'); }
     return;
   }
   if (fld === 'soundBgm') {
-    if (f.done.sound) return;
+    if (f.done.sound || flow7StageBusy(f, 'sound')) return;
     f.soundBgm = el.value; flow7ScheduleSave('sound'); return;
   }
   if (fld === 'soundCue') {
-    if (f.done.sound) return;
+    if (f.done.sound || flow7StageBusy(f, 'sound')) return;
     const c = f.soundCues.find(function (x) { return String(x.label) === key; });
     if (c) { c.sfx = el.value; flow7ScheduleSave('sound'); }
     return;
@@ -551,8 +555,140 @@ root.addEventListener('click', function (e) {
     const title = btn.getAttribute('data-f7-title') || '分镜视频预览';
     if (url) openVideoUrl(mediaUrl(url), title, '分镜视频来自 <b>' + esc(flow7DirOf('shot')) + '</b> 文件夹（只读原片）· 已开启声音（非静音），用播放器控制栏暂停 / 调音量', '', '');
     return;
+  }  // ---------------- P0: cancellable jobs, version history, continuous review ----------------
+  if (act === 'f7-job-cancel') { e.preventDefault(); flow7JobCancelCurrent(f); return; }
+  if (act === 'f7-job-goto') {
+    e.preventDefault();
+    // The task bar carries a STAGE key (script/char/…), not a view id. Look the stage up
+    // directly in FLOW7_META; the old flow7MetaOf(view) lookup never matched, so the
+    // button silently did nothing.
+    const stage = btn.getAttribute('data-f7-stage') || '';
+    const meta = FLOW7_META[stage];
+    if (meta && meta.view) {
+      state.view = meta.view;
+      state.focusAfterRender = null;
+      renderAll({ resetScroll: true });
+    } else {
+      toast('这个生成任务对应的模块已不可用', 'info');
+    }
+    return;
+  }
+  if (act === 'f7-diff-history') {
+    e.preventDefault();
+    const stg = btn.getAttribute('data-f7-stage') || '';
+    const item = btn.getAttribute('data-f7-item') || '';
+    if (stg && !item) flow7StageCompareCurrent(stg);
+    else flow7DiffHistory(stg, item);
+    return;
+  }
+  if (act === 'f7-open-history') { e.preventDefault(); flow7OpenHistoryPanel(btn.getAttribute('data-f7-stage') || '', btn.getAttribute('data-f7-item') || ''); return; }
+  if (act === 'f7-restore-history') {
+    e.preventDefault();
+    const stg = btn.getAttribute('data-f7-stage') || '';
+    const item = btn.getAttribute('data-f7-item') || '';
+    const hid = btn.getAttribute('data-f7-hid') || '';
+    if (stg && !item) flow7RestoreStageHistory(stg);
+    else flow7RestoreHistory(stg, item, hid);
+    return;
+  }
+  if (act === 'f7-diff-one') {
+    e.preventDefault();
+    const stg = btn.getAttribute('data-f7-stage') || '';
+    const item = btn.getAttribute('data-f7-item') || '';
+    const hid = btn.getAttribute('data-f7-hid') || '';
+    const rec = flow7FindHistory(flow7State(), hid, stg, item);
+    if (rec) flow7OpenDiff('对比：' + (FLOW7_META[stg] ? FLOW7_META[stg].name : stg) + ' · ' + flow7TimeAgo(rec.at) + ' 的版本（该版 → 当前）', flow7HistoryText(rec), flow7CurrentTextFor(flow7State(), stg, item), '');
+    return;
+  }
+  if (act === 'f7-restore-one') { e.preventDefault(); flow7RestoreHistory(btn.getAttribute('data-f7-stage') || '', btn.getAttribute('data-f7-item') || '', btn.getAttribute('data-f7-hid') || ''); return; }
+  if (act === 'f7-shot-filter') {
+    e.preventDefault();
+    const ff = flow7State();
+    if (!ff) return;
+    ff.shotFilter = btn.getAttribute('data-filter') || 'all';
+    renderAll();
+    return;
+  }
+  if (act === 'f7-review-open') { e.preventDefault(); flow7OpenReview(btn.getAttribute('data-f7-label') || ''); return; }
+  if (act === 'f7-review-prev') { e.preventDefault(); flow7ReviewStep(flow7State(), -1); return; }
+  if (act === 'f7-review-next') { e.preventDefault(); flow7ReviewStep(flow7State(), 1); return; }
+  if (act === 'f7-review-ab') { e.preventDefault(); flow7Review.ab = !flow7Review.ab; flow7RenderReview(); return; }
+  if (act === 'f7-review-autonext') { e.preventDefault(); flow7Review.autoNext = !flow7Review.autoNext; flow7RenderReview(); return; }
+  if (act === 'f7-review-confirm') {
+    e.preventDefault();
+    const label = btn.getAttribute('data-f7-label') || '';
+    flow7ConfirmShot(label, false, function () {
+      const rf = flow7State();
+      if (!rf || !flow7Review.open) return;
+      if (flow7Review.autoNext) flow7ReviewAdvance(rf, label);
+      else flow7RenderReview();
+    });
+    return;
   }
 });
+
+// ---------------- P0 helpers: job cancel confirmation + dialog keyboard ----------------
+function flow7JobCancelCurrent(f) {
+  const job = f && f.job ? f.job : null;
+  if (!job) return;
+  const title = job.title || '生成任务';
+  const stage = String(job.stage || '');
+  let hasContent = false;
+  if (stage === 'script') hasContent = !!String(f.scriptText || '').trim();
+  else if (stage === 'char') hasContent = (f.charPrompts || []).some(function (c) { return !!String(c.prompt || '').trim(); });
+  else if (stage === 'storyboard') hasContent = (f.storyboard || []).some(function (r) { return !!String(r.combined || '').trim(); });
+  else if (stage === 'keyframe') hasContent = (f.keyframes || []).some(function (k) { return !!String(k.prompt || '').trim(); });
+  else if (stage === 'shot') hasContent = (f.shotPrompts || []).some(function (s) { return !!String(s.prompt || '').trim(); });
+  else if (stage === 'sound') hasContent = !!String(f.soundBgm || '').trim() || (f.soundCues || []).length > 0;
+  if (hasContent && !window.confirm('取消这次「' + title + '」吗？取消后现有内容保持不变。')) return;
+  flow7JobAbort(f);
+}
+function flow7MetaOf(view) {
+  return FLOW7_ORDER.map(function (k) { return FLOW7_META[k]; }).find(function (m) { return m.view === view; }) || null;
+}
+function flow7RestoreStageHistory(stage) {
+  const f = flow7State();
+  if (!f) return;
+  const rec = flow7LatestHistory(f, stage, '');
+  if (!rec) { toast('还没有可恢复的历史版本', 'info'); return; }
+  if (flow7JobActive(f)) { toast('正在生成中，请先等待完成或点「取消生成」', 'info'); return; }
+  const name = (FLOW7_META[stage] ? FLOW7_META[stage].name : stage);
+  if (!window.confirm('把「' + name + '」恢复为 ' + flow7TimeAgo(rec.at) + ' 的那一版吗？当前内容会先存入历史，可再次切换回来。')) return;
+  flow7PushHistory(f, { stage: stage, label: name, source: 'manual', snapshot: flow7SnapshotStage(stage, f), text: flow7SerializeStage(stage, f) });
+  flow7ApplyStageSnapshot(stage, rec.snapshot, f);
+  f.done[stage] = false;
+  if (stage === 'shot') f.shotDone = {};
+  f.ver[stage] = (Number(f.ver[stage]) || 0) + 1;
+  const dlg = byId('dlg-diff');
+  if (dlg && dlg.open) dlg.close();
+  flow7WriteToDisk(stage, true).then(function (wr) {
+    if (!wr.ok) {
+      f.error = '已恢复历史版本，但' + flow7SaveFailText(stage, wr);
+      f.errorStage = stage;
+      toast('内容已恢复到页面，但写入项目文件夹失败', 'warn');
+    } else {
+      toast('「' + name + '」已恢复为 ' + flow7TimeAgo(rec.at) + ' 的版本（当前内容已存入历史，可切回）', 'checkCircle');
+    }
+    renderAll();
+  });
+}
+
+(function bindFlow7DialogKeys() {
+  const dlgReview = byId('dlg-review');
+  if (!dlgReview || dlgReview.__f7KeysBound) return;
+  dlgReview.__f7KeysBound = true;
+  dlgReview.addEventListener('keydown', function (e) {
+    if (root.__vsDestroyed || e.defaultPrevented || !dlgReview.open) return;
+    if (e.key === 'ArrowLeft') { e.preventDefault(); flow7ReviewStep(flow7State(), -1); return; }
+    if (e.key === 'ArrowRight') { e.preventDefault(); flow7ReviewStep(flow7State(), 1); return; }
+    const tag = e.target && e.target.tagName;
+    if (/^(TEXTAREA|INPUT|SELECT)$/.test(tag || '')) return;
+    const v = byId('dlg-review-video');
+    if (!v) return;
+    if (e.key === ' ' && !v.paused) { e.preventDefault(); v.pause(); }
+    if (e.key === 'Enter' && v.paused) { e.preventDefault(); const pr = v.play(); if (pr && pr.catch) pr.catch(function () {}); }
+  });
+})();
 
 
 

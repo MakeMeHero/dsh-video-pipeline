@@ -90,6 +90,8 @@ Object.keys(flow7ByProject).forEach(function (pid) {
   const pf = flow7ByProject[pid];
   if (!pf || typeof pf !== 'object') return;
   pf.hydrated = false; pf.loadingDisk = false; pf.busy = ''; pf.busyStage = ''; pf.busyText = ''; pf.error = ''; pf.errorStage = '';
+  pf.job = null;
+  if (!pf.history || typeof pf.history !== 'object' || Array.isArray(pf.history)) pf.history = {};
 });
 
 function flow7NormalizeView(view) {
@@ -135,7 +137,8 @@ function flow7State() {
       ver: flow7VerSeed(1),
       builtVer: flow7VerSeed(0),
       busy: '', busyStage: '', busyText: '', error: '', errorStage: '', hydrated: false, diskLoaded: false, loadingDisk: false,
-      scriptGeneratedOnce: false, sourceMapSlots: false
+      scriptGeneratedOnce: false, sourceMapSlots: false,
+      history: {}, job: null
     };
   }
   if (f.duration == null || !Number.isFinite(Number(f.duration))) f.duration = FLOW7_DEFAULT_DURATION;
@@ -146,6 +149,8 @@ function flow7State() {
   if (!f.mediaBindings.selected) f.mediaBindings.selected = {};
   if (!f.shotMediaNotice || typeof f.shotMediaNotice !== 'object') f.shotMediaNotice = {};
   if (!f.mediaBusy || typeof f.mediaBusy !== 'object') f.mediaBusy = {};
+  if (!f.history || typeof f.history !== 'object' || Array.isArray(f.history)) f.history = {};
+  if (typeof f.shotFilter !== 'string') f.shotFilter = 'all';
   return f;
 }
 function flow7LabelNum(s) { return String(s == null ? '' : s).replace(/^镜头\s*/, '').replace(/^镜\s*/, '').trim(); }
@@ -249,7 +254,7 @@ function flow7SingleTargetMeta(kind, key, f) {
 function f7ItemRegenBtn(kind, key, f) {
   const m = flow7SingleTargetMeta(kind, key, f);
   if (!m) return '';
-  const dis = !!f.busy || !m.basisOk;
+  const dis = (flow7StageBusy(f, m.stage) || (!!f.busy && (!f.busyStage || f.busyStage === m.stage))) || !m.basisOk;
   const title = !m.basisOk ? m.basisMsg
     : (m.doneLocked ? ('当前已定稿；点击弹确认后重新生成并恢复为未定稿（依据：' + m.basisLabel + '）')
       : ('依据' + m.basisLabel + '重新生成这一条，只替换本条，其他条目不变'));

@@ -55,6 +55,7 @@
         <div class="pb-right" id="project-pills"></div>
       </div>
 
+      <div id="f7-jobbar-host" class="f7-jobbar-host" role="status"></div>
       <div class="studio-body">
         <main class="content" id="content" tabindex="-1"></main>
         <aside class="vs-journal-notes" id="vs-journal-notes" aria-label="手帐便签"></aside>
@@ -206,3 +207,28 @@
 </dialog>
 
 <div class="toast-wrap" id="toast-wrap" role="status" aria-live="polite"></div>
+
+<dialog id="dlg-diff" class="vf-dialog f7-diff-dialog" aria-labelledby="dlg-diff-title">
+  <div class="dlg-head">
+    <h3 id="dlg-diff-title">版本对比</h3>
+    <div class="f7-diff-head-right">
+      <span class="f7-diff-summary" id="dlg-diff-summary"></span>
+      <button type="button" class="btn btn-ghost btn-sm" data-close-dlg="dlg-diff" aria-label="关闭版本对比对话框">关闭 Esc</button>
+    </div>
+  </div>
+  <div class="dlg-body f7-diff-body" id="dlg-diff-body" tabindex="0"></div>
+  <div class="f7-diff-foot" id="dlg-diff-actions"></div>
+</dialog>
+
+<dialog id="dlg-review" class="vs-video-dialog f7-review-dialog" aria-labelledby="dlg-review-title">
+  <div class="dlg-head">
+    <h3 id="dlg-review-title">连续审片</h3>
+    <div class="f7-review-head-right">
+      <span class="f7-review-progress" id="dlg-review-progress"></span>
+      <button type="button" class="btn btn-sm" data-close-dlg="dlg-review">完成 Esc</button>
+    </div>
+  </div>
+  <div class="dlg-body vs-video-stage f7-review-stage" id="dlg-review-stage"></div>
+  <div class="f7-review-meta" id="dlg-review-meta"></div>
+  <div class="f7-review-bar" id="dlg-review-bar"></div>
+</dialog>

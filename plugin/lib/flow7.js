@@ -1025,7 +1025,7 @@ export function normalizeStageResult(stage, obj, data) {
 }
 
 export async function runFlow7Generate(opts) {
-  const { llm, selection, stage, data, timeoutMs = 180000 } = opts;
+  const { llm, selection, stage, data, timeoutMs = 180000, signal = null } = opts;
   if (!llm || typeof llm.stream !== 'function') {
     throw Object.assign(new Error('DSH 模型服务（ctx.llm）不可用，请确认已在 DSH 中配置模型。'), { status: 503 });
   }
@@ -1068,7 +1068,7 @@ export async function runFlow7Generate(opts) {
       system,
       messages,
       maxTokens: tokenLimit,
-      signal: AbortSignal.timeout(timeoutMs)
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs)
     });
     for await (const chunk of stream) {
       if (!chunk) continue;

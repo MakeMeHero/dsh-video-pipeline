@@ -14,8 +14,9 @@
     "test:empty": "node test/run-empty-default-test.mjs",
     "test:recovery": "node test/run-state-recovery-test.mjs",
     "test:merge": "node test/run-state-merge-test.mjs",
+    "test:p0": "node test/run-p0-experience-test.mjs",
     "test:style": "node test/run-style-audit.mjs",
-    "test:e2e": "npm run test:ui && npm run test:duration && npm run test:empty && npm run test:recovery && npm run test:merge",
+    "test:e2e": "npm run test:ui && npm run test:p0 && npm run test:duration && npm run test:empty && npm run test:recovery && npm run test:merge",
     "test": "npm run test:unit && npm run test:e2e && npm run test:style",
     "verify": "npm run check:build && npm run build && npm run check:syntax && npm test"
   },

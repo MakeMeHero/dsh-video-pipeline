@@ -201,7 +201,7 @@ function flow7ProcessInboxStaging() {
       it.previewUrl = res.url || it.previewUrl; it.file = null; it.status = 'pending'; it.progress = 100;
       if (flow7Inbox.rootDir === rootDir) {
         const f = flow7State();
-        if (res.manifest) f.mediaBindings = res.manifest;
+        if (res.manifest) flow7AdoptManifest(f, res.manifest);
         if (Array.isArray(res.inboxFiles)) flow7SyncInboxFromServer(res.inboxFiles, f.mediaBindings || {});
         f.inboxFiles = res.inboxFiles || f.inboxFiles;
       }

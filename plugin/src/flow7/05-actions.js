@@ -59,22 +59,32 @@ function flow7GenerateData(stage, f, p) {
 }
 function flow7RunGenerate(stage) {
   const f = flow7State(); const p = curP();
-  if (!f || !p || f.busy) return;
+  if (!f || !p || flow7JobActive(f)) return;
+  if (f.busy) { f.busy = ''; f.busyStage = ''; f.busyText = ''; }
   if (stage === 'script' && !String(f.idea || '').trim()) { toast('请先输入想生成的视频描述', 'info'); return; }
+  const hadContent = stage === 'script' ? !!String(f.scriptText || '').trim() : flow7HasStageContent(stage, f);
   if (stage === 'script' && String(f.scriptText || '').trim()) {
     const msg = (f.done.script ? '当前剧本已定稿。' : '') + '重新生成会按当前视频描述替换剧本正文并恢复为未定稿（不会自动覆盖下游已有内容，上游更新会提示），是否继续？';
     if (!window.confirm(msg)) return;
   }
-  f.busy = 'generate:' + stage; f.busyStage = stage; f.busyText = FLOW7_BUSY_TEXT[stage] || '正在调用模型生成…'; f.error = ''; f.errorStage = '';
+  f.busy = 'generate:' + stage; f.busyStage = stage;
+  f.busyText = FLOW7_BUSY_TEXT[stage] || '正在调用模型生成…'; f.error = ''; f.errorStage = '';
+  const title = (FLOW7_META[stage] ? FLOW7_META[stage].name : stage) + '草稿';
+  const prevSnap = flow7SnapshotStage(stage, f);
+  const prevText = flow7SerializeStage(stage, f);
   renderAll();
-  flow7CallGenerate(stage, flow7GenerateData(stage, f, p)).then(function (res) {
-    f.busy = ''; f.busyStage = ''; f.busyText = '';
-    if (!res.ok) { f.error = '模型生成失败：' + (res.error || '未知错误'); f.errorStage = stage; toast(f.error, 'warn'); renderAll(); return; }
-    flow7ApplyGenerated(stage, res.result, f);
-    toast(FLOW7_DONE_TEXT[stage] || '生成完成', 'spark');
-    renderAll();
-  }).catch(function (err) {
-    f.busy = ''; f.busyStage = ''; f.busyText = ''; f.error = '模型请求失败：' + String(err && err.message || err); f.errorStage = stage; renderAll();
+  flow7RunJob({
+    stage: stage, kind: 'generate', title: title, text: f.busyText,
+    data: flow7GenerateData(stage, f, p),
+    onDone: function (res) {
+      f.busy = ''; f.busyStage = ''; f.busyText = '';
+      if (hadContent && String(prevText || '').trim()) {
+        flow7PushHistory(f, { stage: stage, label: title, source: 'generate', snapshot: prevSnap, text: prevText });
+      }
+      flow7ApplyGenerated(stage, res.result, f);
+      toast((FLOW7_DONE_TEXT[stage] || '生成完成') + (hadContent ? '（旧版已存入历史，可对比或恢复）' : ''), 'spark');
+    },
+    onFail: function (msg) { f.busy = ''; f.busyStage = ''; f.busyText = ''; }
   });
 }
 
@@ -128,7 +138,8 @@ function flow7ApplyItemResult(kind, key, r, f) {
 
 function flow7RegenerateItem(kind, key) {
   const f = flow7State(); const p = curP();
-  if (!f || !p || f.busy) return;
+  if (!f || !p) return;
+  if (flow7JobActive(f) || f.busy) { toast('已有生成任务进行中（同一时间只跑一个模型请求），请先等待完成或点「取消生成」', 'info'); return; }
   const m = flow7SingleTargetMeta(kind, key, f);
   if (!m) { toast('未找到要重新生成的条目，请刷新页面后重试', 'warn'); return; }
   if (!m.basisOk) { toast(m.basisMsg, 'info'); return; }
@@ -143,51 +154,54 @@ function flow7RegenerateItem(kind, key) {
     msg = '依据' + m.basisLabel + '生成「' + m.title + '」吗？只填入这一条，其他条目不变。';
   }
   if (!window.confirm(msg)) return;
-  f.busy = 'regen-item:' + kind + ':' + m.key; f.busyStage = m.stage;
+  f.busy = ''; f.busyStage = '';
   f.busyText = '正在依据当前上游重新生成「' + m.title + '」…（只替换这一条，其他条目不动）';
   f.error = ''; f.errorStage = '';
   renderAll();
   const data = flow7GenerateData(m.stage, f, p);
   data.target = m.target;
-  flow7CallGenerate(m.stage, data).then(function (res) {
-    f.busy = ''; f.busyStage = ''; f.busyText = '';
-    if (!res || !res.ok) {
-      f.error = '重新生成「' + m.title + '」失败：' + ((res && res.error) || '未知错误');
-      f.errorStage = m.stage;
-      toast(f.error, 'warn');
-      renderAll();
-      return;
-    }
-    if (!flow7SingleResultValid(kind, res.result)) {
-      f.error = '重新生成「' + m.title + '」返回了非单条结果：请完全退出并重新打开 DSH 加载新版插件后端后再试（原内容未改动）';
-      f.errorStage = m.stage;
-      toast('返回结果格式不符，原内容未改动；请重启 DSH 后重试', 'warn');
-      renderAll();
-      return;
-    }
-    flow7ApplyItemResult(kind, m.key, res.result, f);
-    flow7WriteToDisk(m.stage, true).then(function (wr) {
-      if (!wr.ok) {
-        f.error = '新提示词已生成，但' + flow7SaveFailText(m.stage, wr);
+  const histStage = kind === 'charGlobal' ? 'storyboard' : m.stage;
+  // charGlobal → storyboard|global; soundBgm → sound|bgm (its meta key is '', which would
+  // otherwise collide with the whole-module history slot and never resolve on restore).
+  const histKey = kind === 'charGlobal' ? 'global' : (kind === 'soundBgm' ? 'bgm' : m.key);
+  const prevItemText = String(m.existing || '');
+  const prevItemLast = kind === 'keyframeLast'
+    ? String(((f.keyframes || []).find(function (x) { return String(x.label) === String(m.key); }) || {}).lastPrompt || '')
+    : '';
+  flow7RunJob({
+    stage: m.stage, kind: 'item', itemKey: histKey, title: m.title, text: f.busyText, data: data,
+    errPrefix: '重新生成「' + m.title + '」失败：',
+    onDone: function (res) {
+      f.busy = ''; f.busyStage = ''; f.busyText = '';
+      if (!flow7SingleResultValid(kind, res.result)) {
+        f.error = '重新生成「' + m.title + '」返回了非单条结果：请完全退出并重新打开 DSH 加载新版插件后端后再试（原内容未改动）';
         f.errorStage = m.stage;
-        toast('新内容已生成，但写入项目文件夹失败', 'warn');
-      } else {
-        f.error = ''; f.errorStage = '';
-        toast('已重新生成「' + m.title + '」，其他条目未改动', 'spark');
+        toast('返回结果格式不符，原内容未改动；请重启 DSH 后重试', 'warn');
+        renderAll();
+        return;
       }
-      renderAll();
-    });
-  }).catch(function (err) {
-    f.busy = ''; f.busyStage = ''; f.busyText = '';
-    f.error = '重新生成「' + m.title + '」请求失败：' + String(err && err.message || err);
-    f.errorStage = m.stage;
-    toast(f.error, 'warn');
-    renderAll();
+      if (prevItemText.trim()) {
+        flow7PushHistory(f, { stage: histStage, itemKey: histKey, label: m.title, source: 'generate', itemText: prevItemText, itemLast: prevItemLast });
+      }
+      flow7ApplyItemResult(kind, m.key, res.result, f);
+      flow7WriteToDisk(m.stage, true).then(function (wr) {
+        if (!wr.ok) {
+          f.error = '新提示词已生成，但' + flow7SaveFailText(m.stage, wr);
+          f.errorStage = m.stage;
+          toast('新内容已生成，但写入项目文件夹失败', 'warn');
+        } else {
+          f.error = ''; f.errorStage = '';
+          toast('已重新生成「' + m.title + '」，其他条目未改动' + (prevItemText.trim() ? '；旧版已存入历史，可对比或恢复' : ''), 'spark');
+        }
+      });
+    },
+    onFail: function (msg) { f.busy = ''; f.busyStage = ''; f.busyText = ''; }
   });
 }
 function flow7Regenerate(stage) {
   const f = flow7State();
-  if (!f || f.busy) return;
+  if (!f) return;
+  if (f.busy || flow7JobActive(f)) { toast('正在生成「' + flow7BusyStageName(f) + '」，请先等待完成或点「取消生成」', 'info'); return; }
   const hasExisting = stage === 'char' ? (f.charPrompts.length > 0)
     : stage === 'storyboard' ? (f.storyboard.length > 0 || !!String(f.globalStyle || '').trim())
     : stage === 'keyframe' ? f.keyframes.length > 0
@@ -243,7 +257,8 @@ function flow7AutoGenerateNext(nextStage, f, p) {
 }
 function flow7Confirm(stage) {
   const f = flow7State(); const p = curP();
-  if (!f || !p || f.busy) return;
+  if (!f || !p) return;
+  if (f.busy) { toast('正在生成「' + flow7BusyStageName(f) + '」，完成后可定稿', 'info'); return; }
   if (stage === 'script' && !String(f.scriptText || '').trim()) { toast('剧本正文为空，请先生成或填写剧本', 'info'); return; }
   if (stage === 'char' && (!f.charPrompts.length || f.charPrompts.some(function (c) { return !String(c.prompt || '').trim(); }))) { toast('请先生成并补全所有角色的提示词再定稿', 'info'); return; }
   if (stage === 'storyboard' && (!f.storyboard.length || f.storyboard.some(function (r) { return !String(r.combined || '').trim(); }))) { toast('请先生成并补全所有镜头的综合提示词再定稿', 'info'); return; }
@@ -311,6 +326,7 @@ function flow7ConfirmShot(label, all) {
       f.error = '';
       toast(FLOW7_CONFIRM_DONE.shot, 'checkCircle');
       renderAll();
+      if (typeof afterFn === 'function') afterFn();
     });
     return;
   }
@@ -325,6 +341,7 @@ function flow7ConfirmShot(label, all) {
     const pr = flow7ShotProgress(f);
     toast(pr.done >= pr.total ? '全部镜头分镜已定稿，分镜模块已变绿' : ('镜头 ' + label + ' 分镜已定稿（' + pr.done + '/' + pr.total + '）'), 'checkCircle');
     renderAll();
+    if (typeof afterFn === 'function') afterFn();
   });
 }
 function flow7UnlockShot(label) {
@@ -406,7 +423,9 @@ function exportFlow7Snapshot() {
       ver: f.ver && typeof f.ver === 'object' ? f.ver : flow7VerSeed(1),
       builtVer: f.builtVer && typeof f.builtVer === 'object' ? f.builtVer : flow7VerSeed(0),
       legacyFileName: f.legacyFileName || '',
-      scriptGeneratedOnce: !!f.scriptGeneratedOnce
+      scriptGeneratedOnce: !!f.scriptGeneratedOnce,
+      history: flow7HistoryForExport(f),
+      shotFilter: String(f.shotFilter || 'all')
     };
   });
   return out;

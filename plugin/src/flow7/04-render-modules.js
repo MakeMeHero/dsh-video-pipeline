@@ -2,7 +2,11 @@ function f7StatusHtml(stage, f, extraActionHtml) {
   const done = flow7IsDone(stage, f);
   const stale = flow7StaleOf(stage, f);
   const meta = FLOW7_META[stage];
-  const busy = !!f.busy && (!f.busyStage || f.busyStage === stage);
+  const job = flow7JobActive(f);
+
+  const jobForStage = !!job && String(job.stage || '') === String(stage);
+  const legacyBusy = !!f.busy && (!f.busyStage || f.busyStage === stage);
+  const busy = jobForStage || legacyBusy;
   let stateText = done ? '已定稿' : '未定稿';
   let primaryBtn = '';
   const btnDis = busy ? ' disabled' : '';
@@ -21,7 +25,24 @@ function f7StatusHtml(stage, f, extraActionHtml) {
     const labels = { script: '剧本定稿', char: '角色定稿', storyboard: '脚本定稿', keyframe: '关键帧定稿', sound: '声音方案定稿', final: '确认成片定稿' };
     primaryBtn = '<button type="button" class="btn btn-sm btn-primary f7-confirm-btn" data-act="f7-confirm" data-f7-stage="' + stage + '"' + btnDis + '>' + ic('check') + ' ' + labels[stage] + '</button>';
   }
-  const busyHtml = busy ? '<div class="f7-busybar" role="status">' + ic('spark') + '<span class="f7-spinner"></span><span>' + esc(f.busyText || '正在调用 DSH 当前模型生成… 请稍候') + '</span></div>' : '';
+  // Every module that kept an old version must expose the actual compare / restore entry,
+  // not just a passive note. Only 分镜 previously got a button, so 剧本/角色/脚本/关键帧/声音
+  // history was stored but unreachable from the UI.
+  const stageHistCount = flow7HistoryCount(f, stage, '');
+  const extraHistCount = (stage === 'char' && flow7HistoryCount(f, 'storyboard', 'global')) || (stage === 'shot' && flow7ShotItemHistoryCount(f));
+  let histHtml = '';
+  if (stageHistCount || extraHistCount) {
+    const n = stageHistCount + Number(extraHistCount || 0);
+    histHtml = '<div class="f7-hist-bar">' + ic('clock') +
+      '<span class="f7-hist-txt">' + (stage === 'shot'
+        ? '本模块保留了重新生成前的旧版本，可随时逐行对比或一键恢复。'
+        : ('本模块保留了 ' + n + ' 个重新生成前的旧版本，可随时逐行对比或一键恢复。')) + '</span>' +
+      '<button type="button" class="btn btn-sm f7-hist-compare" data-act="f7-diff-history" data-f7-stage="' + esc(stage) + '"' + (stageHistCount ? '' : ' disabled title="本模块整体暂无可对比的旧版本"') + '>对比上一版</button>' +
+      '<button type="button" class="btn btn-sm f7-hist-restore" data-act="f7-restore-history" data-f7-stage="' + esc(stage) + '"' + (stageHistCount ? '' : ' disabled title="本模块整体暂无可恢复的旧版本"') + '>恢复上一版</button>' +
+      '<button type="button" class="btn btn-sm f7-hist-all" data-act="f7-open-history" data-f7-stage="' + esc(stage) + '">全部 ' + n + ' 版</button>' +
+      '</div>';
+  }
+  const busyHtml = legacyBusy ? '<div class="f7-busybar" role="status">' + ic('spark') + '<span class="f7-spinner"></span><span>' + esc(f.busyText || '正在调用 DSH 当前模型生成… 请稍候') + '</span></div>' : '';
   const errHtml = f.error && (!f.errorStage || f.errorStage === stage) ? '<div class="f7-errorbar" role="alert">' + ic('warn') + '<span>' + esc(f.error) + '</span><button type="button" class="btn btn-sm" data-act="f7-dismiss-error">知道了</button></div>' : '';
   const staleHtml = stale ? '<div class="f7-stalebar" role="status">' + ic('warn') + '<span class="f7-stale-txt">上游内容已更新，当前模块保留你已生成/修改的内容（不自动覆盖）。</span><button type="button" class="btn btn-sm f7-btn-amber" data-act="f7-regen" data-f7-stage="' + stage + '"' + btnDis + '>' + ic('refresh') + ' 按最新上游重新生成</button></div>' : '';
   return '<div class="f7-statusbar ' + (done ? 'f7-state-done' : 'f7-state-todo') + '" data-f7-state="' + (done ? 'done' : 'todo') + '" data-f7-stage="' + stage + '">' +
@@ -31,7 +52,7 @@ function f7StatusHtml(stage, f, extraActionHtml) {
       '<span class="f7-state-hint">' + esc(done ? '已保存定稿 · 可点「解锁修改」手改，或直接点「重新生成」' : (FLOW7_TODO_HINT[stage] || '')) + '</span>' +
     '</div>' +
     '<div class="f7-statusbar-actions">' + (extraActionHtml || '') + primaryBtn + '</div>' +
-  '</div>' + busyHtml + errHtml + staleHtml;
+  '</div>' + busyHtml + histHtml + errHtml + staleHtml;
 }
 function f7PageHead(stage, f, actionHtml) {
   const meta = FLOW7_META[stage];
@@ -46,7 +67,7 @@ function f7EmptyState(icon, title, desc, actionHtml) {
 
 // ---------------- Views ----------------
 function renderFsScript(f) {
-  const locked = f.done.script || !!f.busy;
+  const locked = f.done.script || flow7StageBusy(f, 'script');
   const dur = flow7Duration(f);
   const durPct = (((dur - FLOW7_MIN_DURATION) / (FLOW7_MAX_DURATION - FLOW7_MIN_DURATION)) * 100).toFixed(2) + '%';
   return '<div class="f7-page f7-page-script">' +
@@ -57,21 +78,21 @@ function renderFsScript(f) {
         '<div class="f7-duration-ctrl" role="group" aria-label="选择视频生成时长" title="拖动滑块或直接输入 5–60 秒：作为剧本容量与分镜参考总时长；分镜按镜头应有长短拆分，总时长可在参考值基础上浮动 0–5 秒">' +
           '<span class="f7-duration-label">视频时长</span>' +
           '<div class="f7-duration-slider-box">' +
-            '<input type="range" class="f7-duration-range" min="' + FLOW7_MIN_DURATION + '" max="' + FLOW7_MAX_DURATION + '" step="1" value="' + dur + '" data-f7="duration" aria-label="视频时长滑块" style="--f7-dur-pct:' + durPct + '" ' + (f.busy ? 'disabled' : '') + '>' +
+            '<input type="range" class="f7-duration-range" min="' + FLOW7_MIN_DURATION + '" max="' + FLOW7_MAX_DURATION + '" step="1" value="' + dur + '" data-f7="duration" aria-label="视频时长滑块" style="--f7-dur-pct:' + durPct + '" ' + (flow7StageBusy(f, 'script') ? 'disabled' : '') + '>' +
             '<div class="f7-duration-ticks" aria-hidden="true"><span>5s</span><span>10s</span><span>30s</span><span>60s</span></div>' +
           '</div>' +
-          '<label class="f7-duration-num-box"><input type="number" class="f7-input f7-duration-num" min="' + FLOW7_MIN_DURATION + '" max="' + FLOW7_MAX_DURATION + '" step="1" value="' + dur + '" data-f7="durationInput" aria-label="手动输入视频时长秒数" ' + (f.busy ? 'disabled' : '') + '><span class="f7-duration-unit">s</span></label>' +
+          '<label class="f7-duration-num-box"><input type="number" class="f7-input f7-duration-num" min="' + FLOW7_MIN_DURATION + '" max="' + FLOW7_MAX_DURATION + '" step="1" value="' + dur + '" data-f7="durationInput" aria-label="手动输入视频时长秒数" ' + (flow7StageBusy(f, 'script') ? 'disabled' : '') + '><span class="f7-duration-unit">s</span></label>' +
         '</div>' +
         '<span class="f7-card-sub">写清题材、风格、角色、情绪</span></div></div>' +
-      '<textarea id="f7-idea" class="f7-textarea f7-idea-input" data-f7="idea" rows="4" placeholder="例如：圣诞短剧，四位卡通少女在奶油色老公寓里拆礼物派对，日系手绘、暖黄胶片感、无对白……" ' + (f.busy ? 'readonly' : '') + '>' + esc(f.idea) + '</textarea>' +
+      '<textarea id="f7-idea" class="f7-textarea f7-idea-input" data-f7="idea" rows="4" placeholder="例如：圣诞短剧，四位卡通少女在奶油色老公寓里拆礼物派对，日系手绘、暖黄胶片感、无对白……" ' + (flow7StageBusy(f, 'script') ? 'readonly' : '') + '>' + esc(f.idea) + '</textarea>' +
       '<div class="f7-row-actions">' +
-        '<button type="button" class="btn btn-primary f7-generate-btn" data-act="f7-generate" data-f7-stage="script"' + (f.busy ? ' disabled' : '') + '>' + ic('spark') + ' ' + (f.scriptText ? '重新生成剧本' : '生成剧本') + '</button>' +
+        '<button type="button" class="btn btn-primary f7-generate-btn" data-act="f7-generate" data-f7-stage="script"' + (flow7StageBusy(f, 'script') ? ' disabled' : '') + '>' + ic('spark') + ' ' + (f.scriptText ? '重新生成剧本' : '生成剧本') + '</button>' +
       '</div>' +
     '</section>' +
     '<section class="panel f7-card f7-script-card">' +
       '<div class="f7-card-head">' +
         '<h3>' + ic('script') + ' 剧本正文 ' + (f.done.script ? '<span class="f7-readonly-tag">已定稿 · 只读</span>' : '<span class="f7-draft-tag">草稿 · 可自行修改</span>') + '</h3>' +
-        '<div class="f7-head-tools"><button type="button" class="btn btn-sm f7-item-regen-btn" data-act="f7-script-regen" title="依据当前视频描述重新生成剧本正文（弹确认后替换并恢复为未定稿）"' + (f.busy ? ' disabled' : '') + '>' + ic('refresh') + ' 重新生成</button><button type="button" class="btn btn-sm" data-act="f7-copy" data-f7-copy="script">' + ic('link') + ' 复制剧本</button></div>' +
+        '<div class="f7-head-tools"><button type="button" class="btn btn-sm f7-item-regen-btn" data-act="f7-script-regen" title="依据当前视频描述重新生成剧本正文（弹确认后替换并恢复为未定稿）"' + (flow7StageBusy(f, 'script') ? ' disabled' : '') + '>' + ic('refresh') + ' 重新生成</button><button type="button" class="btn btn-sm" data-act="f7-copy" data-f7-copy="script">' + ic('link') + ' 复制剧本</button></div>' +
       '</div>' +
       '<textarea id="f7-script-text" class="f7-textarea f7-script-text" data-f7="scriptText" rows="16" placeholder="还没有剧本。在上方输入想生成的视频描述后点「生成剧本」，也可以直接在这里手写或粘贴剧本。" ' + (locked ? 'readonly' : '') + '>' + esc(f.scriptText) + '</textarea>' +
       '<div class="f7-card-foot">剧本定稿后会：① 保存到 <code>' + esc(flow7FileOf('script')) + '</code>；② 若「角色」还没有提示词则自动调用模型生成填入；若已有内容则保留不自动覆盖，可手动点「重新生成」更新。</div>' +
@@ -107,7 +128,7 @@ function flow7GlobalStyleCardHtml(f, locked) {
   return '<section class="panel f7-card f7-global-card">' +
     '<div class="f7-card-head"><h3>' + ic('layers') + ' 全局风格与画幅定调</h3>' +
       '<div class="f7-head-tools"><label class="f7-inline-field">画幅 <select class="f7-input f7-aspect-input f7-aspect-select" data-f7="aspect" aria-label="画幅比例" ' + (locked ? 'disabled' : '') + '>' + optHtml + '</select></label>' +
-      f7ItemRegenBtn('charGlobal', '', f) +
+      flow7HistoryChipHtml(f, 'storyboard', 'global') + f7ItemRegenBtn('charGlobal', '', f) +
       '<button type="button" class="btn btn-sm f7-copy-btn" data-act="f7-copy" data-f7-copy="global">' + ic('link') + ' 复制全局风格</button></div></div>' +
     '<textarea class="f7-textarea f7-global-style" data-f7="globalStyle" rows="3" placeholder="生成脚本时会一并产出全局风格与画幅定调，也可手动填写或单独点「重新生成」…" ' + (locked ? 'readonly' : '') + '>' + esc(f.globalStyle) + '</textarea>' +
   '</section>';
@@ -115,13 +136,13 @@ function flow7GlobalStyleCardHtml(f, locked) {
 
 function renderFsChar(f) {
   const p = curP();
-  const locked = f.done.char || !!f.busy;
+  const locked = f.done.char || flow7StageBusy(f, 'char');
   const hasScript = !!String(f.scriptText || '').trim();
-  const actions = '<button type="button" class="btn btn-sm" data-act="f7-regen" data-f7-stage="char"' + (!hasScript || f.busy ? ' disabled' : '') + '>' + ic('refresh') + ' 按当前剧本重新生成角色提示词</button>';
+  const actions = '<button type="button" class="btn btn-sm" data-act="f7-regen" data-f7-stage="char"' + (!hasScript || flow7StageBusy(f, 'char') ? ' disabled' : '') + '>' + ic('refresh') + ' 按当前剧本重新生成角色提示词</button>';
   let cards = '';
   if (!f.charPrompts.length) {
     cards = f7EmptyState('users', '还没有角色提示词', hasScript ? '剧本已就绪：点下方按钮调用模型生成各角色生图提示词（或回「剧本」点「剧本定稿」自动生成；全局风格与画幅定调在「脚本」模块生成）。' : '请先到「剧本」模块完成剧本并定稿，系统会自动生成角色提示词。',
-      '<button type="button" class="btn btn-primary" data-act="f7-regen" data-f7-stage="char"' + (!hasScript || f.busy ? ' disabled' : '') + '>' + ic('spark') + ' 生成角色提示词</button>');
+      '<button type="button" class="btn btn-primary" data-act="f7-regen" data-f7-stage="char"' + (!hasScript || flow7StageBusy(f, 'char') ? ' disabled' : '') + '>' + ic('spark') + ' 生成角色提示词</button>');
   } else {
     cards = '<div class="f7-char-grid">' + f.charPrompts.map(function (cp) {
       const imgs = flow7CharImagesFor(f, p, cp);
@@ -134,7 +155,7 @@ function renderFsChar(f) {
         : '<div class="f7-empty-media">' + ic('image') + '<span>还没有角色图片 · 直接拖图片到这张卡上、点下方「导入图片」，或点选本卡后按 Ctrl+V 粘贴，会自动存进 <code>' + esc(flow7DirOf('char')) + '</code></span></div>';
       return '<article class="panel f7-card f7-char-card" data-f7-char="' + esc(cp.key) + '" data-drop-type="char" data-drop-key="' + esc(cp.key) + '" data-drop-slot="main">' +
         '<div class="f7-card-head"><h3><span class="f7-char-key">' + esc(cp.key) + '</span> ' + esc(cp.name) + '</h3>' +
-          '<div class="f7-head-tools">' + f7ItemRegenBtn('char', cp.key, f) + '<button type="button" class="btn btn-sm f7-copy-btn" data-act="f7-copy" data-f7-copy="char:' + esc(cp.key) + '">' + ic('link') + ' 复制提示词</button></div></div>' +
+          '<div class="f7-head-tools">' + flow7HistoryChipHtml(f, 'char', cp.key) + f7ItemRegenBtn('char', cp.key, f) + '<button type="button" class="btn btn-sm f7-copy-btn" data-act="f7-copy" data-f7-copy="char:' + esc(cp.key) + '">' + ic('link') + ' 复制提示词</button></div></div>' +
         '<textarea class="f7-textarea f7-char-prompt" data-f7="charPrompt" data-f7-key="' + esc(cp.key) + '" rows="9" placeholder="角色生图提示词（可把外部平台调试后的提示词粘贴/修改到这里）" ' + (locked ? 'readonly' : '') + '>' + esc(cp.prompt) + '</textarea>' +
         imgsHtml +
         f7ImportRowHtml('char', cp.key, 'main', '图片', '拖图到此卡即归入该角色') +
@@ -150,13 +171,13 @@ function renderFsChar(f) {
 }
 
 function renderFsStoryboard(f) {
-  const locked = f.done.storyboard || !!f.busy;
+  const locked = f.done.storyboard || flow7StageBusy(f, 'storyboard');
   const actions = '<button type="button" class="btn btn-sm f7-copy-script-btn" data-act="f7-copy" data-f7-copy="storyboard-all">' + ic('link') + ' 复制整份脚本（综合提示词）</button>' +
-    '<button type="button" class="btn btn-sm" data-act="f7-regen" data-f7-stage="storyboard" title="按当前剧本与角色提示词重新生成全局风格定调与整份脚本（覆盖全部脚本行）"' + (f.busy ? ' disabled' : '') + '>' + ic('refresh') + ' 重新生成整份脚本</button>';
+    '<button type="button" class="btn btn-sm" data-act="f7-regen" data-f7-stage="storyboard" title="按当前剧本与角色提示词重新生成全局风格定调与整份脚本（覆盖全部脚本行）"' + (flow7StageBusy(f, 'storyboard') ? ' disabled' : '') + '>' + ic('refresh') + ' 重新生成整份脚本</button>';
   let body = '';
   if (!f.storyboard.length) {
     body = f7EmptyState('board', '还没有脚本', '角色定稿后会自动生成全局风格与画幅定调及分镜脚本；也可以点下方按钮按当前剧本与角色提示词生成。',
-      '<button type="button" class="btn btn-primary" data-act="f7-regen" data-f7-stage="storyboard"' + (f.busy ? ' disabled' : '') + '>' + ic('spark') + ' 生成脚本</button>');
+      '<button type="button" class="btn btn-primary" data-act="f7-regen" data-f7-stage="storyboard"' + (flow7StageBusy(f, 'storyboard') ? ' disabled' : '') + '>' + ic('spark') + ' 生成脚本</button>');
   } else {
     body = '<section class="panel f7-card f7-scriptboard-card">' +
       '<div class="f7-card-head"><h3>' + ic('board') + ' 分镜脚本表（' + f.storyboard.length + ' 镜 · 合计 ' + flow7StoryboardTotalSec(f.storyboard) + 's / 目标 ' + flow7Duration(f) + 's） ' + (f.done.storyboard ? '<span class="f7-readonly-tag">已定稿 · 只读</span>' : '<span class="f7-draft-tag">可自行修改 · 支持 Ctrl+V 粘贴</span>') + '</h3>' +
@@ -168,7 +189,7 @@ function renderFsStoryboard(f) {
             '<div class="f7-script-label"><b>' + esc(r.label) + '</b></div>' +
             '<div><input class="f7-input f7-dur-input" data-f7="sbDur" data-f7-key="' + esc(r.label) + '" value="' + esc(r.dur) + '" ' + (locked ? 'readonly' : '') + ' aria-label="镜头' + esc(r.label) + '建议秒数"></div>' +
             '<div><textarea class="f7-textarea f7-combined" data-f7="sbCombined" data-f7-key="' + esc(r.label) + '" rows="4" placeholder="景别与运镜：…&#10;画面与角色动作：…&#10;转场：…" ' + (locked ? 'readonly' : '') + '>' + esc(r.combined) + '</textarea></div>' +
-            '<div class="f7-col-actions">' + f7ItemRegenBtn('storyboard', r.label, f) + '<button type="button" class="btn btn-sm btn-ghost" data-act="f7-copy" data-f7-copy="storyboard:' + esc(r.label) + '">复制本镜</button></div>' +
+            '<div class="f7-col-actions">' + flow7HistoryChipHtml(f, 'storyboard', r.label) + f7ItemRegenBtn('storyboard', r.label, f) + '<button type="button" class="btn btn-sm btn-ghost" data-act="f7-copy" data-f7-copy="storyboard:' + esc(r.label) + '">复制本镜</button></div>' +
           '</div>';
         }).join('') +
       '</div>' +
@@ -185,13 +206,13 @@ function renderFsStoryboard(f) {
 
 function renderFsKeyframe(f) {
   const p = curP();
-  const locked = f.done.keyframe || !!f.busy;
+  const locked = f.done.keyframe || flow7StageBusy(f, 'keyframe');
   const actions = '<button type="button" class="btn btn-sm" data-act="f7-copy" data-f7-copy="keyframes-all"' + (!f.keyframes.length ? ' disabled' : '') + '>' + ic('link') + ' 复制全部关键帧提示词</button>' +
-    '<button type="button" class="btn btn-sm" data-act="f7-regen" data-f7-stage="keyframe"' + (f.busy ? ' disabled' : '') + '>' + ic('refresh') + ' 重新生成关键帧提示词</button>';
+    '<button type="button" class="btn btn-sm" data-act="f7-regen" data-f7-stage="keyframe"' + (flow7StageBusy(f, 'keyframe') ? ' disabled' : '') + '>' + ic('refresh') + ' 重新生成关键帧提示词</button>';
   let body = '';
   if (!f.keyframes.length) {
     body = f7EmptyState('image', '还没有关键帧提示词', '脚本定稿后会自动生成每镜关键帧提示词；也可以点下方按钮按当前脚本生成。',
-      '<button type="button" class="btn btn-primary" data-act="f7-regen" data-f7-stage="keyframe"' + (f.busy ? ' disabled' : '') + '>' + ic('spark') + ' 生成关键帧提示词</button>');
+      '<button type="button" class="btn btn-primary" data-act="f7-regen" data-f7-stage="keyframe"' + (flow7StageBusy(f, 'keyframe') ? ' disabled' : '') + '>' + ic('spark') + ' 生成关键帧提示词</button>');
   } else {
     body = '<div class="f7-kf-grid">' + f.keyframes.map(function (kf) {
       const row = (f.storyboard || []).find(function (r) { return String(r.label) === String(kf.label); });
@@ -203,12 +224,12 @@ function renderFsKeyframe(f) {
           '<div class="f7-head-tools"><span class="f7-kf-mode-mini">首/尾帧提示词</span></div></div>' +
         '<div class="f7-kf-slots">' + f7KfSlotHtml(f, kf.label, 'first', kst) + f7KfSlotHtml(f, kf.label, 'last', kst) + '</div>' +
         '<div class="f7-kf-prompt-block">' +
-          '<div class="f7-subhead f7-kf-subhead"><span>首帧提示词</span><div class="f7-head-tools">' + f7ItemRegenBtn('keyframe', kf.label, f) +
+          '<div class="f7-subhead f7-kf-subhead"><span>首帧提示词</span><div class="f7-head-tools">' + flow7HistoryChipHtml(f, 'keyframe', kf.label) + f7ItemRegenBtn('keyframe', kf.label, f) +
             '<button type="button" class="btn btn-sm f7-copy-btn" data-act="f7-copy" data-f7-copy="keyframe:' + esc(kf.label) + '" title="复制首帧提示词">' + ic('link') + ' 复制首帧</button></div></div>' +
           '<textarea class="f7-textarea f7-kf-prompt" data-f7="keyframePrompt" data-f7-key="' + esc(kf.label) + '" rows="5" placeholder="该镜首帧（起始瞬间静止画面）生图提示词，可粘贴外部平台调试后的版本" ' + (locked ? 'readonly' : '') + '>' + esc(kf.prompt) + '</textarea>' +
         '</div>' +
         '<div class="f7-kf-prompt-block f7-kf-last-block' + (lp.trim() ? ' has-last' : '') + '">' +
-          '<div class="f7-subhead f7-kf-subhead"><span>尾帧提示词 ' + tailBadge + '</span><div class="f7-head-tools">' + f7ItemRegenBtn('keyframeLast', kf.label, f) +
+          '<div class="f7-subhead f7-kf-subhead"><span>尾帧提示词 ' + tailBadge + '</span><div class="f7-head-tools">' + flow7HistoryChipHtml(f, 'keyframe', kf.label) + f7ItemRegenBtn('keyframeLast', kf.label, f) +
             '<button type="button" class="btn btn-sm f7-copy-btn" data-act="f7-copy" data-f7-copy="keyframe-last:' + esc(kf.label) + '" title="复制尾帧提示词"' + (!String(lp).trim() ? ' disabled' : '') + '>' + ic('link') + ' 复制尾帧</button></div></div>' +
           '<textarea class="f7-textarea f7-kf-prompt f7-kf-last-prompt" data-f7="lastKeyframePrompt" data-f7-key="' + esc(kf.label) + '" rows="4" placeholder="本镜终点静止画面提示词：自动生成首帧时会配套给出，也可手写或点上方「重新生成」单独补写" ' + (locked ? 'readonly' : '') + '>' + esc(lp) + '</textarea>' +
         '</div>' +
@@ -227,65 +248,80 @@ function renderFsKeyframe(f) {
 
 function renderFsShot(f) {
   const p = curP();
-  const locked = !!f.busy;
+  const locked = flow7StageBusy(f, 'shot');
   const doneAll = flow7IsDone('shot', f);
   const actions = '<button type="button" class="btn btn-sm" data-act="f7-copy" data-f7-copy="shots-all"' + (!f.shotPrompts.length ? ' disabled' : '') + '>' + ic('link') + ' 复制全部分镜提示词</button>' +
-    '<button type="button" class="btn btn-sm" data-act="f7-regen" data-f7-stage="shot"' + (f.busy ? ' disabled' : '') + '>' + ic('refresh') + ' 重新生成分镜提示词</button>';
+    '<button type="button" class="btn btn-sm" data-act="f7-regen" data-f7-stage="shot"' + (flow7StageBusy(f, 'shot') ? ' disabled' : '') + '>' + ic('refresh') + ' 重新生成分镜提示词</button>';
   let body = '';
   if (!f.shotPrompts.length) {
     body = f7EmptyState('film', '还没有分镜提示词', '关键帧提示词定稿后会自动生成每镜分镜提示词；也可以点下方按钮按当前脚本与关键帧提示词生成。',
-      '<button type="button" class="btn btn-primary" data-act="f7-regen" data-f7-stage="shot"' + (f.busy ? ' disabled' : '') + '>' + ic('spark') + ' 生成分镜提示词</button>');
+      '<button type="button" class="btn btn-primary" data-act="f7-regen" data-f7-stage="shot"' + (flow7StageBusy(f, 'shot') ? ' disabled' : '') + '>' + ic('spark') + ' 生成分镜提示词</button>');
   } else {
-    body = '<div class="shots-grid f7-shot-grid">' + f.shotPrompts.map(function (sp) {
+    const visibleCards = f.shotPrompts.filter(function (sp) {
+      const key = String(sp.label);
+      const done = !!(f.shotDone && f.shotDone[key]);
+      const hasNotice = !!(f.shotMediaNotice && f.shotMediaNotice[key]);
+      return flow7ShotVisible(f, key, done, hasNotice);
+    });
+    if (visibleCards.length) {
+    body = '<div class="shots-grid f7-shot-grid">' + visibleCards.map(function (sp) {
       const key = String(sp.label);
       const row = (f.storyboard || []).find(function (r) { return String(r.label) === key; });
       const shotSt = flow7ShotState(f, p, key);
       const vid = shotSt.selected;
       const poster = flow7PosterFor(f, p, key);
       const done = !!(f.shotDone && f.shotDone[key]);
+      const hasNotice = !!(f.shotMediaNotice && f.shotMediaNotice[key]);
       const mediaInner = vid
         ? f7VideoFirstFrameHtml(vid.url, poster, '镜头' + key + ' 视频首帧') +
           '<div class="play-center" aria-hidden="true">' + ic('play') + '</div>'
         : '<div class="f7-no-video">' + ic('film') + '<span>把镜头 ' + esc(key) + ' 的视频直接拖到这张卡，或点下方「导入视频」<br>自动复制进 ' + esc(flow7DirOf('shot')) + '，无需改名放目录</span></div>';
+      const newBadge = hasNotice ? '<span class="f7-shot-new-badge">' + ic('info') + ' 有新版本待审</span>' : '';
       return '<article class="shot-card f7-shot-card ' + (done ? 'f7-shot-done' : 'f7-shot-todo') + '" data-f7-label="' + esc(key) + '" data-f7-state="' + (done ? 'done' : 'todo') + '" data-drop-type="shot" data-drop-key="' + esc(key) + '" data-drop-slot="video">' +
         '<div class="shot-card-head"><span class="shot-head-left"><span class="shot-no">镜头 ' + esc(key) + '</span><span class="shot-dur">' + esc(row ? (row.dur + 's') : '') + '</span></span>' +
-          '<span class="f7-shot-pill">' + (done ? ic('checkCircle') + ' 已定稿' : ic('clock') + ' 未定稿') + '</span></div>' +
+          '<span class="f7-shot-head-tools"><button type="button" class="f7-link-btn f7-shot-review-btn" data-act="f7-review-open" data-f7-label="' + esc(key) + '" title="打开连续审片：播放、A/B 版本对比、定稿">' + ic('play') + ' 审片</button>' + newBadge +
+          '<span class="f7-shot-pill">' + (done ? ic('checkCircle') + ' 已定稿' : ic('clock') + ' 未定稿') + '</span></span></div>' +
         '<div class="shot-media f7-shot-media" ' + (vid ? ('data-act="f7-play-video" role="button" tabindex="0" data-f7-url="' + esc(vid.url) + '" data-f7-title="镜头 ' + esc(key) + ' · 分镜视频预览" title="点击播放镜头 ' + esc(key) + ' 视频（打开大视频框带声播放）"') : '') + '>' +
           mediaInner + '</div>' +
         f7ShotVersionsHtml(f, key, shotSt) +
         f7ImportRowHtml('shot', key, 'video', '视频', '新版本作为候选保留，不静默顶掉当前选用') +
         '<div class="f7-shot-prompt-wrap">' +
-          '<div class="f7-subhead"><span>' + ic('film') + ' 分镜提示词</span><div class="f7-head-tools">' + f7ItemRegenBtn('shot', key, f) + '<button type="button" class="btn btn-sm f7-copy-btn" data-act="f7-copy" data-f7-copy="shot:' + esc(key) + '">' + ic('link') + ' 复制提示词</button></div></div>' +
+          '<div class="f7-subhead"><span>' + ic('film') + ' 分镜提示词</span><div class="f7-head-tools">' + flow7HistoryChipHtml(f, 'shot', key) + f7ItemRegenBtn('shot', key, f) + '<button type="button" class="btn btn-sm f7-copy-btn" data-act="f7-copy" data-f7-copy="shot:' + esc(key) + '">' + ic('link') + ' 复制提示词</button></div></div>' +
           '<textarea class="f7-textarea f7-shot-prompt" data-f7="shotPrompt" data-f7-key="' + esc(key) + '" rows="6" placeholder="该镜分镜（视频生成）提示词，可粘贴外部平台调试后的版本" ' + (done || locked ? 'readonly' : '') + '>' + esc(sp.prompt) + '</textarea>' +
         '</div>' +
         '<div class="f7-shot-actions">' +
-          '<button type="button" class="btn btn-sm ' + (done ? 'f7-unlock-btn' : 'btn-primary f7-confirm-btn') + '" data-act="' + (done ? 'f7-unlock-shot' : 'f7-confirm-shot') + '" data-f7-label="' + esc(key) + '"' + (f.busy ? ' disabled' : '') + '>' + (done ? '解锁本镜' : (ic('check') + ' 分镜定稿')) + '</button>' +
+          '<button type="button" class="btn btn-sm ' + (done ? 'f7-unlock-btn' : 'btn-primary f7-confirm-btn') + '" data-act="' + (done ? 'f7-unlock-shot' : 'f7-confirm-shot') + '" data-f7-label="' + esc(key) + '"' + (flow7StageBusy(f, 'shot') ? ' disabled' : '') + '>' + (done ? '解锁本镜' : (ic('check') + ' 分镜定稿')) + '</button>' +
           (done ? '<span class="f7-shot-saved">' + ic('check') + ' 本镜已定稿</span>' : '') +
         '</div>' +
       '</article>';
     }).join('') + '</div>';
+    } else {
+      body = '<div class="f7-empty-shot">' + ic('filter') + '<span>当前筛选下没有镜头</span><button type="button" class="btn btn-sm" data-act="f7-shot-filter" data-filter="all">查看全部镜头</button></div>';
+    }
     if (!doneAll) {
       body += '<div class="f7-tip f7-tip-shot">分镜是<b>逐镜头定稿</b>：每镜点「分镜定稿」后该镜变淡绿；<b>全部 ' + f.shotPrompts.length + ' 个镜头都定稿后，分镜模块整体才变淡绿</b>。全部完成后自动保存 <code>' + esc(flow7FileOf('shot')) + '</code>。</div>';
     }
   }
+  const reviewBtn = '<button type="button" class="btn btn-sm f7-review-open-btn" data-act="f7-review-open" data-f7-label="' + esc((f.shotPrompts[0] || {}).label || '') + '"' + (!f.shotPrompts.length ? ' disabled' : '') + '>' + ic('play') + ' 连续审片</button>';
   return '<div class="f7-page f7-page-shot">' +
     f7PageHead('shot', f, actions) +
-    f7StatusHtml('shot', f, '') +
+    f7StatusHtml('shot', f, reviewBtn) +
+    flow7ShotFilterHtml(f) +
     body +
   '</div>';
 }
 
 function renderFsSound(f) {
-  const locked = f.done.sound || !!f.busy;
+  const locked = f.done.sound || flow7StageBusy(f, 'sound');
   const actions = '<button type="button" class="btn btn-sm" data-act="f7-copy" data-f7-copy="sound-all"' + ((!f.soundBgm && !f.soundCues.length) ? ' disabled' : '') + '>' + ic('link') + ' 复制全部声音建议</button>' +
-    '<button type="button" class="btn btn-sm" data-act="f7-regen" data-f7-stage="sound"' + (f.busy ? ' disabled' : '') + '>' + ic('spark') + ' ' + ((f.soundBgm || f.soundCues.length) ? '重新生成声音建议' : '生成声音建议') + '</button>';
+    '<button type="button" class="btn btn-sm" data-act="f7-regen" data-f7-stage="sound"' + (flow7StageBusy(f, 'sound') ? ' disabled' : '') + '>' + ic('spark') + ' ' + ((f.soundBgm || f.soundCues.length) ? '重新生成声音建议' : '生成声音建议') + '</button>';
   let body = '';
   if (!f.soundBgm && !f.soundCues.length) {
     body = f7EmptyState('audio', '还没有声音建议', '综合已定稿的剧本与分镜脚本（镜头、动作节奏、转场与音乐音效列），点下方按钮让 DSH 模型给出整体 BGM 与对应位置特效音建议。',
-      '<button type="button" class="btn btn-primary" data-act="f7-regen" data-f7-stage="sound"' + (f.busy ? ' disabled' : '') + '>' + ic('spark') + ' 生成声音建议</button>');
+      '<button type="button" class="btn btn-primary" data-act="f7-regen" data-f7-stage="sound"' + (flow7StageBusy(f, 'sound') ? ' disabled' : '') + '>' + ic('spark') + ' 生成声音建议</button>');
   } else {
     body = '<section class="panel f7-card f7-bgm-card" data-drop-type="sound" data-drop-key="bgm" data-drop-slot="audio">' +
-        '<div class="f7-card-head"><h3>' + ic('audio') + ' 整体背景音乐（BGM）建议</h3><div class="f7-head-tools">' + f7ItemRegenBtn('soundBgm', '', f) + '<button type="button" class="btn btn-sm f7-copy-btn" data-act="f7-copy" data-f7-copy="sound-bgm">' + ic('link') + ' 复制 BGM 建议</button></div></div>' +
+        '<div class="f7-card-head"><h3>' + ic('audio') + ' 整体背景音乐（BGM）建议</h3><div class="f7-head-tools">' + flow7HistoryChipHtml(f, 'sound', 'bgm') + f7ItemRegenBtn('soundBgm', '', f) + '<button type="button" class="btn btn-sm f7-copy-btn" data-act="f7-copy" data-f7-copy="sound-bgm">' + ic('link') + ' 复制 BGM 建议</button></div></div>' +
         '<textarea class="f7-textarea" data-f7="soundBgm" rows="4" placeholder="整体背景音乐建议…" ' + (locked ? 'readonly' : '') + '>' + esc(f.soundBgm) + '</textarea>' +
         f7ImportRowHtml('sound', 'bgm', 'audio', '音频', '把 BGM 音频直接拖到这张卡') +
       '</section>' +
@@ -295,7 +331,7 @@ function renderFsSound(f) {
           return '<div class="f7-sound-row" data-f7-label="' + esc(c.label) + '" data-drop-type="sound" data-drop-key="' + esc(c.label) + '" data-drop-slot="audio">' +
             '<div class="f7-sound-label"><b>镜头 ' + esc(c.label) + '</b></div>' +
             '<textarea class="f7-textarea f7-sound-text" data-f7="soundCue" data-f7-key="' + esc(c.label) + '" rows="2" placeholder="特效音 / 拟音建议…" ' + (locked ? 'readonly' : '') + '>' + esc(c.sfx) + '</textarea>' +
-            '<div class="f7-col-actions">' + f7ItemRegenBtn('soundCue', c.label, f) + '<button type="button" class="btn btn-sm btn-ghost" data-act="f7-copy" data-f7-copy="sound:' + esc(c.label) + '">复制本镜</button><button type="button" class="btn btn-sm btn-ghost" data-act="f7-pick-media" data-target-type="sound" data-target-key="' + esc(c.label) + '" data-slot="audio">导入音效</button></div>' +
+            '<div class="f7-col-actions">' + flow7HistoryChipHtml(f, 'sound', c.label) + f7ItemRegenBtn('soundCue', c.label, f) + '<button type="button" class="btn btn-sm btn-ghost" data-act="f7-copy" data-f7-copy="sound:' + esc(c.label) + '">复制本镜</button><button type="button" class="btn btn-sm btn-ghost" data-act="f7-pick-media" data-target-type="sound" data-target-key="' + esc(c.label) + '" data-slot="audio">导入音效</button></div>' +
           '</div>';
         }).join('') : '<div class="f7-empty-media">暂无对应位置音效建议，可点右上角重新生成。</div>') + '</div>' +
       '</section>';
@@ -318,7 +354,7 @@ function renderFsSound(f) {
 function renderFsFinal(f) {
   const p = curP();
   const videos = flow7FallbackFinalVideos(f, p);
-  const locked = !!f.busy;
+  const locked = flow7StageBusy(f, 'final');
   const actions = '<button type="button" class="btn btn-sm" data-act="f7-pick-media" data-target-type="final" data-target-key="final" data-slot="video">' + ic('download') + ' 导入成片</button>';
   let body = '';
   if (!videos.length) {
@@ -372,6 +408,8 @@ function renderFlow7Chrome() {
   const f = flow7State();
   if (!f) return;
   flow7SyncInboxProject();
+  const jobBarHost = byId('f7-jobbar-host');
+  if (jobBarHost) jobBarHost.innerHTML = flow7JobBarHtml(f);
   flow7EnsureLoaded();
   const pills = byId('project-pills');
   if (pills) {

@@ -852,3 +852,134 @@
   .vs-root .f7-reset-foot { padding: 12px 18px 14px; }
   .vs-root .f7-reset-foot .btn { flex: 1 1 0; min-width: 0; }
 }
+
+/* ---------- P0: background job bar, version history, continuous review ---------- */
+.vs-root .f7-jobbar-host { flex: none; }
+.vs-root .f7-jobbar-host:empty { display: none; }
+.vs-root .f7-jobbar { margin: 0 0 12px; }
+.vs-root .f7-jobbar .f7-job-text { flex: 1 1 240px; }
+.vs-root .f7-jobbar .f7-job-where { font-size: 13.5px; color: var(--muted); white-space: nowrap; }
+.vs-root .f7-jobbar .f7-job-seconds { font-family: var(--font-mono); font-size: 13.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vs-root .f7-jobbar .f7-job-cancel { flex: none; }
+.vs-root .f7-jobbar .f7-job-goto { flex: none; }
+.vs-root .f7-hist-bar {
+  display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; padding: 9px 14px; border-radius: 12px;
+  margin-bottom: 12px; font-size: 14px; line-height: 1.55; border: 1px dashed var(--border-strong); background: var(--panel-2); color: var(--text-2);
+}
+.vs-root .f7-hist-bar > .ic { width: 15px; height: 15px; color: var(--muted); flex: none; }
+.vs-root .f7-hist-bar .f7-hist-txt { flex: 1 1 220px; }
+.vs-root .f7-hist-chip {
+  display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 2px 8px; border-radius: 999px;
+  border: 1px dashed var(--border-strong); background: var(--panel-2); color: var(--text-2); font-size: 13px;
+}
+.vs-root .f7-hist-chip > .ic { width: 13px; height: 13px; color: var(--muted); }
+.vs-root .f7-hist-chip .f7-link-btn { font-size: 13px; padding: 0 4px; }
+.vs-root .f7-shot-filter {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px;
+}
+.vs-root .f7-shot-filter .f7-filter-label { display: inline-flex; align-items: center; gap: 5px; font-size: 13.5px; color: var(--muted); }
+.vs-root .f7-shot-filter .f7-filter-label .ic { width: 14px; height: 14px; }
+.vs-root .f7-filter-chip {
+  border: 1px solid var(--border-strong); background: var(--panel); color: var(--text-2);
+  border-radius: 999px; padding: 4px 12px; font-size: 13.5px; cursor: pointer; font-family: inherit;
+}
+.vs-root .f7-filter-chip:hover { border-color: var(--accent); color: var(--accent-strong); }
+.vs-root .f7-filter-chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.vs-root .f7-filter-chip.is-review { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+.vs-root .f7-filter-chip.is-review .ic { width: 13px; height: 13px; }
+.vs-root .f7-empty-shot {
+  display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap;
+  padding: 34px 18px; border: 1px dashed var(--border-strong); border-radius: 14px; color: var(--muted); font-size: 14.5px; margin-bottom: 14px;
+}
+.vs-root .f7-empty-shot .ic { width: 18px; height: 18px; }
+.vs-root .f7-shot-head-tools { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.vs-root .f7-shot-review-btn { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
+.vs-root .f7-shot-review-btn .ic { width: 12px; height: 12px; }
+.vs-root .f7-shot-new-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--f7-amber-strong); }
+.vs-root .f7-shot-new-badge .ic { width: 12px; height: 12px; }
+
+/* ---------- P0 dialogs: version diff + continuous review ---------- */
+.vs-root dialog.f7-diff-dialog { width: min(920px, 94vw); }
+.vs-root .f7-diff-dialog .dlg-head h3 { font-size: 17px; }
+.vs-root .f7-diff-head-right { display: inline-flex; align-items: center; gap: 10px; flex: none; }
+.vs-root .f7-diff-summary { font-size: 13px; color: var(--muted); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.vs-root .f7-diff-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 12px 16px; background: var(--panel-2); }
+.vs-root .f7-diff-row { display: flex; gap: 8px; font-family: var(--font-mono); font-size: 13.5px; line-height: 1.7; }
+.vs-root .f7-diff-mark { flex: none; width: 14px; text-align: center; color: var(--muted); user-select: none; }
+.vs-root .f7-diff-text { white-space: pre-wrap; word-break: break-word; }
+.vs-root .f7-diff-row.is-add { background: var(--f7-done-bg); }
+.vs-root .f7-diff-row.is-add .f7-diff-mark { color: var(--f7-done-strong); font-weight: 700; }
+.vs-root .f7-diff-row.is-del { background: var(--f7-todo-bg); }
+.vs-root .f7-diff-row.is-del .f7-diff-mark { color: var(--f7-todo-strong); font-weight: 700; }
+.vs-root .f7-diff-more { margin-top: 8px; font-size: 13px; color: var(--muted); }
+.vs-root .f7-diff-foot { flex: none; display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; padding: 12px 16px; border-top: 1px solid var(--border); background: var(--panel); }
+/* A view without footer actions must not leave an empty bordered bar behind. */
+.vs-root .f7-diff-foot.is-empty { display: none; }
+.vs-root .f7-hist-list { display: flex; flex-direction: column; gap: 10px; }
+.vs-root .f7-hist-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel);
+}
+.vs-root .f7-hist-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.vs-root .f7-hist-info b { font-size: 14.5px; }
+.vs-root .f7-hist-info span { font-size: 13px; color: var(--muted); }
+.vs-root .f7-hist-acts { display: flex; gap: 8px; flex-wrap: wrap; flex: none; }
+.vs-root dialog.f7-review-dialog {
+  width: min(1080px, 96vw);
+  /* The shot-review stage is always a dark screening room, whatever the page skin.
+     Scope dark surface/text tokens here so the prompt, metadata and A/B cells never
+     fall back to the light page tokens (white text on a near-white panel). */
+  --panel: #1d1f24;
+  --panel-2: #14161a;
+  --border: #2d3038;
+  --text: #f3f4f7;
+  --text-2: #c9cdd6;
+  --muted: #9aa2b0;
+}
+.vs-root .f7-review-head-right { display: inline-flex; align-items: center; gap: 10px; flex: none; }
+.vs-root .f7-review-progress { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.vs-root .f7-review-stage { align-items: stretch; justify-content: flex-start; gap: 12px; min-width: 0; }
+.vs-root .f7-rev-player { width: 100%; display: flex; justify-content: center; }
+.vs-root .f7-rev-player video { max-height: 52vh; }
+.vs-root .f7-rev-empty {
+  display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 40px 16px;
+  color: var(--muted); text-align: center; font-size: 14.5px;
+}
+.vs-root .f7-rev-empty .ic { width: 30px; height: 30px; opacity: .7; }
+.vs-root .f7-rev-ab { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 12px; width: 100%; }
+.vs-root .f7-rev-ab-cell { border: 1px solid var(--border); border-radius: 12px; padding: 10px; background: var(--panel-2); display: flex; flex-direction: column; gap: 8px; }
+.vs-root .f7-rev-ab-cell.is-current { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.vs-root .f7-rev-ab-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.vs-root .f7-rev-ab-head b { font-size: 14px; }
+.vs-root .f7-rev-ab-head span { flex: 1 1 120px; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vs-root .f7-rev-ab-video { width: 100%; max-height: 30vh; border-radius: 8px; background: #000; }
+.vs-root .f7-review-meta { flex: none; padding: 10px 18px 0; }
+.vs-root .f7-rev-metas { display: flex; gap: 10px 18px; flex-wrap: wrap; margin-bottom: 8px; }
+.vs-root .f7-rev-kv { display: flex; align-items: baseline; gap: 6px; font-size: 13.5px; }
+.vs-root .f7-rev-kv span { color: var(--muted); }
+.vs-root .f7-rev-kv b { font-variant-numeric: tabular-nums; }
+.vs-root .f7-rev-prompt-head { display: flex; align-items: center; gap: 6px; font-size: 13.5px; color: var(--text-2); margin-bottom: 4px; }
+.vs-root .f7-rev-prompt-head .ic { width: 14px; height: 14px; }
+.vs-root .f7-rev-prompt {
+  margin: 0; max-height: 120px; overflow: auto; padding: 8px 10px; border-radius: 10px;
+  background: var(--panel-2); border: 1px solid var(--border); font-size: 13px; line-height: 1.6; white-space: pre-wrap; word-break: break-word;
+}
+.vs-root .f7-review-bar { flex: none; display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; justify-content: space-between; padding: 12px 18px 14px; }
+.vs-root .f7-rev-nav, .vs-root .f7-rev-tools, .vs-root .f7-rev-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.vs-root .f7-rev-flip { transform: scaleX(-1); }
+.vs-root .f7-rev-tools .btn.is-active, .vs-root .f7-rev-acts .btn.is-active { border-color: var(--accent); color: var(--accent-strong); }
+.vs-root[data-skin="studio"] .f7-diff-body { background: #14161a; }
+.vs-root[data-skin="studio"] .f7-rev-ab-cell, .vs-root[data-skin="studio"] .f7-rev-prompt { background: #14161a; border-color: #2a2d34; }
+/* Only the diff panel keeps the handmade cream surface (its text is dark). The review
+   prompt stays on the dark screening-room token: a cream panel there made the inherited
+   light dialog text unreadable (contrast 1.13). */
+.vs-root[data-skin="handmade"] .f7-diff-body { background: #efe6cf; }
+@media (max-width: 640px) {
+  .vs-root .f7-review-bar { flex-direction: column; align-items: stretch; }
+  .vs-root .f7-rev-nav, .vs-root .f7-rev-tools, .vs-root .f7-rev-acts { justify-content: center; }
+}
+@media (max-width: 420px) {
+  .vs-root .f7-rev-ab-head span { flex: 1 1 100%; }
+  .vs-root .f7-rev-ab-head .btn { flex: 1 1 auto; justify-content: center; }
+  .vs-root .f7-rev-player video { max-height: 40vh; }
+}

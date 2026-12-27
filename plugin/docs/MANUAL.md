@@ -47,7 +47,10 @@ DSH（DeepSeek Harness）插件：一个 **7 模块 AI 视频制作工作台**�
 - **复制按钮**：各模块右上角（角色卡 / 关键帧卡 / 分镜卡 / 声音行）的「复制提示词」按钮只做**一键复制到剪贴板**（复制提示词、脚本整段综合提示词、BGM/音效建议），不读取剪贴板；你复制去外部生图/生视频平台，调试后自己 `Ctrl+V` 贴回文本框再定稿。
 - **媒体素材**：`02.角色` 图片显示在角色卡、`04.关键帧` 图片按槽位/镜号显示在关键帧卡、`05.分镜` 的镜头视频显示在分镜卡并可点击带声放大播放、`07.成品` 视频带声放大播放。界面渲染**优先采用绑定清单中的槽位与当前选用版本**，同时兼容目录里原有素材。文件放入目录后工作台每 4 秒自动检测并静默刷新（内容没变时不重绘页面），顶部胶囊区「刷新项目素材」（紧邻「素材收件箱」右侧）仍可手动立即扫描，不会覆盖文本修改。
 - **真实模型调用**：生成走 DSH 的 `ctx.llm.stream`。模型优先取插件设置页「提示词生成模型」里指定的模型（可选列表与 DSH 模型选择器同步，来自 `modelController.catalog()`，保存在 `state.json` 的 `modelSelection`）；默认「跟随 DSH 默认模型」时取 `agentDefaultModel.currentSelection()`。提示词要求严格 JSON，返回后校验结构；格式错误自动重试一次，仍失败则报错（`502`），模型不可用报 `503`；错误显示在页面顶部，**不会用本地模板伪造结果**。不生成图片 / 视频。
-- **状态保存**：7 模块文本、手改标记、定稿状态、逐镜定稿、版本号（判断上游是否更新）以及尾帧提示词 `keyframes[].lastPrompt` 保存在插件状态文件 `flow7ByProject` 中；固定 Markdown 文件是文本的落盘副本。文本定稿先写固定 Markdown 成功，再置为已定稿。重启/刷新后从状态恢复，空字段会从项目固定文件（或旧合并稿）补齐。
+- **后台生成任务**：点「生成 / 重新生成」后不再锁死整个页面——顶部任务条显示目标模块与「已等待 N 秒」，可点「去查看」跳到该模块（按任务所属模块跳转，任务继续运行不打断），或点「取消生成」中断本次模型请求（现有内容保持原样，不会写一半）。同一项目同一时间只跑一个模型任务；任务进行中只锁定它所属模块的生成/编辑入口，其他模块照常可改。任务完成时若你正在别的模块编辑，只刷新顶部与提示，不打断你的输入焦点与光标位置。刷新页面后在途任务不会残留（也不会自动续跑），已生成内容正常恢复。
+- **生成前自动留档，可对比可回退**：每次重新生成（整模块或单条）前，旧版本自动存入项目状态的 `history`（每个条目最多 8 版、最多 40 个条目；导出快照里有界截断）。**每个模块**的状态条都会出现「本模块保留了 N 个重新生成前的旧版本」，带「对比上一版 / 恢复上一版 / 全部 N 版」按钮（剧本、角色、脚本、关键帧、声音都可用，不再只有分镜有按钮）；单条内容旁出现「有上一版 · N 分钟前」芯片，同样可对比、恢复与查看全部版本。恢复前会先把当前内容再存一版，随时可切回；恢复结果同步写回固定 `.md` 文件，定稿状态按模块规则重置（分镜只解锁被恢复的镜头）。
+- **连续审片与版本 A/B**：分镜页顶部有「全部 / 待审片 / 已定稿 / 新导入待审」筛选（数量为 0 的筛选项自动隐藏），右侧「连续审片」打开审片窗口：带声播放当前选用视频、显示镜号进度（如「镜头 1（1/3）」）与建议秒数、定稿状态、分镜提示词；支持「上一镜 / 下一镜」、键盘 ←/→ 切镜、空格暂停、Enter 播放、「播完自动下一镜」（可开关），定稿后自动跳到下一待审镜头并同步顶部进度。同一镜头有多版视频时出现「A/B 并排对比」，两版各自可播放并标注当前选用，点「选用这版」即切换主播放器与绑定清单（选用结果不会被 4 秒一次的素材自动扫描顶回）。
+- **状态保存**：7 模块文本、手改标记、定稿状态、逐镜定稿、版本号（判断上游是否更新）、镜头筛选（`shotFilter`）、生成历史（`history`，每条目最多 8 版、最多 40 条目，导出快照时有界截断）以及尾帧提示词 `keyframes[].lastPrompt` 保存在插件状态文件 `flow7ByProject` 中；固定 Markdown 文件是文本的落盘副本。文本定稿先写固定 Markdown 成功，再置为已定稿。重启/刷新后从状态恢复，空字段会从项目固定文件（或旧合并稿）补齐。在途任务状态不持久化（重启后无残留任务条）。
 - **并发合并**：工作台保存时携带上次同步快照作为合并基线，请求串行发送；服务端只把该页面改过的字段合并到最新状态上。不同字段的并发修改互不覆盖，同字段冲突由后保存者胜出，数组作为整体处理；皮肤通过 `skinUpdatedAt` 防止在途旧快照回写，未换肤页面的界面也会在收到保存响应后同步到最新皮肤。
 - **损坏备份与恢复**：`state.json` 与 `.video-workbench-media.json` 在有效写入前保留 `.bak` 备份。主文件损坏时优先恢复备份，并把损坏原件另存为同目录的 `.corrupt-*.json`；若备份也不可用，接口返回错误，界面暂停自动保存（包括卸载时的兜底保存），原文件不会被空数据覆盖。可点击「重新加载」重试，或在「重置损坏状态」二次确认后清除当前状态与旧 `.bak`（损坏原件仍保留副本）并重新进入空工作区。
 
@@ -151,6 +154,7 @@ plugin/
     06-media-uploads.js 上传 API、撤销、直接导入与文件选择器
     07-inbox-drawer.js  素材收件箱预匹配、同步、抽屉渲染与归档
     08-events.js        拖放、粘贴、键盘、轮询、input/change/click 事件绑定
+    09-review-jobs.js   P0 体验层：可取消后台生成任务、生成历史（逐行对比/恢复）、连续审片与 A/B 版本、镜头筛选
   src/runtime-tail.js   初始项目恢复、exportSnapshot、setSkin、destroy
   src/plugin-wrapper.js window.__ModuleLoader__ 外壳：WorkbenchPage（保存队列/三路合并/皮肤时间戳保护）与 BundleSkinSettings
   src/lxgw-wenkai-screen.css  手作手帐皮肤自托管字体声明（@font-face + unicode-range 切片）
@@ -161,6 +165,7 @@ plugin/
   test/browser-runtime.mjs Playwright 依赖解析与 Chromium 启动公共入口
   test/unit/            Node 原生单元测试（核心纯函数、可选路径配置、P2 配置与构建契约）
   test/run-ui-test.mjs  构建级 E2E（Playwright，本地 HTTP + 真实 host handler + mock ctx.llm）
+  test/run-p0-experience-test.mjs  P0 体验专项 E2E（后台任务/取消、历史对比恢复、连续审片与 A/B）
   test/harness.html     测试用最小 React 兼容渲染器 / 假 DSH __ModuleLoader__ 挂载页
 ```
 
@@ -201,7 +206,7 @@ npx playwright install chromium
 npm run verify
 ```
 
-也可以按层运行：`npm run test:unit`（Node 原生 `node:test` 快速测试，无浏览器）、`npm run test:e2e`（五套核心浏览器流程）、`npm run test:style`（响应式布局审计），或 `npm test`（全部测试）。`npm run check:syntax` 统一检查所有 JS/MJS 文件。
+也可以按层运行：`npm run test:unit`（Node 原生 `node:test` 快速测试，无浏览器）、`npm run test:e2e`（六套核心浏览器流程：主流程、P0 体验、时长、空状态迁移、状态恢复、并发合并）、`npm run test:p0`（P0 体验专项）、`npm run test:style`（响应式布局审计），或 `npm test`（全部测试）。`npm run check:syntax` 统一检查所有 JS/MJS 文件。
 
 所有 Playwright 测试统一通过 `test/browser-runtime.mjs` 加载依赖并启动浏览器：默认使用已安装依赖对应的 Chromium；仅在外部环境特殊需要时设置 `PLAYWRIGHT_PACKAGE_DIR` 或 `CHROMIUM_EXECUTABLE_PATH`，仓库和测试代码不再包含个人机器路径。
 
@@ -216,6 +221,8 @@ npm run verify
 覆盖：7 步顶部流线导航与初始状态、**顶部已移除路径标签/项目名标签/目录结构标签，顶部「刷新项目素材」紧跟「素材收件箱」右侧，7 个模块页头均无「批量导入」/「刷新项目素材」**、**三款皮肤均无侧边栏（DOM 无 .subnav/#subnav，内容左对齐吃满宽度、无横向溢出）**、**参考风格中性表面断言（步骤/状态条/分镜卡用中性底，仅小图标红/绿：三皮肤下 done 图标为绿色、todo 图标为红色、卡片不整块变色）**、旧合并 md 只读导入（1232 字剧本 + 10 镜分镜表）、经 DSH 插件设置切换三皮肤 + 手帐字体/便签、**剧本生成（busy/spinner/按钮禁用）→ 手改 → 定稿落盘 → 自动生成角色提示词**、角色卡图片/灯箱/复制、**角色定稿 → 自动生成脚本**、脚本整段综合提示词右上角一键复制、**脚本手改定稿 → 自动生成关键帧提示词**、「刷新项目素材」识别新放入的 `04.关键帧/镜头1.png` 且不覆盖提示词、**关键帧定稿 → 自动生成分镜提示词**、分镜卡真实 `05.分镜` 视频带声弹窗 + 键盘 Enter、**逐镜分镜定稿 1/3 → 2/3 → 全部定稿才整模块变为已定稿**、声音建议生成/复制/定稿、成品只读展示/带声播放/确认定稿、三皮肤全绿截图、**上游变更不覆盖下游 + 琥珀「上游已更新」角标 + 手动重新生成覆盖确认**、刷新后状态恢复、**模型失败显示错误条且保留原文（无假模板）**、顶部「重置进度」后从固定文件重新补齐、脚本/关键帧/分镜边界安全的写接口校验（非法 stage / fileKey / final 只读 / 不存在目录 404）、文件夹扫描器兼容 7 目录布局等。
 
 「单条重生成与不自动覆盖」专项覆盖：剧本定稿不覆盖已有角色提示词、角色定稿不覆盖已有 10 行脚本（0 次模型调用、保留原内容与未定稿状态、toast 提示未自动覆盖）、关键帧重新定稿不覆盖已有分镜且保留逐镜定稿状态；手动「重新生成整份脚本/分镜提示词」确认后才覆盖；角色B/角色A（定稿态直接点→确认后自动解锁）单条重生成只改本条、不动其他角色与全局风格并同步写入 `.md`；全局风格单条重生成；脚本镜头2单镜重生成（其他镜不变、落盘同步）与顶部整份重生成；关键帧镜头2单条重生成；分镜逐镜隔离（镜头1、3已定稿时对镜头1单条重生成只把镜头1恢复未定稿，镜头3保持已定稿且内容不变）；声音 BGM 与单镜音效分别单条重生成；单条重生成模型失败保留原文、坏 JSON 自动重试一次成功（截图 `plugin-45-item-regen-char.png`、`plugin-46-item-regen-storyboard.png`）。
+
+「P0 体验」专项覆盖（`run-p0-experience-test.mjs`，31 项断言）：整模块与单条生成改为可取消后台任务——任务条显示目标模块与已等待秒数、可「去查看」跳转到任务所属模块且任务不中断、可「取消生成」并真实中断 Host 侧模型流（`AbortController` + `/api/flow7/generate-cancel`），取消后现有内容不被改动；同一项目同一时间只跑一个模型任务，且编辑锁只限任务所属模块（剧本生成中其他模块仍可编辑与单条重生成）；任务在其他模块完成时只刷新顶部与 toast，不打断当前输入焦点/光标/滚动；刷新后不残留假任务条、已恢复内容正确。生成历史：每次重新生成前把旧版快照存入 `f.history`（每键最多 8 版、最多 40 键，导出快照有界截断），模块级与单条级都支持逐行 diff 对比与一键恢复，恢复前当前内容再入历史可切回，恢复结果同步落盘；历史条目在导出快照中有界保留。连续审片：分镜页新增「全部 / 待审片 / 已定稿 / 新导入待审」筛选与「连续审片」入口，审片窗口带声播放当前选用版本、显示镜号进度与建议秒数/提示词，支持上一镜/下一镜、方向键切镜、播完自动下一镜（可关，专项用真实 ended 事件验证自动切镜）、审片内定稿后自动跳下一待审镜头并同步顶部进度；同一镜头有多版视频时可 A/B 并排播放并「选用这版」，主播放器与绑定清单同步切换，且选用结果在 4 秒素材自动轮询后仍保持（修复了旧快照顶回选用版本的竞态）；全流程 0 个 pageerror / console error。
 
 「选择文件夹」两段按钮与「开始造梦」专项覆盖：点「选择文件夹」左段直接调原生系统选目录、绝不出现 `#dlg-folder`，取消不改动项目、失败弹 toast、空外层文件夹 A 直选成功；两段结构（原左段 + 竖线分隔 + SVG 圆圈问号）、悬浮左段不弹说明、悬浮 `?` 显示 7 模块目录结构说明且位置不越界、说明卡可移入停留、Esc / 外部点击关闭、键盘聚焦展开、三皮肤说明卡截图（`plugin-41-folder-split-tip-*.png`、近景 `plugin-44-folder-split-closeup-*.png`）；「开始造梦」按钮紧邻两段按钮右侧、可聚焦的 `aria-disabled` 状态与点击说明、目标路径提示；弹窗 7 目录预览与可访问性；空名称内联错误；路径穿越/非法名称由真实接口拒绝且不产生目录；请求进行中输入/提交/取消锁定与 aria-busy；结构化 404 不误报“重启 DSH”且不把名称标无效；提交后磁盘出现 `A\<项目名>` 与恰好 7 个空目录；自动进入空剧本工作区；刷新后仍恢复新项目与外层 A；从新项目再次创建得到同级项目而非嵌套子目录；三款皮肤弹窗截图（`plugin-37…plugin-40-dream-*.png`）。
 
@@ -247,7 +254,8 @@ npm run verify
 | POST | `/video-workbench/api/flow7/media/update` | 更新槽位绑定/选用：body `{ rootDir, action, ... }`，`action ∈ select / unbind / move / undoImport / bind`；`unbind` 解除绑定并将无其他槽位共用的文件移入 `素材收件箱/`（返回 `inboxRel` 与 `inboxFiles`）；`undoImport` 对直接导入的新副本删除哈希未变副本，对从收件箱移入（`fromInbox`）的文件则移回 `素材收件箱/` |
 | POST | `/video-workbench/api/flow7/media/inbox/upload` | 二进制流式上传暂存素材到项目 `素材收件箱/`（query `rootDir, name`）：同字节去重、重名 `-v2` 非覆盖，返回 `{ ok, rel, name, url, inboxFiles, manifest }` |
 | POST | `/video-workbench/api/flow7/media/inbox` | 磁盘收件箱操作：body `{ rootDir, action }`，`action ∈ list / assign / remove / targets`；`assign` 按指定归属把文件从 `素材收件箱/` **移动**到目标模块目录并绑定（逐项返回 `results`），`targets` 保存手动归属建议，返回最新 `inboxFiles / manifest / media` |
-| POST | `/video-workbench/api/flow7/generate` | 真实调用 DSH 模型：body `{ stage, data }`（`stage ∈ script/char/storyboard/keyframe/shot/sound`；`data.target.kind` 支持 `keyframeLast` 单条尾帧重生成；`data.shotRefs` 为前端自动检测的各镜首/尾帧与参考候选图实况，Host 据此给模型逐镜自动选视频提示词写法）；system 按 stage 自动注入对应 1 份 `prompt-packs` 规则包，走 `ctx.llm.stream({ provider, model, reasoningEffort?, sessionId:'dsh-video-workbench-flow7', system, messages, maxTokens, signal })`（优先用 `modelSelection`，否则用默认模型），校验 JSON（格式不合格或推理耗尽 token 时重试 1 次，重试时加倍 maxTokens 并切低推理档；用户未指定推理强度时默认传 `low`，模型不支持该档位则自动回退不传），返回 `{ ok: true, result, model, modelSource, usage, promptMeta }`；模型不可用 503 / 输出不合格 502 / 输入不合法 400 |
+| POST | `/video-workbench/api/flow7/generate` | 真实调用 DSH 模型：body `{ stage, data, jobId? }`（`stage ∈ script/char/storyboard/keyframe/shot/sound`；`data.target.kind` 支持 `keyframeLast` 单条尾帧重生成；`data.shotRefs` 为前端自动检测的各镜首/尾帧与参考候选图实况，Host 据此给模型逐镜自动选视频提示词写法；`jobId` 用于把本次生成注册为可取消任务）；system 按 stage 自动注入对应 1 份 `prompt-packs` 规则包，走 `ctx.llm.stream({ provider, model, reasoningEffort?, sessionId:'dsh-video-workbench-flow7', system, messages, maxTokens, signal })`（优先用 `modelSelection`，否则用默认模型），校验 JSON（格式不合格或推理耗尽 token 时重试 1 次，重试时加倍 maxTokens 并切低推理档；用户未指定推理强度时默认传 `low`，模型不支持该档位则自动回退不传），返回 `{ ok: true, result, model, modelSource, usage, promptMeta }`；模型不可用 503 / 输出不合格 502 / 输入不合法 400 |
+| POST | `/video-workbench/api/flow7/generate-cancel` | 取消在途生成任务：body `{ jobId }`；命中时 abort 对应 `AbortController` 并返回 `{ ok: true, canceled: true }`，未命中返回 `{ ok: true, canceled: false }`；取消后现有内容不被改动 |
 
 状态文件：`$DSH_PROFILE_DIR/video-workbench/state.json`（桌面宿主未设 `DSH_PROFILE_DIR` 时为 `$DSH_HOME/video-workbench/state.json`，`$DSH_HOME` 默认 `~/.dsh`；兼容只读回退旧的 `~/.dsh-video-workbench/state.json` 并在下次保存迁移）。已授权本地目录与最近列表保存在同目录 `folders.json`。`state.json` 保存皮肤偏好、插件生成模型 `modelSelection`、文件夹路径索引、7 模块草稿/定稿状态与版本号（`modelSelection` 只由 `/api/model-settings` 写入，`/api/state` 快照保存不会覆盖它）；文本同时写入项目目录下的固定文件名（见上表）。
 

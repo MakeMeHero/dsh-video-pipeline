@@ -22,7 +22,8 @@ const FLOW7_UI_PARTS = [
   "src/flow7/05-actions.js",
   "src/flow7/06-media-uploads.js",
   "src/flow7/07-inbox-drawer.js",
-  "src/flow7/08-events.js"
+  "src/flow7/08-events.js",
+  "src/flow7/09-review-jobs.js"
 ];
 
 export function composeClient() {

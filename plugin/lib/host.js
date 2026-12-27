@@ -88,6 +88,10 @@ function statePaths() {
 
 function normKey(p) { return process.platform === 'win32' ? String(p).toLowerCase() : String(p); }
 
+// In-flight model generations, keyed by the client-supplied jobId so the UI can cancel
+// a long generation without killing the whole DSH session. Aborts the llm.stream call.
+const flow7ActiveGenerations = new Map();
+
 function sendJson(res, status, data) {
   if (res.headersSent) return;
   const body = JSON.stringify(data);
@@ -969,15 +973,36 @@ export function createHandler(deps = {}) {
         if (!stage || !['script', 'char', 'storyboard', 'keyframe', 'shot', 'sound'].includes(stage)) {
           return sendJson(res, 400, { ok: false, error: '不支持的生成阶段：' + String(stage) });
         }
+        const jobId = String((body && body.jobId) || '').slice(0, 64);
+        const ctrl = new AbortController();
+        if (jobId) flow7ActiveGenerations.set(jobId, ctrl);
+        req.on('close', () => {
+          if (!res.writableEnded && jobId) flow7ActiveGenerations.delete(jobId);
+          if (!res.writableEnded) ctrl.abort();
+        });
         const llm = typeof deps.getLlm === 'function' ? deps.getLlm() : deps.llm;
         const savedModel = readSavedModelSelection();
         const selection = savedModel || resolveDefaultModelSelection(deps, deps.ctx);
         try {
-          const out = await runFlow7Generate({ llm, selection, stage, data: (body && body.data) || {} });
+          const out = await runFlow7Generate({ llm, selection, stage, data: (body && body.data) || {}, signal: ctrl.signal });
+          if (jobId) flow7ActiveGenerations.delete(jobId);
           return sendJson(res, 200, { ok: true, stage, result: out.result, model: out.model, modelSource: savedModel ? 'plugin' : 'default', usage: out.usage || null, promptMeta: out.promptMeta || null });
         } catch (err) {
+          if (jobId) flow7ActiveGenerations.delete(jobId);
           return sendJson(res, err.status || 502, { ok: false, error: err instanceof Error ? err.message : String(err) });
         }
+      }).catch((err) => sendJson(res, err.status || 400, { ok: false, error: err instanceof Error ? err.message : String(err) }));
+    }
+
+    if (rel === '/api/flow7/generate-cancel') {
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      return readBody(req, 65536).then((body) => {
+        const jobId = String((body && body.jobId) || '');
+        const ctrl = jobId ? flow7ActiveGenerations.get(jobId) : null;
+        if (!ctrl) return sendJson(res, 200, { ok: true, canceled: false });
+        flow7ActiveGenerations.delete(jobId);
+        ctrl.abort();
+        return sendJson(res, 200, { ok: true, canceled: true });
       }).catch((err) => sendJson(res, err.status || 400, { ok: false, error: err instanceof Error ? err.message : String(err) }));
     }
 

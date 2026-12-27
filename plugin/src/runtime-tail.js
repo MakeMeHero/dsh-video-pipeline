@@ -92,6 +92,7 @@
   function destroy() {
     root.__vsDestroyed = true;
     if (state.generating) state.generating = null;
+    if (typeof flow7JobsTeardown === 'function') flow7JobsTeardown();
     if (Array.isArray(root.__vsCleanups)) { root.__vsCleanups.forEach(function (fn) { try { fn(); } catch (e) {} }); root.__vsCleanups = []; }
   }
 
