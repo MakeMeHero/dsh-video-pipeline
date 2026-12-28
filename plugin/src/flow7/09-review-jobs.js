@@ -507,6 +507,11 @@ function flow7DiffHistory(stage, itemKey) {
   flow7OpenDiff(title, flow7HistoryText(rec), flow7CurrentTextFor(f, s, k),
     '<button type="button" class="btn btn-sm" data-act="f7-restore-history" data-f7-stage="' + esc(s) + '" data-f7-item="' + esc(itemKey || '') + '">' + ic('refresh') + ' 恢复这一版</button>');
 }
+function flow7HistoryTimeText(ts) {
+  const d = new Date(Number(ts) || Date.now());
+  const pad = function (n) { return String(n).padStart(2, '0'); };
+  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+}
 function flow7OpenHistoryPanel(stage, itemKey) {
   const f = flow7State();
   if (!f) return;
@@ -521,9 +526,10 @@ function flow7OpenHistoryPanel(stage, itemKey) {
   const body = byId('dlg-diff-body');
   if (body) {
     body.innerHTML = '<div class="f7-hist-list">' + list.map(function (rec, i) {
-      return '<div class="f7-hist-row"><div class="f7-hist-info"><b>' + (i === 0 ? '最近一版' : ('往前第 ' + (i + 1) + ' 版')) + '</b>' +
-        '<span>' + esc(flow7TimeAgo(rec.at)) + ' · ' + esc(rec.source === 'manual' ? '手动修改前' : '重新生成前') + ' · ' + esc(String(flow7HistoryText(rec)).split('\n').length) + ' 行</span></div>' +
-        '<div class="f7-hist-acts"><button type="button" class="btn btn-sm" data-act="f7-diff-one" data-f7-hid="' + esc(rec.id) + '" data-f7-stage="' + esc(s) + '" data-f7-item="' + esc(k) + '">查看对比</button>' +
+      const timeText = flow7HistoryTimeText(rec.at);
+      return '<div class="f7-hist-row"><div class="f7-hist-info"><b>' + (i === 0 ? '首版' : ('第' + (i + 1) + '版')) + '</b></div>' +
+        '<div class="f7-hist-acts"><span class="f7-hist-time" title="' + esc('修改时间 ' + timeText + ' · ' + (rec.source === 'manual' ? '手动修改前' : '重新生成前')) + '">' + esc(timeText) + '</span>' +
+        '<button type="button" class="btn btn-sm" data-act="f7-diff-one" data-f7-hid="' + esc(rec.id) + '" data-f7-stage="' + esc(s) + '" data-f7-item="' + esc(k) + '">查看对比</button>' +
         '<button type="button" class="btn btn-sm" data-act="f7-restore-one" data-f7-hid="' + esc(rec.id) + '" data-f7-stage="' + esc(s) + '" data-f7-item="' + esc(k) + '">恢复这版</button></div></div>';
     }).join('') + '</div>';
   }

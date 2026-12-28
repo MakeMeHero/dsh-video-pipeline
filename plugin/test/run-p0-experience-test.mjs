@@ -388,11 +388,18 @@ try {
       footButtons: foot.querySelectorAll('button').length,
       footVisible: fr.height > 0 && getComputedStyle(foot).display !== 'none',
       headClose: headClose.length,
-      title: sr.querySelector('#dlg-diff-title').textContent
+      title: sr.querySelector('#dlg-diff-title').textContent,
+      names: Array.from(dlg.querySelectorAll('.f7-hist-row .f7-hist-info b')).map((b) => b.textContent),
+      subLines: dlg.querySelectorAll('.f7-hist-info span').length,
+      times: Array.from(dlg.querySelectorAll('.f7-hist-acts .f7-hist-time')).map((s) => s.textContent)
     };
   })()`);
   check('历史版本面板：底部不再有重复的「关闭 Esc」，无按钮时底栏整条收起，头部关闭按钮仍在',
     histPanel.rows >= 1 && histPanel.footButtons === 0 && histPanel.footVisible === false && histPanel.headClose === 1, JSON.stringify(histPanel));
+  check('历史版本行改为「首版 / 第2版…」、右侧显示修改时间、下方小字说明行已去掉',
+    histPanel.names[0] === '首版' && (histPanel.names.length < 2 || histPanel.names[1] === '第2版') &&
+    histPanel.subLines === 0 && histPanel.times.length === histPanel.rows &&
+    histPanel.times.every((t) => /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(t)), JSON.stringify({ names: histPanel.names, subLines: histPanel.subLines, times: histPanel.times }));
   await page.evaluate(`(() => { const sr = ${SR}; const d = sr.querySelector('#dlg-diff'); if (d && d.open) d.close(); })()`);
   await page.waitForTimeout(120);
   await nav('fs-shot');
