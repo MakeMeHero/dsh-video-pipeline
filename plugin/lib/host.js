@@ -3,8 +3,9 @@
  *
  * Registers one authenticated prefix route on DSH's own web server:
  *   GET  /video-workbench/api/health          → liveness
- *   GET  /video-workbench/api/state           → saved text-authoring state (or null)
- *   POST /video-workbench/api/state           → save text-authoring state + skin preference
+ *   GET  /video-workbench/api/state           → saved UI/workflow metadata state (or null)
+ *   POST /video-workbench/api/state           → save UI/workflow metadata + skin preference
+ *   GET/POST /video-workbench/api/flow7/history → project-local text history (.video-workbench-history.json)
  *   GET  /video-workbench/api/model-settings  → plugin model override + DSH selectable model catalog
  *   POST /video-workbench/api/model-settings  → save/clear plugin model override ({ selection })
  *   POST /video-workbench/api/reset           → remove the saved state
@@ -18,7 +19,9 @@
  *   POST /video-workbench/api/dream/create    → create one named project child folder + its seven module folders
  *   GET  /video-workbench/folder-media/<folderId>/<rel> → read-only media files inside opened folders (Range supported)
  *
- * Text state, appearance and folder list are saved in DSH's profile directory.
+ * UI/workflow metadata, appearance and folder list are saved in DSH's profile directory.
+ * Project text bodies live in fixed module .md files; text generation history lives in
+ * <project>/.video-workbench-history.json (falling back to state.json historyFallback only when read-only).
  * User-initiated media import endpoints copy NEW media files into module folders without
  * overwriting or modifying existing files, and record bindings in a project manifest.
  */
@@ -31,6 +34,7 @@ import { scanProjectFolder, discoverCandidateFolders, resolveExistingDir, folder
 import { defaultScanRoots as configuredDefaultScanRoots, builtinOriginalDirs } from './runtime-config.js';
 import { scanFlow7Disk, writeFlow7File, writeFlow7Payload, runFlow7Generate, resolveDefaultModelSelection, normalizeModelSelection, createFlow7Project, resolveFlow7Root, listFlow7Media, FLOW7_STAGES } from './flow7.js';
 import { stageAndCommitUpload, importMediaPaths, updateMediaBindings, stageAndCommitInboxUpload, handleInboxAction, listInboxFiles, MAX_MEDIA_UPLOAD_BYTES } from './media-import.js';
+import { createHistoryStore, HISTORY_FALLBACK_PROJECT_CAP } from './history-store.js';
 
 export const name = 'dsh-video-pipeline';
 export const inject = ['webServer'];
@@ -256,6 +260,45 @@ function saveState(data) {
   if (fs.existsSync(file)) readJsonObject(file, '状态文件', 'STATE_CORRUPT');
   atomicWriteJson(file, data);
   return file;
+}
+
+// Read-only project fallback for history: lives in global state.json under historyFallback,
+// keyed by folderIdFor(rootDir). Never touched by client /api/state snapshots.
+function readHistoryFallback(rootReal) {
+  try {
+    const st = loadState() || {};
+    const map = st.historyFallback && typeof st.historyFallback === 'object' ? st.historyFallback : {};
+    const entry = map[folderIdFor(rootReal)];
+    return entry && entry.history && typeof entry.history === 'object' ? entry.history : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeHistoryFallback(rootReal, history) {
+  const st = loadState() || {};
+  const fb = Object.assign({}, st.historyFallback || {});
+  const now = Date.now();
+  fb[folderIdFor(rootReal)] = { rootDir: rootReal, updatedAt: now, history };
+  const keys = Object.keys(fb);
+  if (keys.length > HISTORY_FALLBACK_PROJECT_CAP) {
+    keys.sort((a, b) => Number(fb[b] && fb[b].updatedAt || 0) - Number(fb[a] && fb[a].updatedAt || 0));
+    for (const k of keys.slice(HISTORY_FALLBACK_PROJECT_CAP)) delete fb[k];
+  }
+  saveState(Object.assign({}, st, { historyFallback: fb }));
+}
+
+function clearHistoryFallback(rootReal) {
+  const st = loadState();
+  if (!st || !st.historyFallback || typeof st.historyFallback !== 'object') return;
+  const key = folderIdFor(rootReal);
+  if (!Object.prototype.hasOwnProperty.call(st.historyFallback, key)) return;
+  const fb = Object.assign({}, st.historyFallback);
+  delete fb[key];
+  const next = Object.assign({}, st);
+  if (Object.keys(fb).length) next.historyFallback = fb;
+  else delete next.historyFallback;
+  saveState(next);
 }
 
 function readSavedModelSelection() {
@@ -707,6 +750,11 @@ function getDiscoveredCandidates(scanRoots) {
 
 /** The HTTP handler, exported so the build can test it without DSH's loader. */
 export function createHandler(deps = {}) {
+  const historyStore = createHistoryStore({
+    readFallback: readHistoryFallback,
+    writeFallback: writeHistoryFallback,
+    clearFallback: clearHistoryFallback
+  });
   return function handler(req, res) {
     let pathname;
     try {
@@ -886,6 +934,36 @@ export function createHandler(deps = {}) {
       }).catch((err) => sendJson(res, err.status || 500, { ok: false, error: err instanceof Error ? err.message : String(err) }));
     }
 
+    if (rel === '/api/flow7/history') {
+      if (req.method === 'GET') {
+        try {
+          const u = new URL(req.url, 'http://127.0.0.1');
+          return historyStore.read(u.searchParams.get('rootDir') || '', deps.flow7RootResolver)
+            .then((result) => sendJson(res, 200, result))
+            .catch((err) => sendJson(res, (err && err.status) || 500, { ok: false, code: (err && err.code) || undefined, error: (err && err.message) || String(err) }));
+        } catch (err) {
+          return sendJson(res, (err && err.status) || 500, { ok: false, code: (err && err.code) || undefined, error: (err && err.message) || String(err) });
+        }
+      }
+      if (req.method !== 'POST') {
+        res.setHeader('allow', 'GET, POST');
+        return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      }
+      return readBody(req, 4 * 1024 * 1024).then((body) => {
+        if (!body || typeof body.rootDir !== 'string' || !body.rootDir.trim()) {
+          return sendJson(res, 400, { ok: false, error: '缺少项目 rootDir' });
+        }
+        const action = body.action || 'push';
+        let op;
+        if (action === 'push') op = () => historyStore.push(body.rootDir, body.entry, deps.flow7RootResolver);
+        else if (action === 'merge') op = () => historyStore.merge(body.rootDir, body.history, deps.flow7RootResolver);
+        else return sendJson(res, 400, { ok: false, error: '不支持的 action：' + String(action) });
+        return Promise.resolve().then(op)
+          .then((result) => sendJson(res, 200, result))
+          .catch((err) => sendJson(res, (err && err.status) || 500, { ok: false, code: (err && err.code) || undefined, error: (err && err.message) || String(err) }));
+      }).catch((err) => sendJson(res, (err && err.status) || 400, { ok: false, error: (err && err.message) || String(err) }));
+    }
+
     // ---- User-initiated media import & slot bindings (non-overwriting copies) ----
     if (rel === '/api/flow7/media/inbox/upload') {
       if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
@@ -1033,6 +1111,10 @@ export function createHandler(deps = {}) {
             const savedModel = readSavedModelSelection();
             if (savedModel) next.modelSelection = savedModel;
             else delete next.modelSelection;
+            // historyFallback is managed only by the history store (read-only project fallback);
+            // workbench snapshots never carry it and must not wipe it.
+            if (isPlainObject(current.historyFallback)) next.historyFallback = current.historyFallback;
+            else delete next.historyFallback;
             const file = saveState(next);
             sendJson(res, 200, { ok: true, savedAt: new Date().toISOString(), stateFile: file, state: next });
           } catch (err) {

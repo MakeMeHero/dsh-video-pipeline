@@ -7,14 +7,16 @@ function flow7PayloadFor(stage, f) {
   if (stage === 'sound') return { bgm: f.soundBgm, cues: f.soundCues };
   return null;
 }
-function flow7WriteToDisk(stage, quiet) {
-  const f = flow7State(); const p = curP();
+const flow7DirtyTextStages = {};
+function flow7WriteToDisk(stage, quiet, keepalive, fOverride) {
+  const f = fOverride || flow7State();
+  const p = fOverride ? null : curP();
   const payload = flow7PayloadFor(stage, f);
-  if (!f || !p || !payload) return Promise.resolve({ ok: false, error: '当前没有可保存的项目内容' });
-  return fetch('/video-workbench/api/flow7/write', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ rootDir: f.rootDir, fileKey: stage, payload: payload })
-  }).then(function (r) {
+  if (!f || !f.rootDir || (!fOverride && !p) || !payload) return Promise.resolve({ ok: false, error: '当前没有可保存的项目内容' });
+  const body = JSON.stringify({ rootDir: f.rootDir, fileKey: stage, payload: payload });
+  const opts = { method: 'POST', headers: { 'content-type': 'application/json' }, body: body };
+  if (keepalive && body.length < 60000) opts.keepalive = true;
+  return fetch('/video-workbench/api/flow7/write', opts).then(function (r) {
     return r.text().then(function (text) {
       let j = null;
       try { j = text ? JSON.parse(text) : null; } catch (e) { /* non-JSON error page */ }
@@ -23,6 +25,11 @@ function flow7WriteToDisk(stage, quiet) {
       return { ok: false, httpStatus: r.status, error: 'HTTP ' + r.status + (r.status === 404 || r.status === 405 ? '（保存接口不可用：插件后端可能尚未加载最新版本，请重载插件或重启 DSH）' : '') };
     });
   }).then(function (res) {
+    if (res.ok) {
+      Object.keys(flow7ByProject).forEach(function (k) {
+        if (flow7ByProject[k] === f) delete flow7DirtyTextStages[k + ':' + stage];
+      });
+    }
     if (!res.ok && !quiet) toast('写入文件夹失败：' + (res.error || '未知错误'), 'warn');
     return res;
   }).catch(function (err) {
@@ -42,17 +49,31 @@ function flow7SaveGenerated(stage, f) {
   });
 }
 function flow7ScheduleSave(stage) {
-  const p = curP(); if (!p) return;
+  const f = flow7State(); const p = curP(); if (!f || !p) return;
   const key = p.id + ':' + stage;
+  flow7DirtyTextStages[key] = true;
   if (flow7SaveTimers[key]) clearTimeout(flow7SaveTimers[key]);
   flow7SaveTimers[key] = setTimeout(function () {
     flow7SaveTimers[key] = null;
-    flow7WriteToDisk(stage, true).then(function (wr) {
-      if (wr.ok) return;
-      const f = flow7State();
-      if (f) { f.error = '自动保存草稿到项目文件夹失败：' + (wr.error || '未知错误'); f.errorStage = stage; renderAll(); }
+    flow7WriteToDisk(stage, true, false, f).then(function (wr) {
+      if (wr.ok) { delete flow7DirtyTextStages[key]; return; }
+      const cur = flow7State();
+      if (cur && cur === f && !root.__vsDestroyed) { f.error = '自动保存草稿到项目文件夹失败：' + (wr.error || '未知错误'); f.errorStage = stage; renderAll(); }
     });
   }, 800);
+}
+// Flush pending .md autosaves on page hide / unmount so .md stays the only source of truth
+// for text bodies (global state.json no longer stores them).
+function flow7FlushPendingTextSaves(keepalive) {
+  Object.keys(flow7SaveTimers).forEach(function (key) {
+    if (!flow7SaveTimers[key]) return;
+    clearTimeout(flow7SaveTimers[key]);
+    flow7SaveTimers[key] = null;
+    const stage = key.slice(key.lastIndexOf(':') + 1);
+    const pid = key.slice(0, key.lastIndexOf(':'));
+    const f = flow7ByProject[pid];
+    if (f && FLOW7_META[stage]) flow7WriteToDisk(stage, true, keepalive, f).catch(function () {});
+  });
 }
 function flow7CallGenerate(stage, data, opts) {
   const o = opts || {};
@@ -136,25 +157,67 @@ function flow7LoadDisk(opts) {
         flow7SyncInboxFromServer(data.inboxFiles, f.mediaBindings || {});
       }
       f.legacyFileName = (data.files && data.files.legacyFileName) || '';
+      const files = data.files || {};
       const fill = !f.hydrated || force;
       if (!f.hydrated) {
         f.hydrated = true;
-        // First hydration: never clobber text already persisted in plugin state; fill empty fields from disk/legacy
-        if (!f.scriptText && t.scriptText) f.scriptText = t.scriptText;
-        if (!f.scriptText) f.scriptText = p.scriptText || '';
-        if (t.globalStyle && !f.globalStyle) f.globalStyle = t.globalStyle;
-        if (t.aspect) f.aspect = t.aspect;
-        if (Array.isArray(t.charItems) && t.charItems.length && !f.charPrompts.length) {
-          f.charPrompts = t.charItems.map(function (it) { return { key: it.key, name: it.name, prompt: it.prompt, edited: false }; });
+        // .md files are the source of truth for text bodies. One-time upgrade rule: when a
+        // stage had explicit text in the OLD global state.json flow7ByProject (own.* flags from
+        // boot, never filled by legacy md imports or p.shots) but its fixed .md is missing,
+        // materialize it into its fixed .md so cleaning text out of state.json cannot lose it.
+        // Legacy combined-md imports without explicit state.json text are never materialized.
+        const dirty = function (stage) { return !!flow7DirtyTextStages[pid + ':' + stage]; };
+        const own = f.__legacyOwn || {};
+        const materialize = [];
+        if (!dirty('script')) {
+          if (files.scriptExists) f.scriptText = String(t.scriptText || '');
+          else {
+            if (!f.scriptText) f.scriptText = t.scriptText || p.scriptText || '';
+            if (own.script && f.scriptText) materialize.push('script');
+          }
         }
-        if (!f.storyboard.length) {
-          if (Array.isArray(t.storyboardShots) && t.storyboardShots.length) f.storyboard = t.storyboardShots;
-          else if (p.shots && p.shots.length) f.storyboard = p.shots.map(flow7ShotRowFromPrototype);
+        if (files.storyboardExists) {
+          f.globalStyle = t.globalStyle || '';
+          if (t.aspect) f.aspect = t.aspect;
+        } else {
+          if (!f.globalStyle && t.globalStyle) f.globalStyle = t.globalStyle;
+          if (files.charExists && t.globalStyle && !f.globalStyle) f.globalStyle = t.globalStyle;
+          if (t.aspect && files.charExists) f.aspect = t.aspect;
         }
-        if (Array.isArray(t.keyframes) && t.keyframes.length && !f.keyframes.length) f.keyframes = t.keyframes;
-        if (Array.isArray(t.shotPrompts) && t.shotPrompts.length && !f.shotPrompts.length) f.shotPrompts = t.shotPrompts;
-        if (t.soundBgm) f.soundBgm = t.soundBgm;
-        if (Array.isArray(t.soundCues) && t.soundCues.length && !f.soundCues.length) f.soundCues = t.soundCues;
+        if (!dirty('char')) {
+          if (files.charExists) {
+            f.charPrompts = (Array.isArray(t.charItems) ? t.charItems : []).map(function (it) { return { key: it.key, name: it.name, prompt: it.prompt, edited: false }; });
+          } else if (own.char && f.charPrompts.length) materialize.push('char');
+        }
+        if (!dirty('storyboard')) {
+          if (files.storyboardExists) f.storyboard = Array.isArray(t.storyboardShots) ? t.storyboardShots : [];
+          else {
+            if (!f.storyboard.length) {
+              if (Array.isArray(t.storyboardShots) && t.storyboardShots.length) f.storyboard = t.storyboardShots;
+              else if (p.shots && p.shots.length) f.storyboard = p.shots.map(flow7ShotRowFromPrototype);
+            }
+            if (own.storyboard && f.storyboard.length) materialize.push('storyboard');
+          }
+        }
+        if (!dirty('keyframe')) {
+          if (files.keyframeExists) f.keyframes = Array.isArray(t.keyframes) ? t.keyframes : [];
+          else if (own.keyframe && f.keyframes.length) materialize.push('keyframe');
+        }
+        if (!dirty('shot')) {
+          if (files.shotExists) f.shotPrompts = Array.isArray(t.shotPrompts) ? t.shotPrompts : [];
+          else if (own.shot && f.shotPrompts.length) materialize.push('shot');
+        }
+        if (!dirty('sound')) {
+          if (files.soundExists) { f.soundBgm = t.soundBgm || ''; f.soundCues = Array.isArray(t.soundCues) ? t.soundCues : []; }
+          else if (own.sound && (f.soundBgm || f.soundCues.length)) materialize.push('sound');
+        }
+        const syncWrites = materialize.map(function (stage) { return flow7WriteToDisk(stage, true, false, f).catch(function () {}); });
+        Promise.all(syncWrites).then(function () {
+          if ((f.__hadLegacyText || materialize.length) && bridge && typeof bridge.onChange === 'function' && !root.__vsDestroyed) {
+            f.__hadLegacyText = false;
+            bridge.onChange();
+          }
+        });
       } else if (fill) {
         if (!f.scriptText && t.scriptText) f.scriptText = t.scriptText;
         if (!f.globalStyle && t.globalStyle) f.globalStyle = t.globalStyle;
@@ -180,9 +243,22 @@ function flow7LoadDisk(opts) {
 function flow7EnsureLoaded() {
   const f = flow7State();
   if (!f) return;
+  flow7EnsureHistoryLoaded(f);
   if (f.hydrated || f.loadingDisk) return;
   flow7LoadDisk({ force: false });
 }
+(function bindFlow7TextFlush() {
+  root.__vsCleanups = root.__vsCleanups || [];
+  const onPageHide = function () { flow7FlushPendingTextSaves(true); };
+  const onVisChange = function () { if (document.visibilityState === 'hidden') flow7FlushPendingTextSaves(true); };
+  window.addEventListener('pagehide', onPageHide);
+  document.addEventListener('visibilitychange', onVisChange);
+  root.__vsCleanups.push(function () {
+    window.removeEventListener('pagehide', onPageHide);
+    document.removeEventListener('visibilitychange', onVisChange);
+    flow7FlushPendingTextSaves(false);
+  });
+})();
 
 // ---------------- Clipboard fast copy button ----------------
 function flow7CopyText(text) {

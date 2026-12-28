@@ -110,7 +110,126 @@ function flow7PushHistory(f, entry) {
       return ((lb && lb.at) || 0) - ((la && la.at) || 0);
     }).slice(FLOW7_HISTORY_KEY_CAP).forEach(function (k) { delete f.history[k]; });
   }
+  flow7QueueHistoryPersist(f, rec, false);
   return rec;
+}
+// ---------------- Project-local history persistence (.video-workbench-history.json) ----------------
+// Host writes <project>/.video-workbench-history.json under a per-project lock; pushes are
+// serialized per f and merged/deduped by record id so concurrent tabs never wipe each other.
+function flow7HistoryMergeLocal(a, b) {
+  const buckets = {};
+  const put = function (raw) {
+    if (!raw || typeof raw !== 'object' || !Array.isArray(raw)) return;
+    raw.forEach(function (rec) {
+      if (!rec || typeof rec !== 'object' || !rec.stage) return;
+      const key = flow7HistoryKey(rec.stage, rec.itemKey || '');
+      if (!buckets[key]) buckets[key] = [];
+      buckets[key].push(rec);
+    });
+  };
+  Object.keys(a || {}).forEach(function (k) { put(a[k]); });
+  Object.keys(b || {}).forEach(function (k) { put(b[k]); });
+  const out = {};
+  Object.keys(buckets).forEach(function (key) {
+    const seen = {};
+    const list = buckets[key].slice().sort(function (x, y) { return (Number(y.at) || 0) - (Number(x.at) || 0); }).filter(function (r) {
+      const id = String(r.id || ((r.at || 0) + ':' + (r.text || r.itemText || '')));
+      if (seen[id]) return false;
+      seen[id] = true;
+      return true;
+    }).slice(0, FLOW7_HISTORY_CAP_PER_KEY);
+    if (list.length) out[key] = list;
+  });
+  const keys = Object.keys(out);
+  if (keys.length > FLOW7_HISTORY_KEY_CAP) {
+    keys.sort(function (x, y) { return ((out[y][0] || {}).at || 0) - ((out[x][0] || {}).at || 0); })
+      .slice(FLOW7_HISTORY_KEY_CAP).forEach(function (k) { delete out[k]; });
+  }
+  return out;
+}
+function flow7HistoryApiPost(body) {
+  return fetch('/video-workbench/api/flow7/history', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body)
+  }).then(function (r) {
+    return r.json().catch(function () { return null; }).then(function (j) {
+      return { ok: !!(r.ok && j && j.ok), code: (j && j.code) || '', error: (j && j.error) || ('HTTP ' + r.status), data: j || {} };
+    });
+  }).catch(function (err) {
+    return { ok: false, code: 'NETWORK', error: String(err && err.message || err), data: {} };
+  });
+}
+function flow7NotifyHistoryFallback(f, warning) {
+  if (f.__historyFallbackNotified || root.__vsDestroyed) return;
+  f.__historyFallbackNotified = true;
+  toast(warning || '项目文件夹当前不可写，历史版本已暂存到插件全局状态目录', 'warn');
+}
+function flow7NotifyHistorySaveError(f, msg, corrupt) {
+  if (root.__vsDestroyed) return;
+  if (f.__historyErrNotifiedAt && Date.now() - f.__historyErrNotifiedAt < 60000) return;
+  f.__historyErrNotifiedAt = Date.now();
+  toast(corrupt
+    ? ('项目历史文件 .video-workbench-history.json 已损坏且无可用备份，原文件已保留未覆盖（历史暂存于当前页面）：' + (msg || ''))
+    : ('历史版本暂未写入磁盘（当前页面仍保留，后续操作会自动重试）：' + (msg || '未知错误')), 'warn');
+}
+function flow7QueueHistoryPersist(f, rec, isRetry) {
+  if (!f || !f.rootDir || !rec) return;
+  const rootDir = f.rootDir;
+  const prev = f.__historyChain || Promise.resolve();
+  f.__historyChain = prev.catch(function () {}).then(function () {
+    const dirty = !!f.historyDirty;
+    const body = dirty
+      ? { rootDir: rootDir, action: 'merge', history: JSON.parse(JSON.stringify(f.history || {})) }
+      : { rootDir: rootDir, action: 'push', entry: rec };
+    return flow7HistoryApiPost(body).then(function (res) {
+      if (!res.ok) {
+        f.historyDirty = true;
+        flow7NotifyHistorySaveError(f, res.error, res.code === 'HISTORY_CORRUPT');
+        if (!isRetry && res.code !== 'HISTORY_CORRUPT') {
+          setTimeout(function () { flow7QueueHistoryPersist(f, rec, true); }, 2000);
+        }
+        return;
+      }
+      if (f.historyDirty) f.historyDirty = false;
+      if (dirty && res.data && res.data.history) f.history = flow7HistoryMergeLocal(f.history, res.data.history);
+      if (res.data && res.data.storage === 'global-fallback') flow7NotifyHistoryFallback(f, res.data.warning);
+    });
+  });
+}
+function flow7EnsureHistoryLoaded(f) {
+  if (!f || f.historyLoaded || f.historyLoading || !f.rootDir) return;
+  f.historyLoading = true;
+  const rootDir = f.rootDir;
+  const legacy = JSON.parse(JSON.stringify(f.history || {}));
+  const hasLegacy = Object.keys(legacy).length > 0;
+  const req = hasLegacy
+    ? flow7HistoryApiPost({ rootDir: rootDir, action: 'merge', history: legacy })
+    : fetch('/video-workbench/api/flow7/history?rootDir=' + encodeURIComponent(rootDir), { cache: 'no-store' })
+      .then(function (r) { return r.json().catch(function () { return null; }).then(function (j) { return { ok: !!(r.ok && j && j.ok), code: (j && j.code) || '', error: (j && j.error) || ('HTTP ' + r.status), data: j || {} }; }); })
+      .catch(function (err) { return { ok: false, code: 'NETWORK', error: String(err && err.message || err), data: {} }; });
+  req.then(function (res) {
+    f.historyLoading = false;
+    if (!res.ok) {
+      // Background boot read/migration must stay quiet (e.g. temporarily offline drive or read-only
+      // scan): keep in-memory history and retry silently via merge on the next real push.
+      // Only CORRUPT (data-protection concern) gets an explicit notice.
+      if (res.code === 'HISTORY_CORRUPT') flow7NotifyHistorySaveError(f, res.error, true);
+      else if (hasLegacy) f.historyDirty = true;
+      return;
+    }
+    const alive = Object.keys(flow7ByProject).some(function (k) { return flow7ByProject[k] === f; });
+    if (!alive || f.rootDir !== rootDir) return;
+    f.history = flow7HistoryMergeLocal(f.history, (res.data && res.data.history) || {});
+    f.historyLoaded = true;
+    f.historyDirty = false;
+    if (res.data && res.data.storage === 'global-fallback') flow7NotifyHistoryFallback(f, res.data.warning);
+    if (res.data && res.data.recovered && !root.__vsDestroyed) toast('检测到项目历史文件损坏，已从 .bak 备份恢复', 'info');
+    if (bridge && typeof bridge.onChange === 'function' && !root.__vsDestroyed) bridge.onChange();
+    if (!root.__vsDestroyed && hasLegacy) {
+      const ae = document.activeElement;
+      if (!ae || (ae.tagName !== 'TEXTAREA' && ae.tagName !== 'INPUT')) renderAll();
+    }
+  });
 }
 let flow7HistorySeq = 0;
 function flow7LatestHistory(f, stage, itemKey) { return flow7HistoryList(f, flow7HistoryKey(stage, itemKey))[0] || null; }
@@ -650,28 +769,6 @@ function flow7ShotFilterHtml(f) {
   return '<div class="f7-shot-filter" role="group" aria-label="镜头筛选">' +
     '<span class="f7-filter-label">' + ic('filter') + ' 只看</span>' + chips +
     '<button type="button" class="f7-filter-chip is-review" data-act="f7-review-open" data-f7-label="' + esc(String((f.shotPrompts[0] || {}).label || '')) + '">' + ic('play') + ' 连续审片</button></div>';
-}
-// Persist a bounded history copy: item-level records keep their text, whole-module
-// snapshots keep only a bounded amount so state.json stays small.
-function flow7HistoryForExport(f) {
-  const out = {};
-  if (!f || !f.history || typeof f.history !== 'object') return out;
-  Object.keys(f.history).forEach(function (k) {
-    const list = (f.history[k] || []).slice(0, 4);
-    if (!list.length) return;
-    out[k] = list.map(function (rec) {
-      const copy = { id: rec.id, stage: rec.stage, itemKey: rec.itemKey || '', label: rec.label || '', at: rec.at || 0, source: rec.source || 'generate',
-        text: typeof rec.text === 'string' ? rec.text.slice(0, 40000) : '',
-        itemText: typeof rec.itemText === 'string' ? rec.itemText.slice(0, 20000) : '',
-        itemLast: typeof rec.itemLast === 'string' ? rec.itemLast.slice(0, 20000) : '' };
-      if (rec.snapshot && typeof rec.snapshot === 'object') {
-        copy.snapshot = JSON.parse(JSON.stringify(rec.snapshot));
-        if (copy.snapshot.scriptText && copy.snapshot.scriptText.length > 40000) copy.snapshot.scriptText = copy.snapshot.scriptText.slice(0, 40000);
-      }
-      return copy;
-    });
-  });
-  return out;
 }
 function flow7ShotVisible(f, key, done, hasNotice) {
   const mode = String(f.shotFilter || 'all');

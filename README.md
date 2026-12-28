@@ -78,8 +78,8 @@
 ## 素材、保存与同步
 
 - **项目内**：固定 Markdown 文件是可读的文本落盘副本；素材以不覆盖的方式存入对应模块目录，槽位和当前选用的版本记录在项目根目录的 `.video-workbench-media.json`。把整个项目文件夹复制到别处即可保留其中的文本、媒体与绑定清单；插件管理的草稿和定稿状态见下条。
-- **插件状态**：草稿、定稿状态、上游版本号、逐镜定稿、皮肤偏好与模型选择保存在 `state.json`。若设置了 `$DSH_PROFILE_DIR`，路径为 `$DSH_PROFILE_DIR/video-workbench/state.json`；否则以 `$DSH_HOME`（未设置则为用户主目录）为基目录，路径为 `<基目录>/.dsh/video-workbench/state.json`，默认即 `~/.dsh/video-workbench/state.json`。最近打开的目录保存在同目录的 `folders.json`。
-- **损坏恢复**：`state.json` 与 `.video-workbench-media.json` 在每次有效写入前保留 `.bak` 备份。主文件损坏时优先从 `.bak` 恢复，原损坏文件另存为 `.corrupt-*.json` 供排查；若没有可用备份，插件返回明确错误、保留原文件并暂停界面自动保存，不会按空状态覆盖。用户也可在错误提示中点击「重置损坏状态」并确认：损坏原件仍保留副本，当前状态与旧备份会被清除。
+- **插件状态**：定稿状态、上游版本号、逐镜定稿等工作流元数据、皮肤偏好与模型选择保存在 `state.json`。各模块当前文本以项目内的固定 Markdown 文件（如 `01.剧本/剧本.md`、`03.脚本/分镜脚本.md`）为准；文本生成历史保存在各项目根目录的 `.video-workbench-history.json`（与 `.video-workbench-media.json` 一样随项目文件夹搬移保留；项目文件夹只读时自动暂存到 `state.json` 的 `historyFallback`）。若设置了 `$DSH_PROFILE_DIR`，`state.json` 路径为 `$DSH_PROFILE_DIR/video-workbench/state.json`；否则以 `$DSH_HOME`（未设置则为用户主目录）为基目录，路径为 `<基目录>/.dsh/video-workbench/state.json`，默认即 `~/.dsh/video-workbench/state.json`。最近打开的目录保存在同目录的 `folders.json`。
+- **损坏恢复**：`state.json`、`.video-workbench-media.json` 与 `.video-workbench-history.json` 在每次有效写入前保留 `.bak` 备份。`state.json` 与媒体清单主文件损坏时优先从 `.bak` 恢复，原损坏文件另存为 `.corrupt-*.json` 供排查；若没有可用备份，插件返回明确错误、保留原文件并暂停界面自动保存，不会按空状态覆盖，用户也可在错误提示中点击「重置损坏状态」并确认（损坏原件仍保留副本）。`.video-workbench-history.json` 损坏时优先从 `.bak` 恢复并另存 `.corrupt-*.json`；若备份也不可用则拒绝覆盖原文件并提示，当前页面内存中的历史仍保留使用。
 - **并发保存合并**：看板按上次同步快照只提交本次改动的字段，服务端合并后再落盘，避免多开标签页时旧快照覆盖皮肤或其他独立修改；同一字段被两边同时修改时后保存者生效，数组按整体字段处理。皮肤带更新时间戳，旧请求不能回写更新的皮肤选择。
 - **本地优先**：项目文件的读取、写入和预览都在本机完成，不需要额外服务、账号或数据库，也不做云同步。只有文本生成会调用 DSH 当前配置的模型服务，密钥由 DSH 管理，插件不自带模型 API Key。
 - **不会动用户原有素材**：插件只新增副本、写绑定清单，并管理自己创建的暂存与导入副本；卸载插件不会删除 DSH profile 里的状态，也不会删除已写入项目目录的固定 Markdown 文件。

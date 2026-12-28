@@ -397,6 +397,84 @@ try {
   await page.waitForTimeout(120);
   await nav('fs-shot');
 
+  // ---------------- 2c. storage boundary: project-local history file, slim state.json, .md truth ----------------
+  {
+    const waitNode = async (fn, timeout = 8000) => {
+      const until = Date.now() + timeout;
+      let last = null;
+      while (Date.now() < until) {
+        last = await fn();
+        if (last) return last;
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      return null;
+    };
+    const histFile = path.join(fixtureRoot, '.video-workbench-history.json');
+    const histBak = histFile + '.bak';
+    const localReady = await waitNode(() => {
+      if (!fs.existsSync(histFile) || !fs.existsSync(histBak)) return null;
+      const j = JSON.parse(fs.readFileSync(histFile, 'utf8'));
+      return j.history && j.history.shot && j.history.script ? j : null;
+    });
+    check('历史版本写入项目内 .video-workbench-history.json（含 .bak），而不是全局 state.json',
+      !!localReady && localReady.history.shot.length >= 1 && localReady.history.script.length >= 1,
+      { fileExists: fs.existsSync(histFile), bakExists: fs.existsSync(histBak) });
+
+    // Seed a stale global state.json with old text body + legacy history record (simulates upgrading from old plugin).
+    const stNow = (await (await fetch(base + '/video-workbench/api/state')).json()).state || {};
+    const legacyRec = { id: 'legacy-migrate-1', stage: 'script', itemKey: '', label: '剧本', at: Date.now() - 60000, source: 'generate', text: '来自旧全局状态的历史版本', snapshot: { scriptText: '来自旧全局状态的历史版本' } };
+    const prevFlow = Object.assign({}, (stNow.flow7ByProject || {})[proj.id] || {}, {
+      scriptText: 'STALE_GLOBAL_CACHE_SHOULD_NOT_WIN',
+      storyboard: [{ label: '99', dur: '5', combined: 'STALE_GLOBAL_STORYBOARD' }],
+      history: { script: [legacyRec] }
+    });
+    await fetch(base + '/video-workbench/api/state', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(Object.assign({}, stNow, {
+        _baseState: stNow,
+        flow7ByProject: Object.assign({}, stNow.flow7ByProject || {}, { [proj.id]: prevFlow })
+      }))
+    });
+    const SCRIPT_EXTERNAL = '外部编辑器直接修改后的剧本正文（磁盘.md优先）';
+    fs.writeFileSync(path.join(fixtureRoot, '01.剧本', '剧本.md'), SCRIPT_EXTERNAL, 'utf8');
+
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForFunction(`!!(${SR}) && !!${SR}.querySelector('#pipeline-bar [data-view="fs-script"]')`, null, { timeout: 15000 });
+    await nav('fs-script');
+    await page.waitForFunction(`(() => { const ta = ${SR}.querySelector('#f7-script-text'); return ta && ta.value === ${JSON.stringify(SCRIPT_EXTERNAL)}; })()`, null, { timeout: 10000 });
+    const migratedFile = await waitNode(() => {
+      const j = JSON.parse(fs.readFileSync(histFile, 'utf8'));
+      const scriptIds = ((j.history && j.history.script) || []).map((r) => r.id);
+      return scriptIds.includes('legacy-migrate-1') ? scriptIds : null;
+    });
+    const stClean = await waitNode(async () => {
+      const s = (await (await fetch(base + '/video-workbench/api/state')).json()).state || {};
+      const pf = (s.flow7ByProject || {})[proj.id] || {};
+      return (!('scriptText' in pf) && !('storyboard' in pf) && !('history' in pf) && pf.done && typeof pf.done === 'object') ? pf : null;
+    });
+    const scriptShownAfterReload = await page.evaluate(`(() => { const ta = ${SR}.querySelector('#f7-script-text'); return ta ? ta.value : ''; })()`);
+    check('.md 是当前正文唯一真源：即使全局 state.json 残留旧 scriptText/storyboard，刷新后仍以磁盘 .md 为准',
+      scriptShownAfterReload === SCRIPT_EXTERNAL, scriptShownAfterReload);
+    check('旧版全局 state.json 里的 history 自动迁移合并到项目内历史文件（不丢原有 shot/script 历史）',
+      Array.isArray(migratedFile) && migratedFile.includes('legacy-migrate-1') && migratedFile.length >= 3, migratedFile);
+    check('迁移后客户端保存的全局 state.json 只保留定稿/版本等工作流元数据（不含正文与 history）',
+      !!stClean && !('charPrompts' in stClean), stClean && Object.keys(stClean));
+
+    // Restore baseline script on disk; reload keeps project-local history intact.
+    fs.writeFileSync(path.join(fixtureRoot, '01.剧本', '剧本.md'), SCRIPT_OLD, 'utf8');
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForFunction(`!!(${SR}) && !!${SR}.querySelector('#pipeline-bar [data-view="fs-script"]')`, null, { timeout: 15000 });
+    await nav('fs-script');
+    await page.waitForFunction(`(() => { const ta = ${SR}.querySelector('#f7-script-text'); return ta && ta.value === ${JSON.stringify(SCRIPT_OLD)}; })()`, null, { timeout: 10000 });
+    const histAfterSecondReload = await page.evaluate(`(() => {
+      const sr = ${SR};
+      return { bar: !!sr.querySelector('.f7-page-script .f7-hist-bar'), text: (sr.querySelector('.f7-page-script .f7-hist-bar') || {}).textContent || '' };
+    })()`);
+    check('项目内历史随项目文件夹走：再次刷新后无需全局 state.json 仍能从 .video-workbench-history.json 恢复历史入口',
+      histAfterSecondReload.bar && /版本/.test(histAfterSecondReload.text), histAfterSecondReload);
+    await nav('fs-shot');
+  }
+
   // ---------------- 3. continuous review: playback, A/B switch, confirm + auto next ----------------
   await page.locator('[data-act="f7-review-open"]').first().click();
   await page.waitForFunction(`(() => { const sr = ${SR}; const d = sr.querySelector('#dlg-review'); const v = sr.querySelector('#dlg-review-video'); return d && d.open && v && v.readyState >= 2; })()`, null, { timeout: 15000 });

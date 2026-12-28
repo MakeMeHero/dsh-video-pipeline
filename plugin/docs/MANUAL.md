@@ -40,7 +40,7 @@ DSH（DeepSeek Harness）插件：一个 **7 模块 AI 视频制作工作台**�
 约定：
 
 - **文本只写固定文件名**：每个模块只会原子写入（临时文件 + 重命名）上表列出的插件管理文件；**绝不覆盖**用户原有的合并稿（例如 `01.剧本/圣诞短剧_剧本与分镜脚本.md`）或任何图片/视频/音频素材。旧的合并稿只在插件固定文件缺失时被**只读导入**为初始剧本/分镜草稿（导入后还要你自己点定稿才会写入固定文件）。
-- **媒体只在主动导入时新增副本**：拖拽、粘贴、导入按钮或收件箱确认归档时，插件把素材**复制**到对应模块目录（源文件不动、绝不覆盖同名文件、相同内容自动去重），并在项目根目录写轻量绑定清单 `.video-workbench-media.json` 记录槽位与当前选用版本。
+- **媒体只在主动导入时新增副本**：拖拽、粘贴、导入按钮或收件箱确认归档时，插件把素材**复制**到对应模块目录（源文件不动、绝不覆盖同名文件、相同内容自动去重），并在项目根目录写轻量绑定清单 `.video-workbench-media.json` 记录槽位与当前选用版本。文本生成历史有记录时写入项目根目录的 `.video-workbench-history.json`（点号配置文件，连同 `.video-workbench-media.json` 随项目文件夹一起搬移即可保留）。除这两个配置清单外，插件不在项目目录创建其他隐藏 JSON 或多余 `.md`。
 - **显式新建项目**：除上述固定文本文件外，只有用户主动点「开始造梦」并提交名称时，才会在所选外层文件夹里新建一个项目目录和 7 个空模块目录；不会改动已有文件，也不会删除或覆盖同名目录。
 - **定稿 / 颜色**：默认红色小图标「未定稿」；点「剧本定稿 / 角色定稿 / … / 确认成片定稿」后变为绿色小图标「已定稿」并锁定只读，可随时「解锁修改」变回未定稿（内容保留）。**只有小图标着色**（顶部步骤圆标、状态条小图标、分镜卡/提示文字前的小图标）；页面底、卡片、状态条、提示条、按钮均保持参考 HTML 的中性风格，不做整块红/绿底色（三款皮肤一致）。状态旁始终有文字标签。顶部流线同时显示 7 个模块的图标状态与进度（分镜显示 `x/N 已定稿`）。
 - **上游更新不自动覆盖**：上游解锁修改（或重生成）后，下游保持原内容 + 绿色「已定稿」，但顶部流线对应步骤与下游页面状态条会出现琥珀「上游已更新」提示；点页面上的「按最新上游重新生成」才会重算，覆盖前弹确认。`分镜` 是逐镜定稿：`关键帧` 重定稿后自动重生成 `分镜提示词` 并清空逐镜定稿进度。
@@ -48,9 +48,9 @@ DSH（DeepSeek Harness）插件：一个 **7 模块 AI 视频制作工作台**�
 - **媒体素材**：`02.角色` 图片显示在角色卡、`04.关键帧` 图片按槽位/镜号显示在关键帧卡、`05.分镜` 的镜头视频显示在分镜卡并可点击带声放大播放、`07.成品` 视频带声放大播放。界面渲染**优先采用绑定清单中的槽位与当前选用版本**，同时兼容目录里原有素材。文件放入目录后工作台每 4 秒自动检测并静默刷新（内容没变时不重绘页面），顶部胶囊区「刷新项目素材」（紧邻「素材收件箱」右侧）仍可手动立即扫描，不会覆盖文本修改。
 - **真实模型调用**：生成走 DSH 的 `ctx.llm.stream`。模型优先取插件设置页「提示词生成模型」里指定的模型（可选列表与 DSH 模型选择器同步，来自 `modelController.catalog()`，保存在 `state.json` 的 `modelSelection`）；默认「跟随 DSH 默认模型」时取 `agentDefaultModel.currentSelection()`。提示词要求严格 JSON，返回后校验结构；格式错误自动重试一次，仍失败则报错（`502`），模型不可用报 `503`；错误显示在页面顶部，**不会用本地模板伪造结果**。不生成图片 / 视频。
 - **后台生成任务**：点「生成 / 重新生成」后不再锁死整个页面——顶部任务条显示目标模块与「已等待 N 秒」，可点「去查看」跳到该模块（按任务所属模块跳转，任务继续运行不打断），或点「取消生成」中断本次模型请求（现有内容保持原样，不会写一半）。同一项目同一时间只跑一个模型任务；任务进行中只锁定它所属模块的生成/编辑入口，其他模块照常可改。任务完成时若你正在别的模块编辑，只刷新顶部与提示，不打断你的输入焦点与光标位置。刷新页面后在途任务不会残留（也不会自动续跑），已生成内容正常恢复。
-- **生成前自动留档，可对比可回退**：每次重新生成（整模块或单条）前，旧版本自动存入项目状态的 `history`（每个条目最多 8 版、最多 40 个条目；导出快照里有界截断）。**每个模块**的状态条都会出现「本模块保留了 N 个重新生成前的旧版本」，带「对比上一版 / 恢复上一版 / 全部 N 版」按钮（剧本、角色、脚本、关键帧、声音都可用，不再只有分镜有按钮）；单条内容旁出现「有上一版 · N 分钟前」芯片，同样可对比、恢复与查看全部版本。恢复前会先把当前内容再存一版，随时可切回；恢复结果同步写回固定 `.md` 文件，定稿状态按模块规则重置（分镜只解锁被恢复的镜头）。
+- **生成前自动留档，可对比可回退**：每次重新生成（整模块或单条）前以及恢复历史版本前，被替换掉的旧版本会记入历史并保存到**当前项目根目录的 `.video-workbench-history.json`**（每个 key 保留最近 8 版、最多 40 个 key，落盘同样按 8 版保留；平时手动改字与点定稿不记历史）。Host 端按项目串行锁做「读-改-写」、临时文件原子替换并保留一份 `.bak`，多窗口同时推送按记录 `id` 去重合并互不覆盖。**每个模块**的状态条都会出现「本模块保留了 N 个重新生成前的旧版本」，带「对比上一版 / 恢复上一版 / 全部 N 版」按钮（剧本、角色、脚本、关键帧、声音都可用，不再只有分镜有按钮）；单条内容旁出现「有上一版 · N 分钟前」芯片，同样可对比、恢复与查看全部版本。恢复结果同步写回固定 `.md` 文件，定稿状态按模块规则重置（分镜只解锁被恢复的镜头）。首次打开升级前已有全局历史（`state.json` 旧 `flow7ByProject[pid].history`）的项目时，会自动按 `id` 去重合并迁入项目内历史文件，随后从全局 `state.json` 清除。若项目文件夹暂时不可写（如只读盘），历史自动暂存到全局 `state.json` 的 `historyFallback` 并提示一次（不被普通 `/api/state` 快照覆盖），下次写入成功时再合并落回项目内文件并清除兜底；若本地历史文件损坏且 `.bak` 不可用，拒绝覆盖原文件并提示，内存中的历史仍保留供本次页面使用。
 - **连续审片与版本 A/B**：分镜页顶部有「全部 / 待审片 / 已定稿 / 新导入待审」筛选（数量为 0 的筛选项自动隐藏），右侧「连续审片」打开审片窗口：带声播放当前选用视频、显示镜号进度（如「镜头 1（1/3）」）与建议秒数、定稿状态、分镜提示词；支持「上一镜 / 下一镜」、键盘 ←/→ 切镜、空格暂停、Enter 播放、「播完自动下一镜」（可开关），定稿后自动跳到下一待审镜头并同步顶部进度。同一镜头有多版视频时出现「A/B 并排对比」，两版各自可播放并标注当前选用，点「选用这版」即切换主播放器与绑定清单（选用结果不会被 4 秒一次的素材自动扫描顶回）。
-- **状态保存**：7 模块文本、手改标记、定稿状态、逐镜定稿、版本号（判断上游是否更新）、镜头筛选（`shotFilter`）、生成历史（`history`，每条目最多 8 版、最多 40 条目，导出快照时有界截断）以及尾帧提示词 `keyframes[].lastPrompt` 保存在插件状态文件 `flow7ByProject` 中；固定 Markdown 文件是文本的落盘副本。文本定稿先写固定 Markdown 成功，再置为已定稿。重启/刷新后从状态恢复，空字段会从项目固定文件（或旧合并稿）补齐。在途任务状态不持久化（重启后无残留任务条）。
+- **状态保存**：7 模块当前文本正文以项目目录下的固定 Markdown 文件为**唯一真源**（如 `剧本.md`、`角色提示词.md`、含尾帧提示词 `lastPrompt` 的 `关键帧提示词.md`、`分镜脚本.md` 等）。手动编辑文本后 800ms 防抖原子写入对应 `.md`，页面切后台/关闭/切换皮肤卸载时会立即冲刷未落盘的文本保存。打开或刷新项目时，**只要固定 `.md` 存在就以磁盘 `.md` 内容为准**（即使全局 `state.json` 里残留旧 `scriptText` 等正文）；对应固定 `.md` 尚不存在时才使用只读旧合并稿导入或旧状态兜底；只有旧版全局 `state.json` 的 `flow7ByProject` 明确存有某模块非空正文、而对应固定 `.md` 缺失时，才会一次性补写到该插件管理的固定 `.md`（绝不覆盖已存在的固定文件或用户旧合并稿；从旧合并稿/`p.shots` 只读导入的草稿不补写、不落盘脚本 `.md`），避免升级清理 `state.json` 文本时丢稿。全局 `state.json` 的 `flow7ByProject` 只保存工作流元数据：定稿状态 `done`、逐镜定稿 `shotDone`、版本号 `ver`/`builtVer`（判断上游是否更新）、`idea`、`duration`、`aspect`、`styleHint`、`characters`、`shotFilter` 等，不再保存各模块正文与生成历史；升级前 `state.json` 里残留的文本字段会在首次同步后自动清理。文本定稿仍先写固定 Markdown 成功，再置为已定稿。在途任务状态不持久化（重启后无残留任务条）。
 - **并发合并**：工作台保存时携带上次同步快照作为合并基线，请求串行发送；服务端只把该页面改过的字段合并到最新状态上。不同字段的并发修改互不覆盖，同字段冲突由后保存者胜出，数组作为整体处理；皮肤通过 `skinUpdatedAt` 防止在途旧快照回写，未换肤页面的界面也会在收到保存响应后同步到最新皮肤。
 - **损坏备份与恢复**：`state.json` 与 `.video-workbench-media.json` 在有效写入前保留 `.bak` 备份。主文件损坏时优先恢复备份，并把损坏原件另存为同目录的 `.corrupt-*.json`；若备份也不可用，接口返回错误，界面暂停自动保存（包括卸载时的兜底保存），原文件不会被空数据覆盖。可点击「重新加载」重试，或在「重置损坏状态」二次确认后清除当前状态与旧 `.bak`（损坏原件仍保留副本）并重新进入空工作区。
 
@@ -136,6 +136,7 @@ plugin/
   lib/prompt-packs.js   内置规则包加载/缓存与按 6 个生成环节的规则组装（批量与单条共用，无用户选项）
   prompt-packs/         6 份精简中文规则 .md（剧本/角色图/脚本/关键帧图/视频描述/声音）+ SOURCES.md + LICENSES.txt
   lib/media-import.js   第一期媒体导入：二进制流式落盘/源路径复制、SHA-256 去重、非覆盖版本命名、绑定清单读写
+  lib/history-store.js  项目内文本生成历史：.video-workbench-history.json 读写、按项目串行锁、原子替换+.bak、容量裁剪与损坏保护
   lib/folder-scan.js    只读目录扫描器：剧本/角色表/分镜表解析、首/尾帧配对、MP4 时长与尺寸读取、候选目录发现
   lib/runtime-config.js 可选扫描根目录 / 内置演示原片目录环境变量解析
   lib/client.js         构建产物（不要手改；.gitattributes 标记 linguist-generated）
@@ -249,6 +250,8 @@ npm run verify
 | GET | `/video-workbench/api/model-settings` | 返回插件模型覆盖 `selected`、DSH 默认模型 `defaultSelection`、生效模型 `effectiveSelection` 与 DSH 可选模型分组 `groups`（来自 `modelController.catalog()`，带 `ctx.llm` 目录回退） |
 | POST | `/video-workbench/api/model-settings` | 设置 / 清除插件生成模型：body `{ selection: { provider, model, reasoningEffort? } \| null }`；保存前按 DSH 可选模型目录与推理强度校验（不在目录 400），写入 `state.json` 的 `modelSelection` 字段 |
 | POST | `/video-workbench/api/flow7/write` | 写固定文件：body `{ rootDir, fileKey, content }`（整段字符串）或 `{ rootDir, fileKey, payload }`（由 Host 用 `flow7.js` 统一序列化；`keyframe` 的 `items[]` 支持可选 `lastPrompt`，非空时序列化为 `### 首帧提示词` / `### 尾帧提示词` 子段，空则保持旧纯文本格式）；`fileKey ∈ script/char/storyboard/keyframe/shot/sound`，原子写、防路径穿越；`final` 拒写（400） |
+| GET | `/video-workbench/api/flow7/history?rootDir=<项目根目录>` | 读取项目内 `.video-workbench-history.json`（不存在时不创建文件，返回 `{ ok, exists, storage, history }`；若存在全局只读兜底记录则一并合并返回） |
+| POST | `/video-workbench/api/flow7/history` | 项目内历史写入：`action: 'push'` + `{ rootDir, entry }`（单条压入，按 `entry.id` 幂等去重）或 `action: 'merge'` + `{ rootDir, history }`（按 `id` 合并去重、按时间倒序裁剪至每 key 8 版 / 40 key，用于旧状态迁移与失败重试补偿）；按项目加锁、原子写 + `.bak`，返回 `{ ok, storage: 'project' \| 'global-fallback', history, ... }`；项目不可写时自动落 `state.json` 的 `historyFallback`（`modelSelection`、`historyFallback` 均不会被 `/api/state` 快照覆盖）；损坏且无 `.bak` 返回 500 `HISTORY_CORRUPT` 且不改写原文件 |
 | POST | `/video-workbench/api/flow7/media/upload` | 二进制流式导入媒体（body 为原始文件字节，`application/octet-stream`）：query `rootDir / targetType / targetKey / slot / name`；非覆盖复制进模块目录、SHA-256 去重、写 `.video-workbench-media.json`，返回 `{ ok, item, manifest, media, folderId }`；单文件上限 2 GB（413） |
 | POST | `/video-workbench/api/flow7/media/import` | 按本机路径批量复制导入：body `{ rootDir, items:[{ sourcePath, targetType, targetKey, slot }] }`（≤100 项），逐项返回成功/失败，源文件不动、目标不覆盖 |
 | POST | `/video-workbench/api/flow7/media/update` | 更新槽位绑定/选用：body `{ rootDir, action, ... }`，`action ∈ select / unbind / move / undoImport / bind`；`unbind` 解除绑定并将无其他槽位共用的文件移入 `素材收件箱/`（返回 `inboxRel` 与 `inboxFiles`）；`undoImport` 对直接导入的新副本删除哈希未变副本，对从收件箱移入（`fromInbox`）的文件则移回 `素材收件箱/` |
@@ -257,7 +260,7 @@ npm run verify
 | POST | `/video-workbench/api/flow7/generate` | 真实调用 DSH 模型：body `{ stage, data, jobId? }`（`stage ∈ script/char/storyboard/keyframe/shot/sound`；`data.target.kind` 支持 `keyframeLast` 单条尾帧重生成；`data.shotRefs` 为前端自动检测的各镜首/尾帧与参考候选图实况，Host 据此给模型逐镜自动选视频提示词写法；`jobId` 用于把本次生成注册为可取消任务）；system 按 stage 自动注入对应 1 份 `prompt-packs` 规则包，走 `ctx.llm.stream({ provider, model, reasoningEffort?, sessionId:'dsh-video-workbench-flow7', system, messages, maxTokens, signal })`（优先用 `modelSelection`，否则用默认模型），校验 JSON（格式不合格或推理耗尽 token 时重试 1 次，重试时加倍 maxTokens 并切低推理档；用户未指定推理强度时默认传 `low`，模型不支持该档位则自动回退不传），返回 `{ ok: true, result, model, modelSource, usage, promptMeta }`；模型不可用 503 / 输出不合格 502 / 输入不合法 400 |
 | POST | `/video-workbench/api/flow7/generate-cancel` | 取消在途生成任务：body `{ jobId }`；命中时 abort 对应 `AbortController` 并返回 `{ ok: true, canceled: true }`，未命中返回 `{ ok: true, canceled: false }`；取消后现有内容不被改动 |
 
-状态文件：`$DSH_PROFILE_DIR/video-workbench/state.json`（桌面宿主未设 `DSH_PROFILE_DIR` 时为 `$DSH_HOME/video-workbench/state.json`，`$DSH_HOME` 默认 `~/.dsh`；兼容只读回退旧的 `~/.dsh-video-workbench/state.json` 并在下次保存迁移）。已授权本地目录与最近列表保存在同目录 `folders.json`。`state.json` 保存皮肤偏好、插件生成模型 `modelSelection`、文件夹路径索引、7 模块草稿/定稿状态与版本号（`modelSelection` 只由 `/api/model-settings` 写入，`/api/state` 快照保存不会覆盖它）；文本同时写入项目目录下的固定文件名（见上表）。
+状态文件：`$DSH_PROFILE_DIR/video-workbench/state.json`（桌面宿主未设 `DSH_PROFILE_DIR` 时为 `$DSH_HOME/video-workbench/state.json`，`$DSH_HOME` 默认 `~/.dsh`；兼容只读回退旧的 `~/.dsh-video-workbench/state.json` 并在下次保存迁移）。已授权本地目录与最近列表保存在同目录 `folders.json`。`state.json` 保存皮肤偏好、插件生成模型 `modelSelection`、7 模块定稿/版本等工作流元数据（`flow7ByProject`）以及只读项目的历史兜底 `historyFallback`（`modelSelection` 只由 `/api/model-settings` 写入、`historyFallback` 只由历史存储管理，`/api/state` 快照保存均不会覆盖或清除它们）。当前文本正文保存在各模块固定 `.md` 文件，生成历史保存在项目根目录 `.video-workbench-history.json`，两者均随项目文件夹搬移。
 
 ## 边界
 

@@ -92,6 +92,16 @@ Object.keys(flow7ByProject).forEach(function (pid) {
   pf.hydrated = false; pf.loadingDisk = false; pf.busy = ''; pf.busyStage = ''; pf.busyText = ''; pf.error = ''; pf.errorStage = '';
   pf.job = null;
   if (!pf.history || typeof pf.history !== 'object' || Array.isArray(pf.history)) pf.history = {};
+  pf.historyLoaded = false; pf.historyLoading = false; pf.historyDirty = false;
+  pf.__legacyOwn = {
+    script: !!(typeof pf.scriptText === 'string' && pf.scriptText.trim()),
+    char: !!(Array.isArray(pf.charPrompts) && pf.charPrompts.length),
+    storyboard: !!(Array.isArray(pf.storyboard) && pf.storyboard.length),
+    keyframe: !!(Array.isArray(pf.keyframes) && pf.keyframes.length),
+    shot: !!(Array.isArray(pf.shotPrompts) && pf.shotPrompts.length),
+    sound: !!(pf.soundBgm || (Array.isArray(pf.soundCues) && pf.soundCues.length))
+  };
+  pf.__hadLegacyText = !!(pf.__legacyOwn.script || pf.globalStyle || pf.__legacyOwn.char || pf.__legacyOwn.storyboard || pf.__legacyOwn.keyframe || pf.__legacyOwn.shot || pf.__legacyOwn.sound);
 });
 
 function flow7NormalizeView(view) {
@@ -138,9 +148,21 @@ function flow7State() {
       builtVer: flow7VerSeed(0),
       busy: '', busyStage: '', busyText: '', error: '', errorStage: '', hydrated: false, diskLoaded: false, loadingDisk: false,
       scriptGeneratedOnce: false, sourceMapSlots: false,
-      history: {}, job: null
+      history: {}, historyLoaded: false, historyLoading: false, historyDirty: false, job: null
     };
   }
+  if (typeof f.scriptText !== 'string') f.scriptText = '';
+  if (typeof f.globalStyle !== 'string') f.globalStyle = '';
+  if (typeof f.styleHint !== 'string') f.styleHint = '';
+  if (!Array.isArray(f.charPrompts)) f.charPrompts = [];
+  if (!Array.isArray(f.storyboard)) f.storyboard = [];
+  if (!Array.isArray(f.keyframes)) f.keyframes = [];
+  if (!Array.isArray(f.shotPrompts)) f.shotPrompts = [];
+  if (typeof f.soundBgm !== 'string') f.soundBgm = '';
+  if (!Array.isArray(f.soundCues)) f.soundCues = [];
+  if (typeof f.historyLoaded !== 'boolean') f.historyLoaded = false;
+  if (typeof f.historyLoading !== 'boolean') f.historyLoading = false;
+  if (typeof f.historyDirty !== 'boolean') f.historyDirty = false;
   if (f.duration == null || !Number.isFinite(Number(f.duration))) f.duration = FLOW7_DEFAULT_DURATION;
   if (p.dir && f.rootDir !== p.dir) f.rootDir = p.dir;
   if (!f.mediaBindings || typeof f.mediaBindings !== 'object' || !Array.isArray(f.mediaBindings.items)) {

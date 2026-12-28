@@ -404,27 +404,21 @@ function exportFlow7Snapshot() {
   Object.keys(flow7ByProject).forEach(function (pid) {
     const f = flow7ByProject[pid];
     if (!f || typeof f !== 'object' || !state.projects[pid]) return;
+    // Global state.json keeps ONLY workflow metadata (done flags, versions, idea, duration…).
+    // Current text bodies live in fixed module .md files; history lives in .video-workbench-history.json.
     out[pid] = {
       rootDir: f.rootDir || '',
       idea: f.idea || '',
       duration: flow7Duration(f),
-      scriptText: f.scriptText || '',
-      globalStyle: f.globalStyle || '',
       aspect: f.aspect || '16:9',
+      styleHint: f.styleHint || '',
       characters: Array.isArray(f.characters) ? f.characters : [],
-      charPrompts: Array.isArray(f.charPrompts) ? f.charPrompts : [],
-      storyboard: Array.isArray(f.storyboard) ? f.storyboard : [],
-      keyframes: Array.isArray(f.keyframes) ? f.keyframes : [],
-      shotPrompts: Array.isArray(f.shotPrompts) ? f.shotPrompts : [],
       shotDone: f.shotDone && typeof f.shotDone === 'object' ? f.shotDone : {},
-      soundBgm: f.soundBgm || '',
-      soundCues: Array.isArray(f.soundCues) ? f.soundCues : [],
       done: f.done && typeof f.done === 'object' ? f.done : {},
       ver: f.ver && typeof f.ver === 'object' ? f.ver : flow7VerSeed(1),
       builtVer: f.builtVer && typeof f.builtVer === 'object' ? f.builtVer : flow7VerSeed(0),
       legacyFileName: f.legacyFileName || '',
       scriptGeneratedOnce: !!f.scriptGeneratedOnce,
-      history: flow7HistoryForExport(f),
       shotFilter: String(f.shotFilter || 'all')
     };
   });

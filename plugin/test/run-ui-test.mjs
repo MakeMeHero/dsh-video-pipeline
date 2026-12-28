@@ -1351,7 +1351,7 @@ try {
   check('确认成片定稿 turns 成品 green and completes all 7 pipeline steps', await page.evaluate(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; return sr.querySelectorAll('#pipeline-bar .pipe-step.f7-step-done').length === 7; }));
   await page.screenshot({ path: shot('31-flow7-final-paper.png') });
   const f7AllDone = await waitForF7((f) => f.done && f.done.final && f.done.sound && f.shotDone && f.shotDone['1'] && f.shotDone['3']);
-  check('persisted state stores all done flags, per-shot shotDone, edits and prompts', f7AllDone.done.script && f7AllDone.done.char && f7AllDone.done.storyboard && f7AllDone.done.keyframe && f7AllDone.done.sound && f7AllDone.done.final && Object.keys(f7AllDone.shotDone).length === 3 && f7AllDone.scriptText.includes('【手改剧本】') && f7AllDone.charPrompts[0].prompt.includes('【手改角色】'));
+  check('done flags and per-shot shotDone persist in global state; edited texts persist in module .md files', f7AllDone.done.script && f7AllDone.done.char && f7AllDone.done.storyboard && f7AllDone.done.keyframe && f7AllDone.done.sound && f7AllDone.done.final && Object.keys(f7AllDone.shotDone).length === 3 && readFixture('01.剧本/剧本.md').includes('【手改剧本】') && readFixture('02.角色/角色提示词.md').includes('【手改角色】'));
 
   // =========================================================================
   console.log('\n[9] all-done three skins: red/green status contrast & screenshots');
@@ -1501,7 +1501,7 @@ try {
   await page.waitForTimeout(900);
   const persisted = await getState();
   const pf = persisted.flow7ByProject && persisted.flow7ByProject[currentProjectId];
-  check('host state persists flow7ByProject (texts, edits, done flags, versions, shotDone)', !!pf && pf.done.script === true && pf.done.char === true && pf.done.storyboard === false && pf.done.keyframe === true && pf.done.sound === true && pf.done.final === true && pf.charPrompts[0].prompt.includes('【手改角色】') && pf.storyboard[0].combined.includes('【上游变更】') && Object.keys(pf.shotDone || {}).length === 0 && pf.ver && pf.builtVer, JSON.stringify(pf && { done: pf.done, ver: pf.ver, builtVer: pf.builtVer }));
+  check('host state persists workflow metadata only (done flags, versions, shotDone); text bodies live in .md', !!pf && pf.done.script === true && pf.done.char === true && pf.done.storyboard === false && pf.done.keyframe === true && pf.done.sound === true && pf.done.final === true && !('scriptText' in pf) && !('charPrompts' in pf) && !('storyboard' in pf) && !('history' in pf) && readFixture('02.角色/角色提示词.md').includes('【手改角色】') && readFixture('03.脚本/分镜脚本.md').includes('【上游变更】') && Object.keys(pf.shotDone || {}).length === 0 && pf.ver && pf.builtVer, JSON.stringify(pf && { done: pf.done, ver: pf.ver, builtVer: pf.builtVer, keys: Object.keys(pf) }));
   check('persisted snapshot strips transient/media fields (no busy/loadingDisk/charImages bloat)', !!pf && !('busy' in pf) && !('charImages' in pf) && !('shotVideos' in pf) && !('hydrated' in pf), JSON.stringify(pf && Object.keys(pf)));
   await page.reload({ waitUntil: 'load' });
   await page.waitForSelector('.f7-page', { timeout: 20000 });
@@ -1927,7 +1927,7 @@ try {
     autoShot3Call && (autoShot3Call.user.includes('镜头 3：未导入任何参考图') || autoShot3Call.user.includes('镜头 3：未导入首帧图，但有')) && !autoShot3Call.user.includes('镜头 2：已导入首帧图与尾帧图'), autoShot3Call && autoShot3Call.user.slice(-300));
   try { fs.unlinkSync(autoFirstFile); fs.unlinkSync(autoLastFile); } catch (e) {}
 
-  await page.waitForTimeout(3200);
+  await page.waitForTimeout(4300);
   for (const skin of ['paper', 'handmade', 'studio']) {
     await setSkinLive(skin);
     await nav('fs-keyframe');
@@ -1947,7 +1947,16 @@ try {
       };
     });
     check(skin + ': 无选择器干扰的关键帧首/尾提示词块正常渲染且无溢出', lay.skin === skin && lay.noSpecBar && lay.cardOverflow <= 1 && lay.tailOk, JSON.stringify(lay));
-    await page.locator('.f7-kf-card[data-f7-label="1"]').screenshot({ path: shot('49b-prompt-packs-kfcard-' + skin + '.png') });
+    // Background 4s media polling may legitimately re-render cards; re-locate on detach.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await page.locator('.f7-kf-card[data-f7-label="1"]').screenshot({ path: shot('49b-prompt-packs-kfcard-' + skin + '.png'), timeout: 6000 });
+        break;
+      } catch (err) {
+        if (attempt === 2) throw err;
+        await page.waitForTimeout(250);
+      }
+    }
   }
   await setSkinLive('paper');
 
@@ -2318,8 +2327,8 @@ try {
   await page.locator('#project-select').selectOption(newProjectId);
   await page.waitForFunction((dir) => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#project-select').getAttribute('data-project-dir') === dir, dreamProjectDir, { timeout: 8000 });
 
-  const newState = await waitForState((s) => s.projectId === newProjectId && s.projects[newProjectId] && s.projects[newProjectId].dreamRoot === dreamWorkspaceReal && Array.isArray(s.projects[newProjectId].shots) && s.projects[newProjectId].shots.length === 0 && s.flow7ByProject && s.flow7ByProject[newProjectId] && Array.isArray(s.flow7ByProject[newProjectId].storyboard) && s.flow7ByProject[newProjectId].storyboard.length === 0, 8000);
-  check('persisted state keeps the new empty project, its outer workspace A and an empty flow7 storyboard', newState.projects[newProjectId].createdByDream === true && newState.projects[newProjectId].flow7Structured === true && newState.projects[newProjectId].dir === dreamProjectDir, JSON.stringify({ id: newProjectId, dreamRoot: newState.projects[newProjectId].dreamRoot, shots: newState.projects[newProjectId].shots.length }));
+  const newState = await waitForState((s) => s.projectId === newProjectId && s.projects[newProjectId] && s.projects[newProjectId].dreamRoot === dreamWorkspaceReal && Array.isArray(s.projects[newProjectId].shots) && s.projects[newProjectId].shots.length === 0 && s.flow7ByProject && s.flow7ByProject[newProjectId] && s.flow7ByProject[newProjectId].rootDir === dreamProjectDir && s.flow7ByProject[newProjectId].done && s.flow7ByProject[newProjectId].storyboard === undefined, 8000);
+  check('persisted state keeps the new empty project, its outer workspace A and flow7 workflow metadata (no body text)', newState.projects[newProjectId].createdByDream === true && newState.projects[newProjectId].flow7Structured === true && newState.projects[newProjectId].dir === dreamProjectDir, JSON.stringify({ id: newProjectId, dreamRoot: newState.projects[newProjectId].dreamRoot, shots: newState.projects[newProjectId].shots.length }));
 
   // Dialog appearance across the three skins.
   await setSkinLive('paper');
