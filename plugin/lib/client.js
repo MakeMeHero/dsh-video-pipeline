@@ -6652,7 +6652,6 @@ function flow7HistoryChipHtml(f, stage, itemKey) {
   const n = flow7HistoryCount(f, stage, itemKey);
   const when = flow7TimeAgo(rec.at);
   return '<span class="f7-hist-chip" title="' + esc('已保留上一版（' + when + '，共 ' + n + ' 个历史版本）') + '">' + ic('clock') +
-    ' 有上一版 · ' + esc(when) +
     '<button type="button" class="f7-link-btn" data-act="f7-diff-history" data-f7-stage="' + esc(stage) + '" data-f7-item="' + esc(itemKey || '') + '">对比</button>' +
     '<button type="button" class="f7-link-btn" data-act="f7-restore-history" data-f7-stage="' + esc(stage) + '" data-f7-item="' + esc(itemKey || '') + '">恢复上一版</button>' +
     (n > 1 ? '<button type="button" class="f7-link-btn" data-act="f7-open-history" data-f7-stage="' + esc(stage) + '" data-f7-item="' + esc(itemKey || '') + '">全部 ' + n + ' 版</button>' : '') +

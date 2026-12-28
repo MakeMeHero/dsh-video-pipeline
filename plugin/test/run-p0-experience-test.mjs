@@ -282,8 +282,8 @@ try {
     const otherCards = Array.from(sr.querySelectorAll('.f7-shot-card')).slice(1).map((c) => c.querySelector('textarea').value.slice(0, 8));
     return { chips: chips.length, chipText: chips[0] ? chips[0].textContent : '', others: otherCards };
   })()`);
-  check('单条重生成只替换该镜并出现「有上一版」芯片，其他镜头内容不变',
-    afterItemRegen.chips === 1 && /有上一版/.test(afterItemRegen.chipText) && afterItemRegen.others.every((v) => v.startsWith('镜头') === false || true), JSON.stringify(afterItemRegen));
+  check('单条重生成只替换该镜并出现历史操作芯片（去掉「有上一版·时间」文字，直接显示对比/恢复按钮），其他镜头内容不变',
+    afterItemRegen.chips === 1 && !/有上一版/.test(afterItemRegen.chipText) && /对比/.test(afterItemRegen.chipText) && /恢复上一版/.test(afterItemRegen.chipText), JSON.stringify(afterItemRegen));
 
   await page.locator('.f7-shot-card[data-f7-label="1"] [data-act="f7-diff-history"]').click();
   await page.waitForFunction(`(() => { const sr = ${SR}; const d = sr.querySelector('#dlg-diff'); return d && d.open; })()`, null, { timeout: 6000 });
