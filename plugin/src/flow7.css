@@ -266,7 +266,7 @@
 .vs-root .f7-scriptboard-card { padding-bottom: 10px; }
 .vs-root .f7-script-table { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .vs-root .f7-script-row {
-  display: grid; grid-template-columns: 44px 82px minmax(0, 1fr) 82px;
+  display: grid; grid-template-columns: 44px 82px minmax(0, 1fr) 108px;
   gap: 10px; align-items: stretch; padding: 8px 10px; border-radius: 11px;
   background: var(--f7-panel-soft); border: 1px solid var(--border);
 }
@@ -897,6 +897,109 @@
 .vs-root .f7-shot-review-btn .ic { width: 12px; height: 12px; }
 .vs-root .f7-shot-new-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--f7-amber-strong); }
 .vs-root .f7-shot-new-badge .ic { width: 12px; height: 12px; }
+
+/* ---------- P1: resumable project home ---------- */
+.vs-root .f7-page-home { gap: 16px; }
+.vs-root .f7-home-hero { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(230px, .75fr); gap: 28px; padding: 28px; border: 1px solid var(--border); border-radius: 18px; background: var(--panel); box-shadow: var(--f7-shadow); }
+.vs-root .f7-home-kicker { display: block; margin-bottom: 8px; color: var(--accent-strong); font-size: 15px; font-weight: 700; letter-spacing: .08em; }
+.vs-root .f7-home-hero h2 { margin: 0 0 8px; font-size: 30px; line-height: 1.35; word-break: break-word; }
+.vs-root .f7-home-hero-copy > p { margin: 0; color: var(--text-2); font-size: 17px; line-height: 1.75; }
+.vs-root .f7-home-next-note { margin-top: 22px; padding: 14px 16px; border-left: 3px solid var(--accent); border-radius: 0 10px 10px 0; background: var(--panel-2); }
+.vs-root .f7-home-next-note > span { display: block; margin-bottom: 3px; color: var(--muted); font-size: 14px; }
+.vs-root .f7-home-next-note b { font-size: 20px; }
+.vs-root .f7-home-next-note p { margin: 5px 0 0; color: var(--text-2); font-size: 16px; line-height: 1.65; }
+.vs-root .f7-home-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 18px; }
+.vs-root .f7-home-next { min-height: 42px; padding: 9px 20px; font-size: 17px; }
+.vs-root .f7-home-actions > span { color: var(--muted); font-size: 14px; line-height: 1.5; }
+.vs-root .f7-home-progress { align-self: center; padding: 20px; border-radius: 14px; background: var(--panel-2); border: 1px solid var(--border); }
+.vs-root .f7-home-progress-num { display: flex; align-items: baseline; gap: 10px; }
+.vs-root .f7-home-progress-num strong { color: var(--accent-strong); font-size: 46px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.vs-root .f7-home-progress-num small { color: var(--muted); font-size: 24px; font-weight: 500; }
+.vs-root .f7-home-progress-num > span { color: var(--text-2); font-size: 16px; }
+.vs-root .f7-home-progress-track { height: 8px; overflow: hidden; margin: 17px 0; border-radius: 99px; background: var(--border); }
+.vs-root .f7-home-progress-track i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.vs-root .f7-home-stats { display: flex; gap: 14px; flex-wrap: wrap; color: var(--text-2); font-size: 15px; }
+.vs-root .f7-home-stats b { color: var(--text); font-size: 18px; }
+.vs-root .f7-home-stats .has-stale, .vs-root .f7-home-stats .has-stale b { color: var(--f7-amber-text); }
+.vs-root .f7-home-updates { padding: 16px 18px; border-color: var(--f7-amber-border); background: var(--f7-amber-bg); }
+.vs-root .f7-home-updates h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 12px; color: var(--f7-amber-text); font-size: 18px; }
+.vs-root .f7-home-updates h3 .ic { width: 17px; }
+.vs-root .f7-home-update-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--f7-amber-border); }
+.vs-root .f7-home-update-row b { display: block; margin-bottom: 3px; font-size: 16px; }
+.vs-root .f7-home-update-row span { display: block; color: var(--f7-amber-text); font-size: 15px; line-height: 1.6; }
+.vs-root .f7-home-update-row .btn { flex: none; background: var(--panel); color: var(--text); font-size: 15px; }
+.vs-root .f7-home-section-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.vs-root .f7-home-section-head h3 { margin: 0 0 4px; font-size: 21px; }
+.vs-root .f7-home-section-head p, .vs-root .f7-home-section-head > span { margin: 0; color: var(--muted); font-size: 15px; }
+.vs-root .f7-home-stage-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.vs-root .f7-home-stage { display: flex; flex-direction: column; align-items: stretch; min-width: 0; min-height: 206px; padding: 15px; text-align: left; font-family: inherit; color: var(--text); border: 1px solid var(--border); border-radius: 14px; background: var(--panel); cursor: pointer; transition: border-color .15s, transform .15s; }
+.vs-root .f7-home-stage:hover { border-color: var(--accent); transform: translateY(-2px); }
+.vs-root .f7-home-stage:focus-visible { outline: 3px solid var(--accent-soft); outline-offset: 2px; }
+.vs-root .f7-home-stage.is-next { border-color: var(--accent); }
+.vs-root .f7-home-stage.is-stale { border-color: var(--f7-amber-border); background: var(--f7-amber-bg); }
+.vs-root .f7-home-stage-top { display: flex; align-items: center; gap: 7px; margin-bottom: 12px; }
+.vs-root .f7-home-stage-top > .ic { width: 20px; height: 20px; color: var(--muted); }
+.vs-root .f7-home-stage-num { display: inline-flex; align-items: center; justify-content: center; width: 27px; height: 27px; flex: none; border-radius: 50%; background: var(--panel-2); color: var(--muted); font-size: 15px; }
+.vs-root .f7-home-stage-badge { margin-left: auto; color: var(--muted); font-size: 14px; }
+.vs-root .f7-home-stage.is-done .f7-home-stage-badge { color: var(--f7-done-text); }
+.vs-root .f7-home-stage.is-next .f7-home-stage-badge { color: var(--accent-strong); }
+.vs-root .f7-home-stage.is-stale .f7-home-stage-badge { color: var(--f7-amber-text); }
+.vs-root .f7-home-stage strong { margin-bottom: 6px; font-size: 22px; }
+.vs-root .f7-home-stage-task { color: var(--text-2); font-size: 17px; line-height: 1.65; }
+.vs-root .f7-home-stage-go { display: flex; align-items: center; gap: 5px; margin-top: auto; padding-top: 12px; color: var(--accent-strong); font-size: 15px; }
+.vs-root .f7-home-stage-go .ic { width: 16px; }
+@container vs-workbench (max-width: 1100px) { .vs-root .f7-home-stage-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@container vs-workbench (max-width: 820px) {
+  .vs-root .f7-home-hero { grid-template-columns: 1fr; gap: 20px; padding: 22px; }
+  .vs-root .f7-home-progress { width: 100%; }
+  .vs-root .f7-home-stage-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container vs-workbench (max-width: 460px) {
+  .vs-root .f7-home-hero { padding: 18px 15px; }
+  .vs-root .f7-home-hero h2 { font-size: 25px; }
+  .vs-root .f7-home-stage-grid { grid-template-columns: 1fr; }
+  .vs-root .f7-home-stage { min-height: 178px; }
+  .vs-root .f7-home-update-row { align-items: flex-start; flex-direction: column; }
+  .vs-root .f7-home-actions > span { flex: 1 1 100%; }
+  .vs-root .f7-home-stats { gap: 8px; }
+  .vs-root .f7-home-progress { padding: 14px; }
+}
+
+/* ---------- P1: item revision dialog ---------- */
+.vs-root dialog.f7-revise-dialog { width: min(680px, 94vw); max-height: min(880px, 94dvh); }
+.vs-root .f7-revise-form { display: flex; flex-direction: column; min-height: 0; max-height: inherit; }
+.vs-root .f7-revise-dialog .dlg-head { flex: none; }
+.vs-root .f7-revise-dialog .dlg-head h3 { margin-top: 2px; font-size: 20px; }
+.vs-root .f7-revise-kicker { color: var(--accent-strong); font-size: 12px; font-weight: 700; }
+.vs-root .f7-revise-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 16px 20px; }
+.vs-root .f7-revise-desc { margin: 0 0 12px; color: var(--text-2); font-size: 14px; line-height: 1.65; }
+.vs-root .f7-revise-target { padding: 11px 13px; margin-bottom: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); }
+.vs-root .f7-revise-target b { display: block; margin-bottom: 4px; font-size: 15px; }
+.vs-root .f7-revise-target span { color: var(--muted); font-size: 13px; line-height: 1.5; }
+.vs-root .f7-revise-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 0; margin: 0 0 16px; border: 0; }
+.vs-root .f7-revise-modes legend { margin-bottom: 7px; font-size: 14px; font-weight: 600; }
+.vs-root .f7-revise-modes label { display: flex; align-items: flex-start; gap: 9px; min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); cursor: pointer; }
+.vs-root .f7-revise-modes label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.vs-root .f7-revise-modes input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); }
+.vs-root .f7-revise-modes input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.vs-root .f7-revise-modes b { display: block; margin-bottom: 3px; font-size: 14px; }
+.vs-root .f7-revise-modes small { display: block; color: var(--text-2); font-size: 12px; line-height: 1.55; }
+.vs-root .f7-revise-label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 12px 0 6px; font-size: 14px; font-weight: 600; }
+.vs-root .f7-revise-label span { color: var(--muted); font-size: 12px; font-weight: 400; line-height: 1.5; }
+.vs-root .f7-revise-dialog textarea { font-size: 14px; }
+.vs-root #f7-revise-existing { max-height: 180px; }
+.vs-root .f7-revise-error { min-height: 0; margin-top: 5px; color: var(--f7-todo-text); font-size: 13px; line-height: 1.55; }
+.vs-root .f7-revise-error:empty { display: none; }
+.vs-root .f7-revise-lock { margin: 10px 0 0; color: var(--f7-amber-text); font-size: 13px; line-height: 1.6; }
+.vs-root .f7-revise-foot { flex: none; display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--border); background: var(--panel); }
+.vs-root[data-skin="studio"] .f7-revise-foot { background: #181a1f; }
+@media (max-width: 520px) {
+  .vs-root .f7-revise-body { padding: 14px 16px; }
+  .vs-root .f7-revise-modes { grid-template-columns: 1fr; }
+  .vs-root .f7-revise-label { align-items: flex-start; flex-direction: column; gap: 3px; }
+  .vs-root .f7-revise-foot { padding: 12px 16px; }
+  .vs-root .f7-revise-foot .btn { flex: 1 1 0; }
+}
 
 /* ---------- P0 dialogs: version diff + continuous review ---------- */
 .vs-root dialog.f7-diff-dialog { width: min(920px, 94vw); }

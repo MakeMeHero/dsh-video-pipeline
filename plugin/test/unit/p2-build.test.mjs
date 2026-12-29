@@ -43,3 +43,20 @@ test('build script only composes formal sources and committed client bundle matc
   const attrs = fs.readFileSync(path.resolve(pluginDir, '..', '.gitattributes'), 'utf8');
   assert.match(attrs, /plugin\/lib\/client\.js\s+linguist-generated=true/);
 });
+
+test('home projection handles blank and fully finalized projects without inventing progress', () => {
+  const state = fs.readFileSync(path.join(pluginDir, 'src', 'flow7', '01-state.js'), 'utf8');
+  const home = fs.readFileSync(path.join(pluginDir, 'src', 'flow7', '04-home.js'), 'utf8');
+  const body = state.slice(state.indexOf('const FLOW7_ORDER'), state.indexOf('// True when the module already holds non-empty prompt/text content')) + '\n' + home.slice(0, home.indexOf('function renderFlow7Home'));
+  const make = new Function('FLOW7_SHARED_CONFIG', 'initial', body + '; return flow7HomeModel;');
+  const model = make(FLOW7_CONFIG, {});
+  const blank = { scriptText: '', charPrompts: [], storyboard: [], keyframes: [], shotPrompts: [], soundCues: [], shotDone: {}, done: {}, ver: {}, builtVer: {} };
+  assert.equal(model(blank).doneCount, 0);
+  assert.equal(model(blank).nextStage, 'script');
+  assert.equal(model(blank).complete, false);
+  const done = Object.fromEntries(FLOW7_CONFIG.map((s) => [s.key, true]));
+  const finished = Object.assign({}, blank, { done, shotPrompts: [{ label: '1', prompt: '已定稿' }], shotDone: { 1: true } });
+  assert.equal(model(finished).doneCount, 7);
+  assert.equal(model(finished).nextStage, 'final');
+  assert.equal(model(finished).complete, true);
+});

@@ -236,15 +236,18 @@ try {
       await responsePromise;
       await page.waitForTimeout(100);
       assert.equal(await page.evaluate(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.vs-root').getAttribute('data-skin')), 'studio');
+      await page.waitForFunction(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#pipeline-bar [data-view="fs-char"]'));
+      await page.locator('#pipeline-bar [data-view="fs-char"]').click();
 
       const saveDeadline = Date.now() + 5000;
       while (Date.now() < saveDeadline) {
-        if ((await api('GET')).json.state.skin === 'studio') break;
+        if ((await api('GET')).json.state.skin === 'studio' && (await api('GET')).json.state.view === 'fs-char') break;
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       const finalState = (await api('GET')).json.state;
       assert.deepEqual(pageErrors, []);
       assert.equal(finalState.skin, 'studio', JSON.stringify({ pageErrors, finalAt: finalState.skinUpdatedAt }));
+      assert.equal(finalState.view, 'fs-char', 'an older save response must not revert a rapid later view change');
     } finally {
       await context.close();
       await browser.close();

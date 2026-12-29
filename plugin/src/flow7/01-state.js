@@ -106,13 +106,14 @@ Object.keys(flow7ByProject).forEach(function (pid) {
 
 function flow7NormalizeView(view) {
   if (FLOW7_OLD_VIEW_MAP[view]) return FLOW7_OLD_VIEW_MAP[view];
+  if (view === 'fs-home') return view;
   if (FLOW7_ORDER.some(function (k) { return FLOW7_META[k].view === view; })) return view;
-  return 'fs-script';
+  return 'fs-home';
 }
 function flow7StageOfView(view) {
   const v = flow7NormalizeView(view);
   for (let i = 0; i < FLOW7_ORDER.length; i++) if (FLOW7_META[FLOW7_ORDER[i]].view === v) return FLOW7_ORDER[i];
-  return 'script';
+  return '';
 }
 const FLOW7_MIN_DURATION = 5;
 const FLOW7_MAX_DURATION = 60;
@@ -278,9 +279,21 @@ function f7ItemRegenBtn(kind, key, f) {
   if (!m) return '';
   const dis = (flow7StageBusy(f, m.stage) || (!!f.busy && (!f.busyStage || f.busyStage === m.stage))) || !m.basisOk;
   const title = !m.basisOk ? m.basisMsg
-    : (m.doneLocked ? ('当前已定稿；点击弹确认后重新生成并恢复为未定稿（依据：' + m.basisLabel + '）')
-      : ('依据' + m.basisLabel + '重新生成这一条，只替换本条，其他条目不变'));
-  return '<button type="button" class="btn btn-sm f7-item-regen-btn" data-act="f7-regen-item" data-f7-kind="' + esc(kind) + '" data-f7-key="' + esc(m.key) + '" aria-label="' + esc(m.aria) + '" title="' + esc(title) + '"' + (dis ? ' disabled' : '') + '>' + ic('refresh') + ' 重新生成</button>';
+    : ('基于当前内容改写这一条，可补充要求或选择局部润色、扩写、压缩；其他条目不变（依据：' + m.basisLabel + '）');
+  return '<button type="button" class="btn btn-sm f7-item-regen-btn" data-act="f7-regen-item" data-f7-kind="' + esc(kind) + '" data-f7-key="' + esc(m.key) + '" aria-label="按要求改写' + esc(m.title) + '" title="' + esc(title) + '"' + (dis ? ' disabled' : '') + '>' + ic('spark') + ' 按要求改写</button>';
+}
+
+function flow7RevisionExisting(kind, key, f) {
+  if (kind === 'keyframe') {
+    const row = (f.keyframes || []).find(function (x) { return String(x.label) === String(key); }) || {};
+    return '首帧 prompt：\n' + String(row.prompt || '') + '\n\n配套尾帧 lastPrompt（默认保持不变）：\n' + String(row.lastPrompt || '');
+  }
+  if (kind === 'storyboard') {
+    const row = (f.storyboard || []).find(function (x) { return String(x.label) === String(key); }) || {};
+    return '建议秒数 dur：' + String(row.dur || '') + '\n综合脚本 combined：\n' + String(row.combined || '') + '\n\n声音设计 sound：\n' + String(row.sound || '');
+  }
+  const m = flow7SingleTargetMeta(kind, key, f);
+  return m ? String(m.existing || '') : '';
 }
 
 // ---------------- Disk load / save ----------------

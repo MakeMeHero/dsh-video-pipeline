@@ -271,6 +271,8 @@ try {
 
   // item-level history: regenerate ONE shot prompt and check the per-card chip
   await page.locator('.f7-shot-card[data-f7-label="1"] [data-f7-kind="shot"]').click();
+  await page.waitForFunction(`(() => { const d = ${SR}.querySelector('#dlg-f7-revise'); return d && d.open; })()`, null, { timeout: 6000 });
+  await page.evaluate(`(() => { const sr = ${SR}; sr.querySelector('#f7-revise-instruction').value = '保持镜头位置，改写当前提示词'; sr.querySelector('#f7-revise-submit').click(); })()`);
   await page.waitForFunction(`(() => {
     const sr = ${SR};
     const ta = sr.querySelector('.f7-shot-card[data-f7-label="1"] textarea');

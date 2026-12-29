@@ -18,6 +18,7 @@ const FLOW7_UI_PARTS = [
   "src/flow7/01-state.js",
   "src/flow7/02-persistence.js",
   "src/flow7/03-media-view-helpers.js",
+  "src/flow7/04-home.js",
   "src/flow7/04-render-modules.js",
   "src/flow7/05-actions.js",
   "src/flow7/06-media-uploads.js",

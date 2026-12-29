@@ -6,6 +6,7 @@
 
   // ---------- SVG 图标（统一 24x24 描边风格） ----------
   const ICONS = {
+    home: '<path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10M9 20v-6h6v6"/>',
     board: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
     script: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
     users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
@@ -177,7 +178,7 @@
   const BASE_FLOW = { script: 'confirmed', charPrompts: 'todo', storyboard: 'confirmed', shotPrompts: 'draft' };
   const state = {
     projectId: '',
-    view: 'fs-script',
+    view: 'fs-home',
     selectedShotIdx: 3,
     boardFilter: 'all',
     studioTab: 'video',
@@ -311,6 +312,7 @@
 
   // ---------- 顶部骨架 & 流水线 & 子导航 ----------
   const VIEWS = [
+    { id: 'fs-home', name: '继续创作', desc: '查看项目进度、待处理事项与上游更新，直接继续下一步', icon: 'home' },
     { id: 'fs-script', name: '剧本', desc: '输入描述生成剧本，定稿后自动生成角色提示词', icon: 'script' },
     { id: 'fs-char', name: '角色', desc: '角色生图提示词与角色图，定稿后自动生成脚本', icon: 'users' },
     { id: 'fs-storyboard', name: '脚本', desc: '景别运镜 / 画面动作 / 转场综合脚本，定稿后自动生成关键帧提示词', icon: 'board' },
@@ -1575,6 +1577,7 @@
       state.mapSlots = [];
       initMapSlots(t.value);
       state.scriptColsOverride = null;
+      state.view = 'fs-home';
       renderAll({ resetScroll: true });
       toast((curP().external ? '已切换到本地项目《' + curP().name + '》（素材来自 ' + curP().dir + '，只读）' : '已切换到《' + curP().name + '》——内置自真实项目目录的只读快照'), 'folder');
       return;
@@ -2486,7 +2489,8 @@
     state.showMetaphorDemo = false;
     state.mapSlots = [];
     state.scriptColsOverride = null;
-    if (opts.view) state.view = flow7NormalizeView(opts.view);
+    // Opening / switching a project always lands on its resumable home, except a deliberate in-place refresh.
+    state.view = flow7NormalizeView(opts.view || (opts.refresh ? state.view : 'fs-home'));
     initMapSlots(proj.id);
     renderAll({ resetScroll: true });
     if (bridge && typeof bridge.onChange === 'function') bridge.onChange();

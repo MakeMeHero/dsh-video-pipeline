@@ -12,6 +12,7 @@ import {
   extractJsonObject,
   normalizeStageResult,
   normalizeSingleStageResult,
+  runFlow7Generate,
   cleanGlobalStyleAspect,
   normalizeFlow7ProjectName,
   resolveFlow7Root,
@@ -121,4 +122,26 @@ test('media manifest cleaning migrates valid entries and drops unsafe relations 
   assert.deepEqual(cleaned.selected, { '05.分镜/镜头3.mp4': 'ok' });
   assert.deepEqual(Object.keys(cleaned.inboxTargets), ['素材.mp4']);
   assert.equal(baseStemForTarget({ targetType: 'keyframe', targetKey: '3', slot: 'last' }), '镜头3-尾帧');
+});
+
+test('single-item revision validates modes and forwards the original text plus instructions', async () => {
+  const calls = [];
+  const llm = { async *stream(opts) {
+    calls.push(opts);
+    yield { type: 'text-delta', text: JSON.stringify({ item: { label: '1', prompt: '改写后的分镜提示词' } }) };
+    yield { type: 'finish', reason: { kind: 'stop' } };
+  } };
+  const base = { stage: 'shot', selection: { provider: 'mock', model: 'mock' }, llm,
+    data: { projectName: '测试', scriptText: '剧本', target: { kind: 'shot', label: '1' }, shots: [{ label: '1', combined: '原始脚本' }], keyframes: [], shotRefs: [] } };
+  const out = await runFlow7Generate(Object.assign({}, base, { data: Object.assign({}, base.data, { revision: { mode: 'shorten', instruction: '保留台词', existing: '原始分镜提示词，她说：“我接住了。”' } }) }));
+  assert.equal(out.result.item.prompt, '改写后的分镜提示词');
+  const prompt = calls[0].messages[0].content[0].text;
+  assert.match(prompt, /方式：压缩精简/);
+  assert.match(prompt, /保留台词/);
+  assert.match(prompt, /原始分镜提示词/);
+  await assert.rejects(() => runFlow7Generate(Object.assign({}, base, { data: Object.assign({}, base.data, { revision: { mode: 'unknown', instruction: '', existing: '原文' } }) })), /不支持的改写方式/);
+  await assert.rejects(() => runFlow7Generate(Object.assign({}, base, { data: Object.assign({}, base.data, { revision: { mode: 'custom', instruction: '', existing: '原文' } }) })), /请填写本次改写要求/);
+  await assert.rejects(() => runFlow7Generate(Object.assign({}, base, { data: Object.assign({}, base.data, { revision: { mode: 'custom', instruction: 'x'.repeat(501), existing: '原文' } }) })), /不超过 500 字/);
+  await assert.rejects(() => runFlow7Generate(Object.assign({}, base, { data: Object.assign({}, base.data, { revision: { mode: 'custom', instruction: 123, existing: '原文' } }) })), /须为不超过 500 字的文本/);
+  assert.equal(calls.length, 1);
 });

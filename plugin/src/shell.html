@@ -168,6 +168,29 @@
   </form>
 </dialog>
 
+<dialog id="dlg-f7-revise" class="vf-dialog f7-revise-dialog" aria-labelledby="f7-revise-heading" aria-describedby="f7-revise-desc">
+  <form method="dialog" id="f7-revise-form" class="f7-revise-form">
+    <div class="dlg-head"><div><span class="f7-revise-kicker">单条编辑</span><h3 id="f7-revise-heading">按要求改写</h3></div><button type="submit" value="cancel" class="btn btn-ghost btn-sm" aria-label="取消改写">取消 Esc</button></div>
+    <div class="f7-revise-body">
+      <p id="f7-revise-desc" class="f7-revise-desc">基于当前内容修改，其他条目不变；旧版自动存入历史。</p>
+      <div class="f7-revise-target"><b id="f7-revise-title"></b><span id="f7-revise-basis"></span></div>
+      <fieldset class="f7-revise-modes"><legend>选择改写方式</legend>
+        <label><input type="radio" name="f7-revise-mode" value="custom" checked><span><b>按要求改写</b><small>例如：缩短到 4 秒、减少运镜、保留台词只改动作</small></span></label>
+        <label><input type="radio" name="f7-revise-mode" value="polish"><span><b>局部润色</b><small>表达更清楚可执行，信息与篇幅大致不变</small></span></label>
+        <label><input type="radio" name="f7-revise-mode" value="expand"><span><b>适度扩写</b><small>补充动作、构图或声音等执行细节</small></span></label>
+        <label><input type="radio" name="f7-revise-mode" value="shorten"><span><b>压缩精简</b><small>保留核心动作、必要对白和关键信息</small></span></label>
+      </fieldset>
+      <label class="f7-revise-label" for="f7-revise-instruction">补充要求 <span>「按要求改写」必填，其他方式可选 · 最多 500 字</span></label>
+      <textarea id="f7-revise-instruction" class="f7-textarea" rows="3" maxlength="500" placeholder="例如：保留现有台词，只改动作；减少运镜，镜头保持固定。"></textarea>
+      <div id="f7-revise-error" class="f7-revise-error" role="alert"></div>
+      <label class="f7-revise-label" for="f7-revise-existing">当前内容 <span>只读参考，实际改写以此刻最新内容为准</span></label>
+      <textarea id="f7-revise-existing" class="f7-textarea" rows="5" readonly tabindex="0"></textarea>
+      <p id="f7-revise-lock" class="f7-revise-lock"></p>
+    </div>
+    <div class="f7-revise-foot"><button type="submit" value="cancel" class="btn">取消</button><button type="submit" value="confirm" class="btn btn-primary" id="f7-revise-submit">开始改写</button></div>
+  </form>
+</dialog>
+
 <dialog id="dlg-host" aria-labelledby="dlg-host-title">
   <div class="dlg-head">
     <h3 id="dlg-host-title">它在 DSH 里挂在哪？和已有工具怎么分工？</h3>

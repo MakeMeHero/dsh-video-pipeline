@@ -536,6 +536,13 @@ root.addEventListener('click', function (e) {
     flow7CopyText(flow7CopyPayload(f, btn.getAttribute('data-f7-copy')));
     return;
   }
+  if (act === 'f7-home-next') {
+    e.preventDefault();
+    const home = flow7HomeModel(f);
+    const meta = FLOW7_META[home.nextStage];
+    if (meta) { state.view = meta.view; state.focusAfterRender = null; renderAll({ resetScroll: true }); }
+    return;
+  }
   if (act === 'f7-generate') { e.preventDefault(); flow7RunGenerate('script'); return; }
   if (act === 'f7-confirm') { e.preventDefault(); flow7Confirm(btn.getAttribute('data-f7-stage')); return; }
   if (act === 'f7-unlock') { e.preventDefault(); flow7Unlock(btn.getAttribute('data-f7-stage')); return; }

@@ -27,8 +27,9 @@ The workbench UI is currently in Chinese. UI labels below are quoted in Chinese 
 ## Key features
 
 - **The project folder is the workspace**: The seven-step bar at the top is both navigation and status. Each module maps to a fixed folder and file in the project, so you can open an existing project or create a blank one and start immediately.
+- **Resume with a clear next step**: Projects open on **继续创作** (Continue Creating), a home view showing finalized stages, pending work, and upstream updates. **继续下一步** takes you to the appropriate module without generating or overwriting anything.
 - **AI drafts, human approves**: Use the model configured in DSH to generate or revise text for the Script, Characters, Storyboard Script, Keyframes, Shots, and Sound stages, or write it yourself. Finalizing locks the content and records an explicit state. Upstream edits never silently rewrite downstream work: the downstream stage is marked in amber and you decide whether to regenerate it from the latest upstream content.
-- **Prompts ready for production**: Regenerate a whole batch or a single item, then copy it with one click. Video prompts automatically choose the right style for each shot's actual first frame, last frame, and reference images: first-and-last-frame, first-frame image-to-video, multi-reference, or text-to-video. The Sound module produces BGM and sound-effect prompts you can paste into AI music and sound tools.
+- **Prompts ready for production**: Generate a whole batch or use **按要求改写** on a single item with instructions such as “shorten to 4 seconds”, “use less camera movement”, or “keep the dialogue and change only the action”. Polish, expand, and shorten modes are also available, and the previous version remains restorable. Video prompts automatically choose the right style for each shot's actual first frame, last frame, and reference images: first-and-last-frame, first-frame image-to-video, multi-reference, or text-to-video. The Sound module produces BGM and sound-effect prompts you can paste into AI music and sound tools.
 - **Organized media without renaming files by hand**: Drag images, videos, and audio onto cards, paste them, or file them through the Inbox. Identical content is deduplicated; different content with a duplicate name is kept as a new version instead of overwriting an existing asset.
 - **Local previews and three skins**: Character and keyframe images open in a zoomable lightbox. Videos prefer the original file with its audio track and support seeking. The workbench offers three distinct layouts: Luminous Light, Handmade Journal, and Dark Studio.
 
@@ -42,7 +43,7 @@ This is a pure front-end UI prototype using built-in sample data from real short
 
 ### Install the DSH plugin
 
-Prerequisites: a compatible DSH installation (the `engines.dsh` field in [plugin/package.json](plugin/package.json) declares `^0.3.0-rc.2`), and, for AI text generation, a usable model configured in DSH.
+Prerequisites: a compatible DSH installation (the `engines.dsh` field in [plugin/package.json](plugin/package.json) declares `>=0.3.0-rc.2 <0.5.0-0`, covering DSH `0.3.0-rc.2+` on the 0.3.x and 0.4.x lines, including prereleases), and, for AI text generation, a usable model configured in DSH.
 
 1. In DSH's plugin manager, install a local bundle and point the target at this repository's [plugin](plugin) directory.
 2. Refresh or reopen DSH as prompted. A **造梦工厂** (Dream Foundry) entry appears in the sidebar.
@@ -105,7 +106,7 @@ Switch skins in **DSH plugin management → 造梦工厂 → Settings**. The cho
 │   │   ├── media-import.js       Media import, dedupe, versions, and bindings
 │   │   ├── prompt-packs.js       Loads and assembles stage-specific prompt rules
 │   │   └── client.js             Built front-end bundle (generated, do not edit by hand)
-│   ├── src/                      Formal front-end source (runtime-core, flow7/01–08 slices), templates, styles
+│   ├── src/                      Formal front-end source (runtime-core, flow7 slices), templates, styles
 │   ├── prompt-packs/             Six generation rule packs with sources and licenses
 │   ├── assets/                   Bundled sample media and Handmade Journal font
 │   ├── test/                     Playwright end-to-end tests and style regression audit
@@ -145,7 +146,8 @@ Run commands from `plugin`:
 - `npm run check:build` verifies committed `lib/client.js` matches a fresh composition of the current sources.
 - `npm run check:syntax` checks every JS/MJS file under `lib`, `scripts`, `src`, and `test`.
 - `npm run test:unit` runs fast Node built-in unit tests for Markdown, model normalization, path/target validation, naming, manifest migration, and build/config contracts.
-- `npm run test:e2e` runs the UI, duration, empty/migration, state-recovery, and concurrent-merge suites.
+- `npm run test:e2e` runs the main UI, P0/P1 experience, duration, empty/migration, state-recovery, and concurrent-merge suites.
+- `npm run test:p0` covers background generation, history, and review; `npm run test:p1` covers the resume home and instruction-based item revisions.
 - `npm run test:style` runs the responsive layout audit.
 - `npm test` runs unit, browser, and style suites; `npm run verify` also rebuilds, checks bundle consistency, and checks syntax first.
 

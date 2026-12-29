@@ -390,6 +390,7 @@ function renderFlow7View(view) {
   const v = flow7NormalizeView(view);
   const f = flow7State();
   if (!f) return '<div class="f7-page"><div class="panel">没有可用的项目数据</div></div>';
+  if (v === 'fs-home') return renderFlow7Home(f);
   const stage = flow7StageOfView(v);
   if (stage === 'script') return renderFsScript(f);
   if (stage === 'char') return renderFsChar(f);
@@ -398,7 +399,7 @@ function renderFlow7View(view) {
   if (stage === 'shot') return renderFsShot(f);
   if (stage === 'sound') return renderFsSound(f);
   if (stage === 'final') return renderFsFinal(f);
-  return renderFsScript(f);
+  return renderFlow7Home(f);
 }
 
 // ---------------- Chrome decoration (pipeline 7 steps + nav status) ----------------
@@ -411,12 +412,12 @@ function renderFlow7Chrome() {
   const jobBarHost = byId('f7-jobbar-host');
   if (jobBarHost) jobBarHost.innerHTML = flow7JobBarHtml(f);
   flow7EnsureLoaded();
+  const doneCount = FLOW7_ORDER.filter(function (stg) { return flow7IsDone(stg, f); }).length;
   const pills = byId('project-pills');
   if (pills) {
-    const doneCount = FLOW7_ORDER.filter(function (stg) { return flow7IsDone(stg, f); }).length;
     pills.innerHTML =
-      '<span class="tag tag-blue" title="7 个模块的定稿进度（成品为确认成片定稿）">' + ic('checkCircle') + '已定稿 ' + doneCount + '/7 模块</span>' +
       // 三个顶部动作共用同一套实体按钮外观（素材收件箱 / 刷新项目素材 / 重置进度），
+      // 定稿进度只在流线与继续创作首页展示，项目栏不再重复显示。
       // f7-inbox-top-btn 仍是收件箱的状态钩子（aria-expanded 与测试选择器）。
       '<button type="button" class="btn btn-sm f7-top-reset f7-inbox-top-btn" data-act="f7-inbox-open" aria-expanded="' + (flow7Inbox.open ? 'true' : 'false') + '" aria-controls="f7-inbox-layer" title="批量拖入图片或视频，自动预匹配后确认归档">' + (flow7Inbox.items.length ? '素材收件箱 (' + flow7Inbox.items.length + ')' : '素材收件箱') + '</button>' +
       '<button type="button" class="btn btn-sm f7-top-reset f7-refresh-top-btn" data-act="f7-refresh-disk"' + (f.busy ? ' disabled' : '') + ' title="重新扫描当前项目文件夹，读取新落盘的素材（只读）">' + ic('refresh') + '刷新项目素材</button>' +
@@ -424,7 +425,9 @@ function renderFlow7Chrome() {
   }
   const bar = byId('pipeline-bar');
   if (bar) {
-    bar.innerHTML = FLOW7_ORDER.map(function (stage, i) {
+    const homeActive = state.view === 'fs-home';
+    bar.innerHTML = '<button type="button" class="pipe-step f7-step f7-home-step' + (homeActive ? ' current' : '') + '" data-act="nav-view" data-view="fs-home" title="继续创作 · 查看项目进度与下一步"><span class="pipe-num f7-pipe-ic" aria-hidden="true">' + ic('home') + '</span><span class="pipe-text"><span class="pipe-name">继续创作</span><span class="pipe-sub">' + doneCount + '/7 已定稿</span></span></button><span class="pipe-arrow">' + ic('arrowR') + '</span>';
+    bar.innerHTML += FLOW7_ORDER.map(function (stage, i) {
       const meta = FLOW7_META[stage];
       const done = flow7IsDone(stage, f);
       const stale = flow7StaleOf(stage, f);
@@ -451,6 +454,17 @@ function buildFlow7HandmadeNotes() {
   const p = curP(); const f = flow7State();
   if (!p || !f) return '';
   const doneCount = FLOW7_ORDER.filter(function (s) { return flow7IsDone(s, f); }).length;
+  if (state.view === 'fs-home') {
+    const home = flow7HomeModel(f);
+    const homeMeta = FLOW7_META[home.nextStage];
+    const homeRows = FLOW7_ORDER.map(function (s) {
+      const m = FLOW7_META[s];
+      return '<li><span>' + (flow7IsDone(s, f) ? '✓ ' : '○ ') + m.name + (flow7StaleOf(s, f) ? ' · 上游已更新' : '') + '</span><b>' + (flow7IsDone(s, f) ? '已定稿' : '待处理') + '</b></li>';
+    }).join('');
+    return '<div class="hw-note"><span class="hw-tape"></span><div class="hw-note-k">继续创作</div><div class="hw-theme">《' + esc(p.name) + '》</div><div class="hw-kw">定稿进度：' + doneCount + '/7 模块</div><div class="hw-dir">' + esc(p.dir) + '</div><button type="button" class="hw-mood-btn" data-act="f7-home-next">继续下一步</button></div>' +
+      '<div class="hw-note"><span class="hw-tape"></span><div class="hw-note-k">七模块进度</div><ul class="hw-check-list">' + homeRows + '</ul></div>' +
+      '<div class="hw-note hw-note-art"><span class="hw-tape"></span><div class="hw-note-k">下一步</div><p>' + esc(home.complete ? '七步都已完成，随时回到成品验收。' : homeMeta.name + '：' + home.nextReason) + '</p></div>';
+  }
   const st = flow7StageOfView(state.view);
   const meta = FLOW7_META[st];
   const rows = FLOW7_ORDER.map(function (s) {

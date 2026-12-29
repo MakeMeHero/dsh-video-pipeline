@@ -3,7 +3,7 @@
  * Layout-only regression audit for the workbench.
  *
  * Boots the real built client in the same fake-DSH harness as run-ui-test.mjs, seeds
- * representative long Chinese copy, then scans the seven pipeline modules in all
+ * representative long Chinese copy, then scans the home and seven pipeline modules in all
  * three skins across desktop and narrow workbench widths.
  *
  * It audits both a full-viewport workbench and a workbench pane embedded in a wider
@@ -148,9 +148,9 @@ await page.waitForTimeout(350);
 const viewportWidths = [1440, 1280, 1100, 1081, 1000, 938, 860, 800, 761, 740, 680, 641, 600, 520, 440, 380, 360, 320, 280];
 const paneWidths = [1280, 1100, 1081, 938, 800, 680, 641, 520, 380, 320, 280];
 const skins = ['paper', 'handmade', 'studio'];
-const views = ['fs-script', 'fs-char', 'fs-storyboard', 'fs-keyframe', 'fs-shot', 'fs-sound', 'fs-final'];
+const views = ['fs-home', 'fs-script', 'fs-char', 'fs-storyboard', 'fs-keyframe', 'fs-shot', 'fs-sound', 'fs-final'];
 const screenshotAllViewsAt = new Set([938, 520]);
-const screenshotViews = new Set(['fs-storyboard', 'fs-sound']);
+const screenshotViews = new Set(['fs-home', 'fs-storyboard', 'fs-sound']);
 const findings = [];
 const stats = { checks: 0, rows: 0, screenshots: 0 };
 
@@ -343,6 +343,10 @@ for (const skin of skins) {
           findings.push({ tag, kind: 'textarea-not-filled-row', detail: row });
         }
       }
+      if (mode === 'pane' && width === 280 && view === 'fs-home') {
+        await page.screenshot({ path: path.join(shotDir, 'style-audit-' + skin + '-pane-' + width + '-home.png') });
+        stats.screenshots++;
+      }
       if (mode === 'viewport' && ((width === 1440 && screenshotViews.has(view)) || screenshotAllViewsAt.has(width))) {
         const file = path.join(shotDir, 'style-audit-' + skin + '-' + width + '-' + view.replace('fs-', '') + '.png');
         await page.screenshot({ path: file });
@@ -366,7 +370,7 @@ for (const skin of skins) {
     await page.evaluate(() => { const r = document.getElementById('root'); r.style.width = ''; r.style.flex = ''; });
     await page.setViewportSize({ width: size.w, height: size.h });
     await page.waitForTimeout(70);
-    for (const id of ['dlg-flow7-reset', 'dlg-dream']) {
+    for (const id of ['dlg-flow7-reset', 'dlg-dream', 'dlg-f7-revise']) {
       const res = await page.evaluate((dialogId) => {
         const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
         const dlg = sr.querySelector('#' + dialogId);
@@ -375,10 +379,16 @@ for (const skin of skins) {
           sr.querySelector('#dream-root-preview').textContent = 'D:\\DemoProjects\\一个很长很长的外层工作区目录名称\\长项目文件夹名称验证';
           sr.querySelector('#dream-name-input').value = '';
         }
+        if (dialogId === 'dlg-f7-revise') {
+          sr.querySelector('#f7-revise-title').textContent = '镜头 1 分镜提示词';
+          sr.querySelector('#f7-revise-basis').textContent = '上游依据：当前脚本与关键帧提示词';
+          sr.querySelector('#f7-revise-existing').value = '中景固定镜头，角色A在夏夜院中缓缓抬起手，玻璃罐里的萤火虫映照侧脸；保留现有台词，只改动作与运镜。'.repeat(8);
+          sr.querySelector('#f7-revise-lock').textContent = '只替换这一条；改写前版本自动存入历史，可对比或恢复。';
+        }
         dlg.showModal();
         const dr = dlg.getBoundingClientRect();
-        const footer = dlg.querySelector(dialogId === 'dlg-dream' ? '.vd-dream-foot' : '.f7-reset-foot');
-        const body = dlg.querySelector(dialogId === 'dlg-dream' ? '.vd-dream-body' : '.f7-reset-body');
+        const footer = dlg.querySelector(dialogId === 'dlg-dream' ? '.vd-dream-foot' : (dialogId === 'dlg-f7-revise' ? '.f7-revise-foot' : '.f7-reset-foot'));
+        const body = dlg.querySelector(dialogId === 'dlg-dream' ? '.vd-dream-body' : (dialogId === 'dlg-f7-revise' ? '.f7-revise-body' : '.f7-reset-body'));
         const bodyCs = getComputedStyle(body);
         const buttons = Array.from(footer.querySelectorAll('button')).filter((b) => {
           const r = b.getBoundingClientRect();

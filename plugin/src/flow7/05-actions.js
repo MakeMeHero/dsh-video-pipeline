@@ -116,7 +116,7 @@ function flow7ApplyItemResult(kind, key, r, f) {
     f.done.storyboard = false; f.ver.storyboard++;
   } else if (kind === 'keyframe') {
     const kf = (f.keyframes || []).find(function (x) { return String(x.label) === String(key); });
-    if (kf) { kf.prompt = r.item.prompt; kf.lastPrompt = String(r.item.lastPrompt || ''); kf.edited = false; }
+    if (kf) { kf.prompt = r.item.prompt; kf.lastPrompt = String(r.item.lastPrompt || '') || String(kf.lastPrompt || ''); kf.edited = false; }
     f.done.keyframe = false; f.ver.keyframe++;
   } else if (kind === 'keyframeLast') {
     const kf = (f.keyframes || []).find(function (x) { return String(x.label) === String(key); });
@@ -136,30 +136,76 @@ function flow7ApplyItemResult(kind, key, r, f) {
   }
 }
 
-function flow7RegenerateItem(kind, key) {
+function flow7AskRevision(meta) {
+  const dlg = byId('dlg-f7-revise');
+  if (!dlg || typeof dlg.showModal !== 'function') {
+    const instruction = window.prompt('补充改写要求（留空则按当前上游重新生成）', '');
+    return instruction == null ? Promise.resolve(null) : Promise.resolve({ mode: instruction.trim() ? 'custom' : 'regenerate', instruction: instruction.trim() });
+  }
+  byId('f7-revise-title').textContent = meta.title;
+  byId('f7-revise-basis').textContent = '上游依据：' + meta.basisLabel;
+  byId('f7-revise-existing').value = String(meta.existing || '');
+  const instruction = byId('f7-revise-instruction');
+  instruction.value = ''; instruction.removeAttribute('aria-invalid');
+  byId('f7-revise-error').textContent = '';
+  byId('f7-revise-lock').textContent = meta.doneLocked
+    ? (meta.lockScope === 'shot' ? '本条已定稿：改写后仅本镜恢复为未定稿，其他镜头不变。' : '本条所属模块已定稿：改写后该模块恢复为未定稿，其他条目不变。')
+    : '只替换这一条；改写前版本自动存入历史，可对比或恢复。';
+  const custom = dlg.querySelector('input[name="f7-revise-mode"][value="custom"]');
+  if (custom) custom.checked = true;
+  return new Promise(function (resolve) {
+    let submitted = false;
+    const form = byId('f7-revise-form');
+    const finish = function () {
+      dlg.removeEventListener('close', onClose);
+      form.removeEventListener('submit', onSubmit);
+      const selected = dlg.querySelector('input[name="f7-revise-mode"]:checked');
+      const value = instruction.value.trim();
+      resolve(submitted ? { mode: selected ? selected.value : 'custom', instruction: value } : null);
+    };
+    const onSubmit = function (e) {
+      if (e.submitter && e.submitter.value === 'confirm') {
+        const selected = dlg.querySelector('input[name="f7-revise-mode"]:checked');
+        if (selected && selected.value === 'custom' && !instruction.value.trim()) {
+          e.preventDefault();
+          instruction.setAttribute('aria-invalid', 'true');
+          byId('f7-revise-error').textContent = '请填写具体修改要求，或选择局部润色、扩写、压缩。';
+          instruction.focus();
+          return;
+        }
+        submitted = true;
+      }
+    };
+    const onClose = function () { finish(); };
+    dlg.addEventListener('close', onClose);
+    form.addEventListener('submit', onSubmit);
+    if (dlg.open) { finish(); return; }
+    try { dlg.showModal(); instruction.focus(); }
+    catch (e) { finish(); }
+  });
+}
+
+function flow7RegenerateItem(kind, key, revision) {
   const f = flow7State(); const p = curP();
   if (!f || !p) return;
   if (flow7JobActive(f) || f.busy) { toast('已有生成任务进行中（同一时间只跑一个模型请求），请先等待完成或点「取消生成」', 'info'); return; }
   const m = flow7SingleTargetMeta(kind, key, f);
   if (!m) { toast('未找到要重新生成的条目，请刷新页面后重试', 'warn'); return; }
   if (!m.basisOk) { toast(m.basisMsg, 'info'); return; }
-  let msg;
-  if (m.doneLocked) {
-    msg = '「' + m.title + '」当前已定稿。确认重新生成后，会依据' + m.basisLabel + '替换这一条内容，并' +
-      (m.lockScope === 'shot' ? '仅将本镜恢复为未定稿（其他镜头的定稿状态不变）' : '将「' + FLOW7_META[m.stage].name + '」模块恢复为未定稿（其他条目内容不变）') +
-      '，是否继续？';
-  } else if (String(m.existing || '').trim()) {
-    msg = '依据' + m.basisLabel + '重新生成「' + m.title + '」吗？只替换这一条，其他条目内容与定稿状态不变。';
-  } else {
-    msg = '依据' + m.basisLabel + '生成「' + m.title + '」吗？只填入这一条，其他条目不变。';
+  if (revision === undefined) {
+    m.existing = flow7RevisionExisting(kind, key, f);
+    flow7AskRevision(m).then(function (choice) {
+      if (choice) flow7RegenerateItem(kind, key, choice.mode === 'regenerate' ? null : choice);
+    });
+    return;
   }
-  if (!window.confirm(msg)) return;
   f.busy = ''; f.busyStage = '';
-  f.busyText = '正在依据当前上游重新生成「' + m.title + '」…（只替换这一条，其他条目不动）';
+  f.busyText = '正在按要求改写「' + m.title + '」…（只替换这一条，其他条目不动）';
   f.error = ''; f.errorStage = '';
   renderAll();
   const data = flow7GenerateData(m.stage, f, p);
   data.target = m.target;
+  if (revision) data.revision = { mode: revision.mode, instruction: String(revision.instruction || '').trim(), existing: flow7RevisionExisting(kind, key, f) };
   const histStage = kind === 'charGlobal' ? 'storyboard' : m.stage;
   // charGlobal → storyboard|global; soundBgm → sound|bgm (its meta key is '', which would
   // otherwise collide with the whole-module history slot and never resolve on restore).
@@ -181,7 +227,7 @@ function flow7RegenerateItem(kind, key) {
         return;
       }
       if (prevItemText.trim()) {
-        flow7PushHistory(f, { stage: histStage, itemKey: histKey, label: m.title, source: 'generate', itemText: prevItemText, itemLast: prevItemLast });
+        flow7PushHistory(f, { stage: histStage, itemKey: histKey, label: m.title, source: 'revision', itemText: prevItemText, itemLast: prevItemLast });
       }
       flow7ApplyItemResult(kind, m.key, res.result, f);
       flow7WriteToDisk(m.stage, true).then(function (wr) {
@@ -191,7 +237,7 @@ function flow7RegenerateItem(kind, key) {
           toast('新内容已生成，但写入项目文件夹失败', 'warn');
         } else {
           f.error = ''; f.errorStage = '';
-          toast('已重新生成「' + m.title + '」，其他条目未改动' + (prevItemText.trim() ? '；旧版已存入历史，可对比或恢复' : ''), 'spark');
+          toast('已改写「' + m.title + '」，其他条目未改动' + (prevItemText.trim() ? '；旧版已存入历史，可对比或恢复' : ''), 'spark');
         }
       });
     },

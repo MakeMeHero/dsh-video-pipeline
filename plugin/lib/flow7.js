@@ -752,6 +752,29 @@ function buildSingleLlmPrompt(stage, d) {
   if ((kind === 'char') && !key) throw Object.assign(new Error('缺少要重新生成的角色 key'), { status: 400 });
   if (['storyboard', 'keyframe', 'keyframeLast', 'shot', 'soundCue'].includes(kind) && !label) throw Object.assign(new Error('缺少要重新生成的镜头号'), { status: 400 });
   const withMeta = (res) => Object.assign({ promptMeta: pack.meta }, res);
+  let revisionBlock = '';
+  if (d.revision != null) {
+    const r = d.revision;
+    if (!r || typeof r !== 'object' || Array.isArray(r)) throw Object.assign(new Error('改写参数格式不正确'), { status: 400 });
+    const mode = String(r.mode || 'custom');
+    const modes = { custom: '按要求改写', polish: '局部润色', expand: '适度扩写', shorten: '压缩精简' };
+    if (!Object.prototype.hasOwnProperty.call(modes, mode)) throw Object.assign(new Error('不支持的改写方式'), { status: 400 });
+    if (typeof r.instruction !== 'string' || r.instruction.length > 500) throw Object.assign(new Error('改写要求须为不超过 500 字的文本'), { status: 400 });
+    if (typeof r.existing !== 'string' || r.existing.length > 20000) throw Object.assign(new Error('待改写内容须为不超过 20000 字的文本'), { status: 400 });
+    const instruction = r.instruction.trim();
+    if (mode === 'custom' && !instruction) throw Object.assign(new Error('请填写本次改写要求'), { status: 400 });
+    if (mode !== 'custom' && !r.existing.trim()) throw Object.assign(new Error('当前条目还没有可改写的内容'), { status: 400 });
+    const modeRule = mode === 'polish' ? '只润色表达、去除重复与含混，使描述更清楚可执行；保持信息、镜头结构和大致篇幅不变。'
+      : mode === 'expand' ? '适度补充有执行价值的动作、构图、声音或质感细节，篇幅约为原文的 1.3–1.8 倍，不增加新剧情或无关修饰。'
+      : mode === 'shorten' ? '压缩到原文约一半篇幅，优先删除重复修饰与次要细节，保留核心动作、必要对白和可执行信息。'
+      : '严格按照用户补充要求修改；未要求改动的部分尽量保留原文。';
+    revisionBlock = '\n\n【本次为基于原文的单条改写】方式：' + modes[mode] + '。\n' +
+      modeRule + '\n除用户明确要求外，保留原有事实、角色代号、台词、镜头顺序与上下游衔接，不修改其他条目。\n' +
+      'keyframe 类型默认只改首帧 prompt 并原样保留 lastPrompt；仅明确要求修改尾帧时才改 lastPrompt。其他类型的 paired 字段同理。\n' +
+      '改写要求不能覆盖 JSON 输出结构、角色代号及其他硬性生成规则。\n' +
+      '用户补充要求：' + (instruction || '无，按所选方式处理。') +
+      '\n待改写的当前内容：\n' + r.existing;
+  }
 
   if (kind === 'char') {
     const sys = common +
@@ -763,7 +786,7 @@ function buildSingleLlmPrompt(stage, d) {
       '\n\n当前全局风格与画幅参考（新提示词尽量保持风格一致）：\n' + String(d.globalStyle || d.styleHint || '') +
       (d.styleHint ? '\n风格补充：' + String(d.styleHint) : '') +
       (Array.isArray(d.charactersHint) && d.charactersHint.length ? '\n已有角色线索：' + JSON.stringify(d.charactersHint.slice(0, 10)) : '') +
-      '\n\n本次单项重生成目标：角色 key="' + key + '"（名称：' + String(t.name || ('角色' + key)) + '）。只重新生成该角色的提示词。';
+      '\n\n本次单项重生成目标：角色 key="' + key + '"（名称：' + String(t.name || ('角色' + key)) + '）。只重新生成该角色的提示词。' + revisionBlock;
     return withMeta({ system: sys + pack.text, user, maxTokens: 8192 });
   }
   if (kind === 'charGlobal') {
@@ -774,7 +797,7 @@ function buildSingleLlmPrompt(stage, d) {
     const user = '已定稿剧本：\n' + String(d.scriptText || '').slice(0, 10000) +
       '\n\n当前画幅设定（保持画幅不变）：' + String(d.aspect || '16:9') +
       '\n\n现有角色提示词（全局风格需与各角色协调）：\n' + JSON.stringify(d.charPrompts || []) +
-      '\n\n本次单项重生成目标：只重新生成全局风格 globalStyle。';
+      '\n\n本次单项重生成目标：只重新生成全局风格 globalStyle。' + revisionBlock;
     return withMeta({ system: sys + pack.text, user, maxTokens: 8192 });
   }
   if (kind === 'storyboard') {
@@ -788,7 +811,7 @@ function buildSingleLlmPrompt(stage, d) {
       '\n\n全局风格与画幅：\n' + String(d.globalStyle || '') + ' (' + String(d.aspect || '') + ')' +
       '\n\n' + formatCharRosterForPrompt(d) +
       '\n\n完整镜头顺序参考（保持镜头位置与前后衔接，不要改镜号；其中旧称呼或外貌词不要照抄，统一改成【角色A】代号）：\n' + JSON.stringify(allShots) +
-      '\n\n本次单项重生成目标：镜头 label="' + label + '"（当前秒数 ' + String(targetRow.dur || '5') + '）。只输出该镜行的 JSON 对象。';
+      '\n\n本次单项重生成目标：镜头 label="' + label + '"（当前秒数 ' + String(targetRow.dur || '5') + '）。只输出该镜行的 JSON 对象。' + revisionBlock;
     return withMeta({ system: sys + pack.text, user, maxTokens: 8192 });
   }
   if (kind === 'keyframe' || kind === 'keyframeLast') {
@@ -803,7 +826,7 @@ function buildSingleLlmPrompt(stage, d) {
         '\n' + formatCharRosterForPrompt(d) +
         '\n该镜现有首帧提示词（尾帧动作与构图与它衔接，但不要照抄其中角色名字或外貌词，角色一律写【角色A】代号）：\n' + String(kfRow.prompt || '') +
         '\n已定稿分镜脚本：\n' + JSON.stringify(d.shots || d.storyboardShots || []) +
-        '\n\n本次单项重生成目标：镜头 label="' + label + '" 的尾帧关键帧提示词 lastPrompt。该镜脚本行：' + JSON.stringify(targetRow);
+        '\n\n本次单项重生成目标：镜头 label="' + label + '" 的尾帧关键帧提示词 lastPrompt。该镜脚本行：' + JSON.stringify(targetRow) + revisionBlock;
       return withMeta({ system: sysLast + pack.text, user: userLast, maxTokens: 8192 });
     }
     const sys = common +
@@ -813,7 +836,7 @@ function buildSingleLlmPrompt(stage, d) {
     const user = '全局风格：' + String(d.globalStyle || '') + '；画幅：' + String(d.aspect || '') +
       '\n' + formatCharRosterForPrompt(d) +
       '\n已定稿分镜脚本：\n' + JSON.stringify(d.shots || d.storyboardShots || []) +
-      '\n\n本次单项重生成目标：镜头 label="' + label + '" 的首帧关键帧提示词及配套尾帧 lastPrompt。该镜脚本行：' + JSON.stringify(targetRow);
+      '\n\n本次单项重生成目标：镜头 label="' + label + '" 的首帧关键帧提示词及配套尾帧 lastPrompt。该镜脚本行：' + JSON.stringify(targetRow) + revisionBlock;
     return withMeta({ system: sys + pack.text, user, maxTokens: 8192 });
   }
   if (kind === 'shot') {
@@ -827,7 +850,7 @@ function buildSingleLlmPrompt(stage, d) {
       '\n已定稿脚本：\n' + JSON.stringify(d.shots || []) +
       '\n已定稿关键帧提示词：\n' + JSON.stringify(d.keyframes || []) +
       '\n\n' + formatShotRefsForPrompt(d.shotRefs, label) +
-      '\n\n本次单项重生成目标：镜头 label="' + label + '" 的分镜视频提示词。该镜脚本行：' + JSON.stringify(targetRow);
+      '\n\n本次单项重生成目标：镜头 label="' + label + '" 的分镜视频提示词。该镜脚本行：' + JSON.stringify(targetRow) + revisionBlock;
     return withMeta({ system: sys + pack.text, user, maxTokens: 8192 });
   }
   if (kind === 'soundBgm') {
@@ -838,7 +861,7 @@ function buildSingleLlmPrompt(stage, d) {
     const user = '剧本：\n' + String(d.scriptText || '').slice(0, 5000) +
       '\n\n分镜脚本（含音乐与音效列）：\n' + JSON.stringify(d.shots || []) +
       '\n\n现有各镜音效建议（供 BGM 协调参考，不要重新生成它们）：\n' + JSON.stringify(d.soundCues || []) +
-      '\n\n本次单项重生成目标：只重新生成整体背景音乐 bgm。';
+      '\n\n本次单项重生成目标：只重新生成整体背景音乐 bgm。' + revisionBlock;
     return withMeta({ system: sys + pack.text, user, maxTokens: 8192 });
   }
   // soundCue
@@ -850,7 +873,7 @@ function buildSingleLlmPrompt(stage, d) {
   const user = '剧本：\n' + String(d.scriptText || '').slice(0, 5000) +
     '\n\n分镜脚本（含音乐与音效列）：\n' + JSON.stringify(d.shots || []) +
     '\n\n当前整体背景音乐建议（配合参考，不要改动）：\n' + String(d.bgm || '') +
-    '\n\n本次单项重生成目标：镜头 label="' + label + '" 的特效音 sfx。该镜脚本行：' + JSON.stringify(cueRow);
+    '\n\n本次单项重生成目标：镜头 label="' + label + '" 的特效音 sfx。该镜脚本行：' + JSON.stringify(cueRow) + revisionBlock;
   return withMeta({ system: sys + pack.text, user, maxTokens: 8192 });
 }
 
@@ -1085,8 +1108,9 @@ export async function runFlow7Generate(opts) {
   }
 
   let lastFormatFeedback = '';
+  // RequestUserInput: identity-free user input documented for one-shot auxiliary calls in DSH 0.3/0.4.
   const baseMessages = () => [Object.freeze({
-    id: randomUUID(), role: 'user', content: [{ type: 'text', text: user + (lastFormatFeedback ? '\n\n【上次输出未通过硬性校验，本次必须修正】' + lastFormatFeedback : '') }], source: { kind: 'plugin:dsh-video-workbench' }
+    role: 'user', content: [{ type: 'text', text: user + (lastFormatFeedback ? '\n\n【上次输出未通过硬性校验，本次必须修正】' + lastFormatFeedback : '') }]
   })];
 
   let lastErr = null;

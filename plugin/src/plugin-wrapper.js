@@ -34,6 +34,19 @@ function WorkbenchPage() {
     let syncedState = null;
     let saveChain = Promise.resolve();
     const cloneState = function (value) { return JSON.parse(JSON.stringify(value || {})); };
+    // A response may acknowledge an older request while newer edits are already queued.
+    // Advance only fields contained in that request; later diffs still see their true base.
+    const mergeStatePatch = function (base, patch) {
+      if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return cloneState(patch);
+      const out = base && typeof base === 'object' && !Array.isArray(base) ? cloneState(base) : {};
+      Object.keys(patch).forEach(function (key) {
+        if (key === '_baseState') return;
+        const value = patch[key];
+        if (value && typeof value === 'object' && !Array.isArray(value)) out[key] = mergeStatePatch(out[key], value);
+        else out[key] = cloneState(value);
+      });
+      return out;
+    };
     const saveNow = function () {
       if (!runtime || disposed || stateWriteBlocked) return;
       saveChain = saveChain.catch(function () {}).then(function () {
@@ -45,7 +58,9 @@ function WorkbenchPage() {
             return r.json().catch(function () { return null; }).then(function (j) {
               if (!r.ok || !j || !j.ok) throw new Error('HTTP ' + r.status);
               if (j.state && typeof j.state === 'object') {
-                syncedState = cloneState(j.state);
+                syncedState = mergeStatePatch(syncedState, snapshot);
+                if (j.state.skinUpdatedAt != null) syncedState.skinUpdatedAt = j.state.skinUpdatedAt;
+                if (j.state.skin) syncedState.skin = j.state.skin;
                 if (runtime && j.state.skin && runtime.getState().skin !== j.state.skin && Number(j.state.skinUpdatedAt || 0) >= Number(runtime.getState().skinUpdatedAt || 0) && typeof runtime.setSkin === 'function') runtime.setSkin(j.state.skin, j.state.skinUpdatedAt);
               }
             });

@@ -1,6 +1,6 @@
 {
   "name": "@makemehero008/dsh-video-pipeline",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "造梦工厂：把一句灵感推进成一部有章法的 AI 短片。七步串起剧本、角色、脚本、关键帧、分镜、声音与成品；DSH 模型起草提示词，逐环节定稿、一键复制，本地素材按镜头归档并保留版本，带声预览成片，内置三款皮肤。",
   "type": "module",
   "main": "./lib/host.js",
@@ -15,13 +15,15 @@
     "test:recovery": "node test/run-state-recovery-test.mjs",
     "test:merge": "node test/run-state-merge-test.mjs",
     "test:p0": "node test/run-p0-experience-test.mjs",
+    "test:p1": "node test/run-p1-experience-test.mjs",
     "test:style": "node test/run-style-audit.mjs",
-    "test:e2e": "npm run test:ui && npm run test:p0 && npm run test:duration && npm run test:empty && npm run test:recovery && npm run test:merge",
+    "test:e2e": "npm run test:ui && npm run test:p0 && npm run test:p1 && npm run test:duration && npm run test:empty && npm run test:recovery && npm run test:merge",
     "test": "npm run test:unit && npm run test:e2e && npm run test:style",
     "verify": "npm run check:build && npm run build && npm run check:syntax && npm test"
   },
   "devDependencies": {
-    "playwright": "1.66.0"
+    "playwright": "1.66.0",
+    "semver": "^7.8.6"
   },
   "repository": {
     "type": "git",
@@ -60,10 +62,11 @@
     }
   },
   "engines": {
-    "dsh": "^0.3.0-rc.2"
+    "dsh": ">=0.3.0-rc.2 <0.5.0-0"
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "registry": "https://registry.npmjs.org"
   },
   "license": "MIT"
 }
