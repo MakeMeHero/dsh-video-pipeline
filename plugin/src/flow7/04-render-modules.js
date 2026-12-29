@@ -200,7 +200,7 @@ function renderFsStoryboard(f) {
     f7StatusHtml('storyboard', f, '') +
     flow7GlobalStyleCardHtml(f, locked) +
     body +
-    '<div class="f7-tip">全局风格与画幅定调及脚本定稿后自动保存 <code>' + esc(flow7FileOf('storyboard')) + '</code>，并在「关键帧」为空时自动生成分镜关键帧提示词（关键帧已有内容则保留不自动覆盖）。</div>' +
+    '<div class="f7-tip">切镜原则：换场景必切；同场景动作连贯则合并为 <b>5–15s 一镜到底</b>（不到点硬切）；确需切镜时做有效景别切换（如远景切近景）。每镜「本镜 → 下一镜」的<b>剪映切镜特效建议</b>会显示在「分镜」页分镜提示词输入框下一行。<br>全局风格与画幅定调及脚本定稿后自动保存 <code>' + esc(flow7FileOf('storyboard')) + '</code>，并在「关键帧」为空时自动生成分镜关键帧提示词（关键帧已有内容则保留不自动覆盖）。</div>' +
   '</div>';
 }
 
@@ -277,9 +277,19 @@ function renderFsShot(f) {
           '<div class="play-center" aria-hidden="true">' + ic('play') + '</div>'
         : '<div class="f7-no-video">' + ic('film') + '<span>把镜头 ' + esc(key) + ' 的视频直接拖到这张卡，或点下方「导入视频」<br>自动复制进 ' + esc(flow7DirOf('shot')) + '，无需改名放目录</span></div>';
       const newBadge = hasNotice ? '<span class="f7-shot-new-badge">' + ic('info') + ' 有新版本待审</span>' : '';
+      const jy = flow7JianyingFor(f, key);
+      const jyHtml = '<div class="f7-jianying-tip' + (jy.hasNext && !jy.isHardCut ? ' has-effect' : '') + (jy.hasNext ? '' : ' is-tail') + '" data-f7-jianying="' + esc(key) + '">' +
+        '<div class="f7-jianying-head">' + ic('spark') + '<span>' + (jy.hasNext ? ('剪映切镜建议（镜头 ' + esc(key) + ' → 镜头 ' + esc(jy.nextLabel) + '）') : '剪映切镜建议（片尾）') + '</span></div>' +
+        '<div class="f7-jianying-body">' +
+          (jy.hasNext
+            ? '<span class="f7-jianying-text">' + esc(jy.text) + '</span><button type="button" class="f7-link-btn f7-jianying-copy" data-act="f7-copy" data-f7-copy="jianying:' + esc(key) + '" title="复制剪映切镜建议">复制</button>'
+            : '<span class="f7-jianying-text f7-jianying-muted">本镜为最后一镜，无后续切镜</span>') +
+        '</div>' +
+      '</div>';
       return '<article class="shot-card f7-shot-card ' + (done ? 'f7-shot-done' : 'f7-shot-todo') + '" data-f7-label="' + esc(key) + '" data-f7-state="' + (done ? 'done' : 'todo') + '" data-drop-type="shot" data-drop-key="' + esc(key) + '" data-drop-slot="video">' +
         '<div class="shot-card-head"><span class="shot-head-left"><span class="shot-no">镜头 ' + esc(key) + '</span><span class="shot-dur">' + esc(row ? (row.dur + 's') : '') + '</span></span>' +
-          '<span class="f7-shot-head-tools"><button type="button" class="f7-link-btn f7-shot-review-btn" data-act="f7-review-open" data-f7-label="' + esc(key) + '" title="打开连续审片：播放、A/B 版本对比、定稿">' + ic('play') + ' 审片</button>' + newBadge +
+          '<span class="f7-shot-head-tools"><button type="button" class="f7-link-btn f7-shot-review-btn" data-act="f7-review-open" data-f7-label="' + esc(key) + '" title="打开连续审片：播放、A/B 版本对比、定稿">' + ic('play') + ' 审片</button>' +
+          '<button type="button" class="btn btn-sm ' + (done ? 'f7-unlock-btn' : 'btn-primary f7-confirm-btn') + '" data-act="' + (done ? 'f7-unlock-shot' : 'f7-confirm-shot') + '" data-f7-label="' + esc(key) + '"' + (flow7StageBusy(f, 'shot') ? ' disabled' : '') + '>' + (done ? '解锁本镜' : (ic('check') + ' 分镜定稿')) + '</button>' + newBadge +
           '<span class="f7-shot-pill">' + (done ? ic('checkCircle') + ' 已定稿' : ic('clock') + ' 未定稿') + '</span></span></div>' +
         '<div class="shot-media f7-shot-media" ' + (vid ? ('data-act="f7-play-video" role="button" tabindex="0" data-f7-url="' + esc(vid.url) + '" data-f7-title="镜头 ' + esc(key) + ' · 分镜视频预览" title="点击播放镜头 ' + esc(key) + ' 视频（打开大视频框带声播放）"') : '') + '>' +
           mediaInner + '</div>' +
@@ -288,10 +298,7 @@ function renderFsShot(f) {
         '<div class="f7-shot-prompt-wrap">' +
           '<div class="f7-subhead"><span>' + ic('film') + ' 分镜提示词</span><div class="f7-head-tools">' + flow7HistoryChipHtml(f, 'shot', key) + f7ItemRegenBtn('shot', key, f) + '<button type="button" class="btn btn-sm f7-copy-btn" data-act="f7-copy" data-f7-copy="shot:' + esc(key) + '">' + ic('link') + ' 复制提示词</button></div></div>' +
           '<textarea class="f7-textarea f7-shot-prompt" data-f7="shotPrompt" data-f7-key="' + esc(key) + '" rows="6" placeholder="该镜分镜（视频生成）提示词，可粘贴外部平台调试后的版本" ' + (done || locked ? 'readonly' : '') + '>' + esc(sp.prompt) + '</textarea>' +
-        '</div>' +
-        '<div class="f7-shot-actions">' +
-          '<button type="button" class="btn btn-sm ' + (done ? 'f7-unlock-btn' : 'btn-primary f7-confirm-btn') + '" data-act="' + (done ? 'f7-unlock-shot' : 'f7-confirm-shot') + '" data-f7-label="' + esc(key) + '"' + (flow7StageBusy(f, 'shot') ? ' disabled' : '') + '>' + (done ? '解锁本镜' : (ic('check') + ' 分镜定稿')) + '</button>' +
-          (done ? '<span class="f7-shot-saved">' + ic('check') + ' 本镜已定稿</span>' : '') +
+          jyHtml +
         '</div>' +
       '</article>';
     }).join('') + '</div>';

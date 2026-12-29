@@ -43,7 +43,7 @@ function flow7SerializeStage(stage, f) {
     return '## 角色 ' + c.key + (c.name && c.name !== c.key ? '（' + c.name + '）' : '') + '\n' + String(c.prompt || '');
   }).join('\n\n');
   if (stage === 'storyboard') return (f.storyboard || []).map(function (r) {
-    return '【镜头 ' + r.label + '｜' + (r.dur || '') + 's】\n' + String(r.combined || '') + (r.sound ? '\n声音：' + r.sound : '');
+    return '【镜头 ' + r.label + '｜' + (r.dur || '') + 's】\n' + String(r.combined || '') + (r.sound ? '\n声音：' + r.sound : '') + (r.jianyingTransition ? '\n剪映切镜建议：' + r.jianyingTransition : '');
   }).join('\n\n');
   if (stage === 'keyframe') return (f.keyframes || []).map(function (k) {
     return '【镜头 ' + k.label + '】\n首帧：' + String(k.prompt || '') + (k.lastPrompt ? '\n尾帧：' + String(k.lastPrompt) : '');
@@ -73,7 +73,7 @@ function flow7ApplyStageSnapshot(stage, snap, f) {
   else if (stage === 'storyboard') {
     if (snap.globalStyle != null) f.globalStyle = snap.globalStyle;
     if (snap.aspect) f.aspect = snap.aspect;
-    f.storyboard = (snap.shots || []).map(function (r) { return { label: r.label, dur: r.dur, combined: r.combined, sound: r.sound || '', edited: true }; });
+    f.storyboard = (snap.shots || []).map(function (r) { return { label: r.label, dur: r.dur, combined: r.combined, sound: r.sound || '', jianyingTransition: r.jianyingTransition || '', edited: true }; });
   } else if (stage === 'keyframe') f.keyframes = (snap.items || []).map(function (k) { return { label: k.label, prompt: k.prompt, lastPrompt: k.lastPrompt || '', edited: true }; });
   else if (stage === 'shot') f.shotPrompts = (snap.items || []).map(function (s) { return { label: s.label, prompt: s.prompt, edited: true }; });
   else if (stage === 'sound') {
@@ -577,8 +577,8 @@ function flow7RestoreHistory(stage, itemKey, hid) {
       if (f.shotDone) delete f.shotDone[itemKey];
     } else if (stage === 'storyboard') {
       const row = (f.storyboard || []).find(function (x) { return String(x.label) === String(itemKey); });
-      flow7PushHistory(f, { stage, itemKey, source: 'manual', itemText: cur });
-      if (row) { row.combined = rec.itemText || ''; row.edited = true; }
+      flow7PushHistory(f, { stage, itemKey, source: 'manual', itemText: cur, itemLast: row ? String(row.jianyingTransition || '') : '' });
+      if (row) { row.combined = rec.itemText || ''; row.jianyingTransition = String(rec.itemLast || ''); row.edited = true; }
     } else if (stage === 'sound') {
       if (itemKey === 'bgm') {
         flow7PushHistory(f, { stage, itemKey, source: 'manual', itemText: String(f.soundBgm || '') });

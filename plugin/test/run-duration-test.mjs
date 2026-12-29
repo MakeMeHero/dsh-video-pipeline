@@ -46,6 +46,7 @@ try {
     (() => {
       const r = flow7.normalizeStageResult('storyboard', {
         globalStyle: '日系二维手绘暖色胶片风',
+        cutPlan: [4, 7, 3, 6].map((d, i) => ({ beat: '动作' + i, scene: '室内', needCut: true, reason: '测试切镜' + i, estDur: String(d) })),
         shots: [4, 7, 3, '6秒'].map((dur, i) => ({ label: String(i + 1), dur, combined: '景别与运镜：固定中景\n画面与角色动作：动作' + i + '\n转场：硬切', sound: '声' + i }))
       }, { duration: 5 });
       return r.shots.length === 4 && r.shots.map((s) => s.dur).join(',') === '4,7,3,6';
@@ -59,6 +60,7 @@ try {
       llmCalls.push({ system: opts.system || '', user });
       const payload = {
         globalStyle: '日系二维手绘，暖色胶片质感，16:9', aspect: '16:9',
+        cutPlan: mockDurs.map((d, i) => ({ beat: '动作' + (i + 1), scene: '窗边', needCut: true, reason: '测试切镜点' + (i + 1), estDur: String(d) })),
         shots: mockDurs.map((d, i) => ({
           label: String(i + 1), dur: String(d),
           combined: '景别与运镜：固定中景\n画面与角色动作：角色A执行动作' + (i + 1) + '\n转场：硬切',

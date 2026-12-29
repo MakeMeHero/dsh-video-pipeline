@@ -111,7 +111,7 @@ function mockPayload(stage, callNo, singleKind, userText) {
     const sLabel = labelMatch ? labelMatch[1] : '1';
     if (singleKind === 'char') return { key: sKey, name: '角色' + sKey, prompt: 'MOCK-' + v + ' 单条角色重生成：角色' + sKey + ' 银白发饰限定造型，全身纯色背景（依据当前剧本）' };
     if (singleKind === 'charGlobal') return { globalStyle: 'MOCK-' + v + ' 单条重生成全局风格：清透暖调胶片质感，画幅保持一致' };
-    if (singleKind === 'storyboard') return { dur: '7', combined: '景别与运镜：MOCK-' + v + ' 单镜重生成近景横移\n画面与角色动作：角色C单条重生成转身抛礼盒（镜头' + sLabel + '）\n转场：光影叠化', sound: 'MOCK-' + v + ' 单镜重生成八音盒音效' };
+    if (singleKind === 'storyboard') return { dur: '7', combined: '景别与运镜：MOCK-' + v + ' 单镜重生成近景横移\n画面与角色动作：角色C单条重生成转身抛礼盒（镜头' + sLabel + '）\n转场：光影叠化', sound: 'MOCK-' + v + ' 单镜重生成八音盒音效', jianyingTransition: '剪映「模糊」· 0.3秒 — 单镜重生成运动衔接' };
     if (singleKind === 'keyframe') return { prompt: 'MOCK-' + v + ' 单条关键帧重生成：镜头' + sLabel + ' 首帧逆光特写，角色C转身，胶片颗粒', lastPrompt: 'MOCK-' + v + ' 单条配套尾帧：镜头' + sLabel + ' 角色C转身完成面向镜头停稳，同机位逆光' };
     if (singleKind === 'keyframeLast') return { lastPrompt: 'MOCK-' + v + ' 单条尾帧重生成：镜头' + sLabel + ' 礼盒落桌停稳、角色C双手收回身侧，构图与首帧连续' };
     if (singleKind === 'shot') return { prompt: 'MOCK-' + v + ' 单条分镜重生成：镜头' + sLabel + ' 镜头横移6秒，角色C抛礼盒慢动作，首尾帧衔接' };
@@ -140,10 +140,12 @@ function mockPayload(stage, callNo, singleKind, userText) {
     return {
       globalStyle: 'MOCK-' + v + ' 脚本全局风格定调：日系清透暖调胶片质感，柔和高光，画幅 16:9',
       aspect: '16:9',
+      cutPlan: [1, 2, 3].map((i) => ({ beat: '节拍' + i, scene: '奶油色客厅', needCut: i !== 2, reason: i === 1 ? '开场首镜' : (i === 2 ? '同场景连贯延续' : '换景别切反应'), estDur: String(i === 3 ? 4 : 5) })),
       shots: [1, 2, 3].map((i) => ({
         label: String(i), dur: String(i === 3 ? 4 : 5),
         combined: '景别与运镜：MOCK-' + v + ' 镜头' + i + ' 中景缓慢前推\n画面与角色动作：角色A抱着红色礼盒冲进奶油色客厅（镜' + i + '）\n转场：遮挡转场',
-        sound: 'MOCK-' + v + ' 镜' + i + ' 电钢琴与脚步拟音'
+        sound: 'MOCK-' + v + ' 镜' + i + ' 电钢琴与脚步拟音',
+        jianyingTransition: i === 1 ? '剪映「叠化」· 0.4秒 — MOCK时间过渡' : (i === 2 ? '硬切（剪映直接拼接，不加转场特效）' : '')
       }))
     };
   }
@@ -295,6 +297,7 @@ console.log('\n[0] Node-level flow7 unit & API checks');
   {
     const makeShots = (n, durList) => ({
       globalStyle: '日系二维手绘暖色胶片风', aspect: '16:9',
+      cutPlan: Array.from({ length: n }, (_, i) => ({ beat: '节拍' + (i + 1), scene: '室内', needCut: true, reason: '测试切镜' + (i + 1), estDur: String(durList ? durList[i] : 3) })),
       shots: Array.from({ length: n }, (_, i) => ({ label: String(i + 1), dur: String(durList ? durList[i] : 3), combined: '景别与运镜：固定中景\n画面与角色动作：角色A完成动作节拍' + (i + 1) + '\n转场：硬切', sound: '角色A拟音' + (i + 1) }))
     });
     const makeLlm = (payloads) => {
@@ -1147,6 +1150,9 @@ try {
   check('脚本 page shows 3 model-generated storyboard rows without 音乐与音效 column (未定稿 red, editable; 音效仍落盘供声音模块使用)', sbInfo.rows.length === 3 && sbInfo.rows.map((r) => r.label).join('') === '123' && sbInfo.rows.every((r) => r.cells === 4 && !r.hasSoundCol && r.combined.includes('景别与运镜：MOCK-') && r.combined.includes('画面与角色动作：') && r.combined.includes('转场：')) && sbInfo.todo && sbSavedShots.length === 3 && sbSavedShots.every((r) => r.sound.includes('MOCK-')), JSON.stringify(sbInfo.rows.map((r) => r.dur)));
   check('脚本模块生成并展示「全局风格与画幅定调」+ 画幅，且随脚本落盘到 03.脚本/分镜脚本.md',
     sbInfo.globalStyle.includes('MOCK-') && sbInfo.globalStyle.includes('脚本全局风格定调') && sbInfo.aspect === '16:9' && sbSavedParsed.globalStyle === sbInfo.globalStyle && sbSavedParsed.aspect === '16:9', JSON.stringify({ g: sbInfo.globalStyle, a: sbInfo.aspect }));
+  check('剪映切镜建议 jianyingTransition 随分镜脚本.md 第五列落盘并可无损解析，旧四列格式兼容',
+    sbSavedShots[0].jianyingTransition === '剪映「叠化」· 0.4秒 — MOCK时间过渡' && sbSavedShots[1].jianyingTransition.includes('硬切') &&
+    readFixture('03.脚本/分镜脚本.md').includes('剪映切镜建议'), JSON.stringify(sbSavedShots.map((r) => r.jianyingTransition)));
   await copyAndCheck('[data-act="f7-copy"][data-f7-copy="global"]', '画幅：16:9\n' + sbInfo.globalStyle, '脚本页 全局风格 复制 button');
   check('右上角有「复制整份脚本（综合提示词）」快捷复制按钮', sbInfo.copyAllTopRight, JSON.stringify(sbInfo.headActions));
   const aspOptions = await page.evaluate(() => Array.from(document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelectorAll('select[data-f7="aspect"] option')).map((o) => o.value));
@@ -1259,13 +1265,34 @@ try {
       pipePartial: sr.querySelector('#pipeline-bar [data-view="fs-shot"]').classList.contains('f7-step-todo'),
       bg: getComputedStyle(cards[0]).backgroundColor,
       pillIconColor: getComputedStyle(cards[0].querySelector('.f7-shot-pill .ic')).color,
-      confirmBtns: cards.map((c) => !!c.querySelector('[data-act="f7-confirm-shot"]'))
+      confirmBtns: cards.map((c) => !!c.querySelector('[data-act="f7-confirm-shot"]')),
+      layout: cards.map((c) => {
+        const head = c.querySelector('.shot-card-head');
+        const review = c.querySelector('.f7-shot-review-btn');
+        const confirm = c.querySelector('[data-act="f7-confirm-shot"], [data-act="f7-unlock-shot"]');
+        const media = c.querySelector('.f7-shot-media');
+        const ta = c.querySelector('[data-f7="shotPrompt"]');
+        const tip = c.querySelector('[data-f7-jianying]');
+        const cr = confirm.getBoundingClientRect(), rr = review.getBoundingClientRect(), hr = head.getBoundingClientRect();
+        return {
+          confirmSameRowAsReview: !!confirm.closest('.f7-shot-head-tools') && head.contains(confirm) && Math.abs((cr.top + cr.bottom) / 2 - (rr.top + rr.bottom) / 2) <= 2 &&
+            hr.bottom <= media.getBoundingClientRect().top + 1 && !c.querySelector('.f7-shot-actions') && head.nextElementSibling === media,
+          tipRightBelowPrompt: ta.nextElementSibling === tip,
+          tipText: tip ? tip.textContent.replace(/\s+/g, ' ').trim() : ''
+        };
+      })
     };
   });
+  check('分镜卡布局：「分镜定稿」与「审片」同一行（位于视频上方、不另起一行），剪映切镜建议紧贴分镜提示词输入框下一行',
+    shotInit.layout.every((l) => l.confirmSameRowAsReview && l.tipRightBelowPrompt) &&
+    shotInit.layout[0].tipText.includes('镜头 1 → 镜头 2') && shotInit.layout[0].tipText.includes('剪映「叠化」· 0.4秒') &&
+    shotInit.layout[1].tipText.includes('硬切') && shotInit.layout[2].tipText.includes('无后续切镜'),
+    JSON.stringify(shotInit.layout));
   check('分镜 page shows 3 shot cards, all red 未定稿 with per-shot 分镜定稿 buttons', shotInit.count === 3 && shotInit.labels.join('') === '123' && shotInit.states.every((s) => s === 'todo') && shotInit.todoCls && shotInit.confirmBtns.every(Boolean) && shotInit.prompts.every((p) => p.includes('MOCK-') && p.includes('视频提示词')), JSON.stringify({ count: shotInit.count, states: shotInit.states }));
   check('分镜 module status text shows 未定稿 · 已定稿 0/3 and pipeline step is red', shotInit.statusTodo && /未定稿.*0\/3/.test(shotInit.statusText) && shotInit.pipePartial, shotInit.statusText.replace(/\s+/g, ' ').slice(0, 120));
   check('each shot card shows its real 05.分镜 video first frame with a visible centered play icon', shotInit.videos.every((v) => v.hasVideo && /\/folder-media\/.+\/05\.%E5%88%86%E9%95%9C\/%E9%95%9C%E5%A4%B4[123]\.mp4/.test(v.url)) && shotInit.videos.every((v) => v.videoSrc === v.url && v.frameReady && v.playIconVisible), JSON.stringify(shotInit.videos.map((v) => ({ src: v.videoSrc && v.videoSrc.slice(-22), ready: v.frameReady, icon: v.playIconVisible }))));
   await copyAndCheck('[data-act="f7-copy"][data-f7-copy="shot:1"]', shotInit.prompts[0], '分镜 镜头1 复制提示词');
+  await copyAndCheck('[data-act="f7-copy"][data-f7-copy="jianying:1"]', '剪映「叠化」· 0.4秒 — MOCK时间过渡', '分镜 镜头1 剪映切镜建议复制');
   await page.screenshot({ path: shot('26-flow7-shot-todo-paper.png') });
 
   // Video modal: click shot 1 media → unmuted real clip, playing; close pauses
@@ -1301,9 +1328,16 @@ try {
       card1DoneClass: cards[0].classList.contains('f7-shot-done'), card1Bg: getComputedStyle(cards[0]).backgroundColor,
       card1PillIcon: getComputedStyle(cards[0].querySelector('.f7-shot-pill .ic')).color, card2PillIcon: getComputedStyle(cards[1].querySelector('.f7-shot-pill .ic')).color,
       statusText: st.textContent, statusTodo: st.classList.contains('f7-state-todo'),
-      pipePartial: pipe.classList.contains('f7-step-partial'), pipeSub: pipe.querySelector('.pipe-sub').textContent
+      pipePartial: pipe.classList.contains('f7-step-partial'), pipeSub: pipe.querySelector('.pipe-sub').textContent,
+      noSavedNoteOrRow: cards.every((c) => !c.querySelector('.f7-shot-saved') && !c.querySelector('.f7-shot-actions') && !c.textContent.includes('本镜已定稿')),
+      unlockSameRowAsReview: (() => {
+        const u = cards[0].querySelector('[data-act="f7-unlock-shot"]'), r = cards[0].querySelector('.f7-shot-review-btn');
+        const ur = u.getBoundingClientRect(), rr = r.getBoundingClientRect();
+        return !!u && u.textContent.includes('解锁本镜') && Math.abs((ur.top + ur.bottom) / 2 - (rr.top + rr.bottom) / 2) <= 2;
+      })()
     };
   });
+  check('分镜定稿后去除「本镜已定稿」文字与独立按钮行，「解锁本镜」仍与「审片」同一行', partial.noSavedNoteOrRow && partial.unlockSameRowAsReview);
   check('逐镜定稿: after confirming shot 1 only → shot1 done icon green, shot2&3 stay todo icon red; card surfaces stay neutral (reference style)', partial.states.join(',') === 'done,todo,todo' && partial.card1DoneClass && partial.card1ReadOnly === true && partial.card2ReadOnly === false && partial.card1Bg === shotInit.bg && isGreenish(partial.card1PillIcon) && isReddish(partial.card2PillIcon) && partial.card2PillIcon === shotInit.pillIconColor, JSON.stringify({ states: partial.states, bg: partial.card1Bg, old: shotInit.bg, icon1: partial.card1PillIcon, icon2: partial.card2PillIcon }));
   check('分镜 module stays red 未定稿 · 已定稿 1/3 (not green) until all shots done; pipeline step partial shows 1/3', partial.statusTodo && /未定稿.*1\/3/.test(partial.statusText) && partial.pipePartial && partial.pipeSub.includes('1/3'), JSON.stringify({ pipe: partial.pipeSub }));
   await page.screenshot({ path: shot('28-flow7-shot-partial-paper.png') });
@@ -1626,8 +1660,9 @@ try {
   const afterResetChar = await page.evaluate(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; return { count: sr.querySelectorAll('.f7-char-card').length, prompt: (sr.querySelector('.f7-char-card textarea') || {}).value || '' }; });
   check('after reset 角色 prompts re-hydrate from 02.角色/角色提示词.md', afterResetChar.count === 4 && afterResetChar.prompt.includes('【手改角色】'));
   await nav('fs-shot');
-  const afterResetShot = await page.evaluate(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; return { count: sr.querySelectorAll('.f7-shot-card').length, prompt: (sr.querySelector('.f7-shot-card textarea') || {}).value || '' }; });
+  const afterResetShot = await page.evaluate(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; const c1 = sr.querySelector('.f7-shot-card'); return { count: sr.querySelectorAll('.f7-shot-card').length, prompt: (sr.querySelector('.f7-shot-card textarea') || {}).value || '', jy: (c1.querySelector('[data-f7-jianying]') || {}).textContent || '' }; });
   check('after reset 分镜 prompts re-hydrate from 05.分镜/分镜提示词.md (3 shots, latest model version)', afterResetShot.count === 3 && afterResetShot.prompt.includes('MOCK-'));
+  check('after reset 剪映切镜建议从 03.脚本/分镜脚本.md 重新加载并显示在提示词下方', afterResetShot.jy.includes('剪映「叠化」· 0.4秒 — MOCK时间过渡'), afterResetShot.jy);
 
   // final hygiene checks
   check('legacy combined md in fixture untouched by all writes (byte-identical)', fs.readFileSync(legacyMdFixturePath, 'utf8') === legacyMdOriginal);

@@ -281,6 +281,23 @@ function flow7CopyText(text) {
     navigator.clipboard.writeText(s).then(done).catch(fallback);
   } else fallback();
 }
+function flow7JianyingFor(f, label) {
+  const shots = (f && f.shotPrompts) || [];
+  const idx = shots.findIndex(function (s) { return String(s.label) === String(label); });
+  const next = idx >= 0 ? shots[idx + 1] : null;
+  if (!next) return { hasNext: false, nextLabel: '', text: '', isHardCut: true };
+  const row = ((f && f.storyboard) || []).find(function (r) { return String(r.label) === String(label); }) || {};
+  let text = String(row.jianyingTransition || '').replace(/\s+/g, ' ').trim()
+    .replace(/^镜头\s*\S+\s*→\s*镜头?\s*\S+\s*[：:]\s*/, '');
+  if (!text) {
+    const m = String(row.combined || '').match(/转场[：:]\s*([^\n]+)/);
+    const tr = m ? m[1].trim() : '';
+    if (!tr || /硬切|直接切|无转场/.test(tr)) text = '硬切（剪映直接拼接，不加转场特效）';
+    else text = '参考脚本转场：' + tr + '（可在剪映「转场」面板搜索同名或相近效果；衔接顺畅时可直接硬切）';
+  }
+  const isHardCut = /^硬切/.test(text) || /无需转场特效|不加转场特效/.test(text);
+  return { hasNext: true, nextLabel: String(next.label), text: text, isHardCut: isHardCut };
+}
 function flow7StoryboardAllText(f) {
   return (f.storyboard || []).map(function (r) {
     return '镜头' + r.label + '（建议 ' + (r.dur || '5') + 's）\n' + String(r.combined || '').trim();
@@ -324,6 +341,10 @@ function flow7CopyPayload(f, key) {
   if (k.indexOf('shot:') === 0) {
     const it = (f.shotPrompts || []).find(function (x) { return String(x.label) === k.slice(5); });
     return it ? it.prompt : '';
+  }
+  if (k.indexOf('jianying:') === 0) {
+    const info = flow7JianyingFor(f, k.slice(9));
+    return info.hasNext ? info.text : '';
   }
   if (k === 'sound-all') return flow7SoundAllText(f);
   if (k === 'sound-bgm') return f.soundBgm || '';

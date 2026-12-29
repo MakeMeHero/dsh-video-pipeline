@@ -378,9 +378,19 @@
 .vs-root .f7-subhead .ic { width: 15px; height: 15px; }
 .vs-root .f7-subhead .btn { padding: 3px 8px; min-height: 26px; font-size: 13.5px; background: var(--f7-panel-soft); }
 .vs-root .f7-shot-prompt { min-height: 108px; background: var(--f7-panel-soft); }
-.vs-root .f7-shot-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: auto; padding-top: 2px; }
-.vs-root .f7-shot-saved { display: inline-flex; align-items: center; gap: 4px; font-size: 13.5px; color: var(--muted); font-weight: 600; }
-.vs-root .f7-shot-saved .ic { width: 14px; height: 14px; color: var(--f7-done-strong); }
+.vs-root .f7-shot-head-tools .f7-confirm-btn, .vs-root .f7-shot-head-tools .f7-unlock-btn { padding: 3px 9px; min-height: 28px; font-size: 13px; white-space: nowrap; }
+.vs-root .f7-jianying-tip {
+  display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: 9px;
+  background: var(--f7-panel-soft); border: 1px solid var(--border); font-size: 13px; line-height: 1.55;
+}
+.vs-root .f7-jianying-tip.has-effect { border-left: 3px solid var(--f7-amber-strong); }
+.vs-root .f7-jianying-head { display: flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 700; color: var(--text-2); }
+.vs-root .f7-jianying-head .ic { width: 13px; height: 13px; flex: none; }
+.vs-root .f7-jianying-body { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.vs-root .f7-jianying-text { color: var(--text); word-break: break-word; min-width: 0; }
+.vs-root .f7-jianying-text.f7-jianying-muted { color: var(--muted); }
+.vs-root .f7-jianying-copy { flex: none; font-size: 12.5px; }
+
 .vs-root .f7-tip-shot { margin-top: 2px; }
 
 /* ---------- Sound & final modules ---------- */
@@ -892,7 +902,7 @@
   padding: 34px 18px; border: 1px dashed var(--border-strong); border-radius: 14px; color: var(--muted); font-size: 14.5px; margin-bottom: 14px;
 }
 .vs-root .f7-empty-shot .ic { width: 18px; height: 18px; }
-.vs-root .f7-shot-head-tools { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.vs-root .f7-shot-head-tools { display: inline-flex; align-items: center; gap: 6px; flex-wrap: nowrap; margin-left: auto; }
 .vs-root .f7-shot-review-btn { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
 .vs-root .f7-shot-review-btn .ic { width: 12px; height: 12px; }
 .vs-root .f7-shot-new-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--f7-amber-strong); }

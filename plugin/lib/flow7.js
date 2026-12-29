@@ -171,8 +171,10 @@ function parseTableRows(text) {
   const shots = [];
   for (const rows of tables) {
     const cellsOf = (line) => line.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.replace(/\\\|/g, '|').replace(/\*\*/g, '').trim());
-    const header = cellsOf(rows[0]).join(' ');
+    const headCells = cellsOf(rows[0]);
+    const header = headCells.join(' ');
     if (!/镜号|镜头/.test(header) || !/景别|画面/.test(header)) continue;
+    const jyIdx = headCells.findIndex((h) => /剪映/.test(h));
     for (let i = 1; i < rows.length; i++) {
       const c = cellsOf(rows[i]);
       if (!c.length || /^[-:\s]+$/.test(c.join(''))) continue;
@@ -181,7 +183,10 @@ function parseTableRows(text) {
       const dur = (c[1] || '').replace(/秒/g, '').trim();
       const combined = c[2] || '';
       const sound = c[3] || '';
-      shots.push({ label, dur: dur || '5', combined, sound });
+      const shot = { label, dur: dur || '5', combined, sound };
+      const jy = jyIdx >= 0 ? String(c[jyIdx] || '').trim() : '';
+      if (jy) shot.jianyingTransition = jy;
+      shots.push(shot);
     }
   }
   return shots;
@@ -189,14 +194,14 @@ function parseTableRows(text) {
 
 export function serializeStoryboard(shots, globalStyle, aspect) {
   const rows = (shots || []).map((s) => '| ' + cleanCell(s.label) + ' | ' + cleanCell(String(s.dur || '').replace(/秒/g, '')) +
-    ' | ' + cleanCell(s.combined) + ' | ' + cleanCell(s.sound) + ' |');
+    ' | ' + cleanCell(s.combined) + ' | ' + cleanCell(s.sound) + ' | ' + cleanCell(s.jianyingTransition || '') + ' |');
   const head = ['# 分镜脚本', ''];
   if (String(globalStyle || '').trim()) {
     head.push('## 全局风格与画幅', '画幅：' + (String(aspect || '').trim() || '16:9'), String(globalStyle).trim(), '');
   }
   return head.concat([
-    '| 镜号 | 建议秒数 | 景别与运镜：画面与角色动作：转场 | 音乐与音效 |',
-    '|---|---|---|---|'
+    '| 镜号 | 建议秒数 | 景别与运镜：画面与角色动作：转场 | 音乐与音效 | 剪映切镜建议 |',
+    '|---|---|---|---|---|'
   ]).concat(rows).join('\n') + '\n';
 }
 
@@ -667,13 +672,16 @@ function buildLlmPrompt(stage, d) {
     case 'storyboard': {
       const dur = flow7TargetDuration(d);
       out = {
-        system: common + '\n' + STAGE_MARKERS.storyboard + '\n任务：根据已定稿剧本与已定稿角色提示词，先产出「全局风格与画幅定调」，再拆分完整分镜脚本表。\n' +
-          '时长与镜数原则：不固定分镜数量，也不按每镜约 5 秒等分——先按剧情节奏与切镜判断决定拆成几镜，再随每个镜头应该的长短给 dur（依据动作负载、情绪停顿与对白发声预算，关键台词逐字保留、按自然语速给足时间，不为凑秒数删词或让人物加速说话）。\n' +
-          '参考总时长约 ' + dur + ' 秒，不用严格固定秒数：各镜 dur 之和贴近该参考值即可，允许在参考值基础上适当增加 0–5 秒（即总和落在 ' + dur + '–' + (dur + 5) + ' 秒之间）。剧情完整与自然语速优先于卡秒数。快速决策后直接输出 JSON。\n' +
-          'JSON 结构：{"globalStyle":"全局风格与画幅定调（含画幅、美术风格、色彩色调、材质/胶片质感、跨镜头一致性锁）","aspect":"如 16:9 或 9:16","shots":[{"label":"1","dur":"5","combined":"景别与运镜：...\\n画面与角色动作：...\\n转场：...","sound":"该镜对白/拟音/环境声设计"}]}\n' +
+        system: common + '\n' + STAGE_MARKERS.storyboard + '\n任务：根据已定稿剧本与已定稿角色提示词，先产出「全局风格与画幅定调」，再先在 cutPlan 中做切镜判断，最后按判断结果拆分完整分镜脚本表。\n' +
+          '切镜判断硬顺序（必须先识别是否需要切镜，再生成脚本）：先在 JSON 的 cutPlan 数组按剧情连续节拍逐条输出场景（scene）、本节拍前是否需要切镜（needCut 布尔值）、切或不切的具体理由（reason）与预计秒数（estDur），再据此生成 shots。凡 cutPlan 中 needCut=false 的连续节拍，在 shots 里必须合并进同一个镜头，不得另拆新镜。\n' +
+          '三条切镜铁律：① 换场景必须切镜（地点空间改变、时间跳跃、现实与回忆/梦境切换一律切镜，严禁跨场景一镜到底）；② 场景不变且动作/视线/情绪/对话连贯就不切，用镜内运镜与走位承接，合并成 5–15 秒一镜到底，严禁每到 5 秒就切镜、严禁把连贯表演拆成多个 4–5 秒碎片（目标总时长 ≤15 秒且同场景连贯时通常 1 镜到底；单段确需超 15 秒才在连续动作闭合点衔接切分）；③ 确需切镜时要适当切，切后景别/机位/信息要有有效变化（如远景切近景看表情细节、近景拉回全景交代空间、说话者切关键听者反应），避免相邻同景别同角度原地硬切，也不为景别花样切碎连贯表演。\n' +
+          '时长与镜数原则：不固定分镜数量，也不按每镜约 5 秒等分——先按上述切镜判断决定镜头边界，再随每个镜头应该的长短给 dur（常规叙事 5–12 秒、一镜到底 5–15 秒，仅短促反应插入可 1–4 秒；关键台词逐字保留、按自然语速给足时间，不为凑秒数删词或让人物加速说话）。\n' +
+          '参考总时长约 ' + dur + ' 秒，不用严格固定秒数：各镜 dur 之和贴近该参考值即可，允许在参考值基础上适当增加 0–5 秒（即总和落在 ' + dur + '–' + (dur + 5) + ' 秒之间）。剧情完整、同场景连贯一镜到底与自然语速优先于卡秒数。完成判断后直接输出 JSON。\n' +
+          '剪映切镜特效建议（jianyingTransition，每镜必填字符串）：写本镜结束 → 下一镜开始在剪映里怎么接。默认硬切不加特效（包括远景切近景等常规景别切换与普通换场景），写「硬切（剪映直接拼接，不加转场特效）」；只有时间流逝、回忆/梦境进出、情绪冲击、运动模糊衔接等确有必要时，才给剪映「转场」面板里真实常见的特效名（如叠化/闪白/闪黑/模糊/光效/推近/拉远/色散等），格式「剪映「叠化」· 0.4秒 — 一句理由」（特效名用中文直角引号「」包住，建议时长 0.2–0.6 秒、不超 0.8 秒）。最后一镜后面无镜头，jianyingTransition 写空字符串 ""。须与 combined 的「转场：」段一致。\n' +
+          'JSON 结构（cutPlan 必须在 shots 前面）：{"globalStyle":"全局风格与画幅定调（含画幅、美术风格、色彩色调、材质/胶片质感、跨镜头一致性锁）","aspect":"如 16:9 或 9:16","cutPlan":[{"beat":"剧情连续节拍简述","scene":"地点·时间/空间状态","needCut":true,"reason":"首镜开场/换场景必切/同场景连贯不切合并入上镜/景别切换理由等","estDur":"8"}],"shots":[{"label":"1","dur":"8","combined":"景别与运镜：...\\n画面与角色动作：...\\n转场：...","sound":"该镜对白/拟音/环境声设计","jianyingTransition":"硬切（剪映直接拼接，不加转场特效）"}]}\n' +
           '画幅写法硬性要求：globalStyle 里画幅只写成「X:Y 画幅」（如「9:16 画幅」），绝不写「竖画幅/横画幅/竖屏/横屏」等方向词，也不写「1080×1920 / 1920×1080」等像素分辨率。\n' +
-          '要求：globalStyle 必填且具体可直接指导生图与视频风格统一；aspect 与 globalStyle 里声明的画幅一致；label 用 1、2、3… 顺序镜号（数量由镜头内容决定）；dur 为不小于 1 的整数秒纯数字字符串（普通叙事约 4–8 秒、动作戏约 3–6 秒、长对白按发声预算给足，单镜尽量不超过 12 秒）；combined 必须同时含「景别与运镜：」「画面与角色动作：」「转场：」三段内容（冒号用中文全角：）；' + CHAR_REF_ONLY_RULE + '；sound 写清该镜实际可听见的声音（逐字台词、拟音与环境底声写清），非画内 BGM 留给声音模块统一设计。',
-        user: '参考总时长：约 ' + dur + ' 秒（非严格固定，各镜 dur 之和可在 ' + dur + '–' + (dur + 5) + ' 秒之间，允许比参考值多 0–5 秒）\n分镜数量与单镜长短：不设固定镜数、不按 5 秒等分，请按镜头内容与自然发声时长决定\n\n已定稿剧本：\n' + String(d.scriptText || '').slice(0, 8000) +
+          '要求：cutPlan 为非空数组且逐条给出 needCut 与 reason；globalStyle 必填且具体可直接指导生图与视频风格统一；aspect 与 globalStyle 里声明的画幅一致；label 用 1、2、3… 顺序镜号（数量由切镜判断决定）；dur 为不小于 1 的整数秒纯数字字符串（优先 5–15 秒，单镜不超 15 秒除非剧情极短或用户手调）；combined 必须同时含「景别与运镜：」「画面与角色动作：」「转场：」三段内容（冒号用中文全角：）；' + CHAR_REF_ONLY_RULE + '；sound 写清该镜实际可听见的声音（逐字台词、拟音与环境底声写清），非画内 BGM 留给声音模块统一设计。',
+        user: '参考总时长：约 ' + dur + ' 秒（非严格固定，各镜 dur 之和可在 ' + dur + '–' + (dur + 5) + ' 秒之间，允许比参考值多 0–5 秒）\n分镜数量与单镜长短：不设固定镜数、不按 5 秒等分；先输出 cutPlan 判断哪里必须切、哪里同场景连贯合并为 5–15 秒一镜到底，再生成 shots\n\n已定稿剧本：\n' + String(d.scriptText || '').slice(0, 8000) +
           '\n\n参考画幅：' + String(d.aspect || '16:9') +
           (String(d.globalStyle || '').trim() ? '\n现有全局风格参考（可沿用或优化定调）：\n' + String(d.globalStyle) : '') +
           '\n\n' + formatCharRosterForPrompt(d),
@@ -696,7 +704,7 @@ function buildLlmPrompt(stage, d) {
       out = {
         system: common + '\n' + STAGE_MARKERS.shot + '\n任务：根据已定稿脚本、关键帧提示词与 user 里给出的各镜头槽位参考图实况，为每一个镜头生成可直接复制去即梦/Seedance 的「视频生成提示词 / 视频描述」。\n' +
           'JSON 结构：{"items":[{"label":"1","prompt":"完整视频生成提示词"}]}\n' +
-          '要求：items 数量与输入脚本镜头数完全一致，label 一一对应；每个镜头严格根据它的参考图实况选择规则包中的情况 A/B/C/D 写法，写清有序动作变化与可验证落点、一个主导运镜、该镜同期声（对白逐字且只出现一次）及该情况要求的锚点句；不把画幅、时长设置参数、分辨率写进正文，不用数字时间戳，不堆画质词。' + CHAR_REF_ONLY_RULE + '。上游脚本/关键帧文本里若已出现角色本名外号（如“红铃铛小羊”）或外貌词，只提取动作与站位，角色一律改写为【角色A】格式。',
+          '要求：items 数量与输入脚本镜头数完全一致，label 一一对应；每个镜头严格根据它的参考图实况选择规则包中的情况 A/B/C/D 写法，写清有序动作变化与可验证落点、一个主导运镜、该镜同期声（对白逐字且只出现一次）及该情况要求的锚点句；单条 prompt 对应一段一镜到底视频（动作密度匹配该镜脚本 dur，支持 5–15 秒长镜连续递进，正文内不写切镜/切换机位指令）；不把画幅、时长设置参数、分辨率写进正文，不用数字时间戳，不堆画质词。' + CHAR_REF_ONLY_RULE + '。上游脚本/关键帧文本里若已出现角色本名外号（如“红铃铛小羊”）或外貌词，只提取动作与站位，角色一律改写为【角色A】格式。',
         user: '全局风格：' + String(d.globalStyle || '') + '；画幅：' + String(d.aspect || '') +
           '\n' + formatCharRosterForPrompt(d) +
           '\n已定稿脚本：\n' + JSON.stringify(d.shots || []) +
@@ -803,15 +811,16 @@ function buildSingleLlmPrompt(stage, d) {
   if (kind === 'storyboard') {
     const allShots = d.existingShots || d.shots || [];
     const targetRow = allShots.find(function (r) { return labelKey(r.label) === label; }) || {};
+    const isLast = allShots.length > 0 && String(allShots[allShots.length - 1].label) === label;
     const sys = common +
       '任务：根据已定稿剧本、全局风格与已定稿角色提示词，只重新生成分镜脚本表中的一个镜头行。\n' +
-      'JSON 结构：{"dur":"5","combined":"景别与运镜：...\\n画面与角色动作：...\\n转场：...","sound":"该镜音乐与音效设计"}\n' +
-      '要求：dur 为建议秒数纯数字字符串（按对白发声+停顿估时与动作负载确定，遵守规则包范围）；combined 必须同时含「景别与运镜：」「画面与角色动作：」「转场：」三段内容（冒号用中文全角：）；' + CHAR_REF_ONLY_RULE + '；与前后镜头起止边界自然相接。';
+      'JSON 结构：{"dur":"8","combined":"景别与运镜：...\\n画面与角色动作：...\\n转场：...","sound":"该镜音乐与音效设计","jianyingTransition":"本镜→下一镜的剪映切镜建议"}\n' +
+      '要求：dur 为建议秒数纯数字字符串（常规 5–15 秒一镜到底，按对白发声+停顿估时与动作负载确定；不要默认 5 秒）；combined 必须同时含「景别与运镜：」「画面与角色动作：」「转场：」三段内容（冒号用中文全角：）；jianyingTransition 写本镜 → 下一镜的剪映接法（默认「硬切（剪映直接拼接，不加转场特效）」，确需特效才写「剪映「叠化」· 0.4秒 — 理由」格式，须与转场段一致' + (isLast ? '；本镜是最后一镜，固定写 ""' : '') + '）；' + CHAR_REF_ONLY_RULE + '；与前后镜头起止边界自然相接。';
     const user = '已定稿剧本：\n' + String(d.scriptText || '').slice(0, 8000) +
       '\n\n全局风格与画幅：\n' + String(d.globalStyle || '') + ' (' + String(d.aspect || '') + ')' +
       '\n\n' + formatCharRosterForPrompt(d) +
       '\n\n完整镜头顺序参考（保持镜头位置与前后衔接，不要改镜号；其中旧称呼或外貌词不要照抄，统一改成【角色A】代号）：\n' + JSON.stringify(allShots) +
-      '\n\n本次单项重生成目标：镜头 label="' + label + '"（当前秒数 ' + String(targetRow.dur || '5') + '）。只输出该镜行的 JSON 对象。' + revisionBlock;
+      '\n\n本次单项重生成目标：镜头 label="' + label + '"（当前完整行：' + JSON.stringify(targetRow) + '）。只输出该镜行的 JSON 对象。' + revisionBlock;
     return withMeta({ system: sys + pack.text, user, maxTokens: 8192 });
   }
   if (kind === 'keyframe' || kind === 'keyframeLast') {
@@ -899,7 +908,8 @@ export function normalizeSingleStageResult(stage, obj, target, data) {
     if (combined.length <= 4) throw new Error('分镜综合提示词为空');
     const dur = String(src.dur || '5').replace(/秒/g, '').trim() || '5';
     const sound = enforceCharTags(String(src.sound || src.sfx || '').trim(), roster);
-    return { shot: { label: String(t.label), dur, combined, sound } };
+    const jianyingTransition = cleanJianyingTransition(src.jianyingTransition || src.jianying || '', roster);
+    return { shot: { label: String(t.label), dur, combined, sound, jianyingTransition } };
   }
       if (kind === 'keyframe') {
     const src = (obj.item && typeof obj.item === 'object') ? obj.item : obj;
@@ -968,6 +978,11 @@ function ensureCombined(s) {
   return '景别与运镜：' + a + '\n画面与角色动作：' + b + '\n转场：' + c;
 }
 
+function cleanJianyingTransition(value, roster) {
+  const t = String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
+  return enforceCharTags(t, roster);
+}
+
 export function cleanGlobalStyleAspect(text) {
   return String(text || '')
     .replace(/[（(][^（）()]*\d{3,4}\s*[×xX]\s*\d{3,4}[^（）()]*[）)]/g, '')
@@ -1006,13 +1021,21 @@ export function normalizeStageResult(stage, obj, data) {
   if (stage === 'storyboard') {
     const globalStyle = cleanGlobalStyleAspect(obj.globalStyle);
     if (globalStyle.length < 4) throw new Error('全局风格与画幅定调 globalStyle 为空或过短');
+    if (!Array.isArray(obj.cutPlan) || !obj.cutPlan.some((c) => (c && typeof c === 'object') || (typeof c === 'string' && c.trim()))) {
+      throw new Error('缺少切镜判断 cutPlan（须为非空数组，每项含 scene、needCut、reason）：必须先按剧情节拍逐条判断场景与是否需要切镜，再生成 shots');
+    }
     if (!Array.isArray(obj.shots) || !obj.shots.length) throw new Error('分镜 shots 为空');
-    const shots = obj.shots.map((s, i) => ({
-      label: String(i + 1),
-      dur: normalizeShotDur(s.dur),
-      combined: enforceCharTags(ensureCombined(s), roster),
-      sound: enforceCharTags(String(s.sound || s.sfx || '').trim(), roster)
-    })).filter((s) => s.combined.length > 4);
+    const shots = obj.shots.map((s, i) => {
+      const row = {
+        label: String(i + 1),
+        dur: normalizeShotDur(s.dur),
+        combined: enforceCharTags(ensureCombined(s), roster),
+        sound: enforceCharTags(String(s.sound || s.sfx || '').trim(), roster)
+      };
+      const jy = cleanJianyingTransition(s.jianyingTransition || s.jianying || '', roster);
+      if (jy) row.jianyingTransition = jy;
+      return row;
+    }).filter((s) => s.combined.length > 4);
     if (!shots.length) throw new Error('分镜综合提示词为空');
     return { globalStyle, aspect: String(obj.aspect || '').trim() || '16:9', shots };
   }

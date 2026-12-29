@@ -47,6 +47,52 @@ test('storyboard table parser ignores other tables and separator rows', () => {
   assert.deepEqual(parseStoryboard(text), [{ label: '2', dur: '7', combined: '画面', sound: '音效' }]);
 });
 
+test('storyboard jianyingTransition column round-trips and legacy 4-column tables still parse', () => {
+  const md = serializeStoryboard([
+    { label: '1', dur: '12', combined: '景别与运镜：全景推近景\n画面与角色动作：【角色A】转身\n转场：硬切', sound: '风声', jianyingTransition: '剪映「叠化」· 0.4秒 — 跨场景 | 时间流逝' },
+    { label: '2', dur: '8', combined: '景别与运镜：近景\n画面与角色动作：【角色A】抬头\n转场：硬切', sound: '呼吸', jianyingTransition: '' }
+  ], '', '16:9');
+  assert.ok(md.includes('| 剪映切镜建议 |'));
+  const parsed = parseStoryboard(md);
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].jianyingTransition, '剪映「叠化」· 0.4秒 — 跨场景 | 时间流逝');
+  assert.equal('jianyingTransition' in parsed[1], false);
+
+  const legacy4 = '| 镜号 | 建议秒数 | 景别与运镜：画面与角色动作：转场 | 音乐与音效 |\n|---|---|---|---|\n| 1 | 6 | 景别与运镜：远景切近景 | 环境声 |\n';
+  assert.deepEqual(parseStoryboard(legacy4), [{ label: '1', dur: '6', combined: '景别与运镜：远景切近景', sound: '环境声' }]);
+});
+
+test('storyboard generation enforces cutPlan-first contract and injects 5-15s one-take / Jianying rules', async () => {
+  const seen = [];
+  const validPayload = {
+    globalStyle: '暖色胶片电影感', aspect: '16:9',
+    cutPlan: [{ beat: '客厅连贯对话与起身', scene: '客厅·夜', needCut: true, reason: '开场首镜，同场景连续动作一镜到底', estDur: '12' }],
+    shots: [{ label: '1', dur: '12', combined: '景别与运镜：全景缓慢推近\n画面与角色动作：【角色A】起身走向窗边\n转场：硬切', sound: '脚步声', jianyingTransition: '' }]
+  };
+  const llm = { async *stream(opts) {
+    seen.push(opts);
+    const text = seen.length === 1
+      ? JSON.stringify({ globalStyle: '暖色胶片电影感', shots: [{ dur: '5', combined: '景别与运镜：中景\n画面与角色动作：角色A\n转场：硬切' }] })
+      : JSON.stringify(validPayload);
+    yield { type: 'text-delta', text };
+    yield { type: 'finish', reason: { kind: 'stop' } };
+  } };
+  const out = await runFlow7Generate({
+    llm, selection: { provider: 'mock', model: 'm' }, stage: 'storyboard',
+    data: { scriptText: '【角色A】在客厅起身走向窗边。', duration: 15, charPrompts: [{ key: 'A', name: '小羊' }] }
+  });
+  assert.equal(seen.length, 2, 'missing cutPlan triggers one format-feedback retry');
+  assert.match(seen[0].system, /换场景必须切镜/);
+  assert.match(seen[0].system, /5–15 秒一镜到底/);
+  assert.match(seen[0].system, /远景切近景/);
+  assert.match(seen[0].system, /jianyingTransition/);
+  assert.match(seen[0].system, /剪映切镜特效建议/);
+  assert.match(seen[1].messages[0].content[0].text, /上次输出未通过硬性校验/);
+  assert.match(seen[1].messages[0].content[0].text, /cutPlan/);
+  assert.equal(out.result.shots.length, 1);
+  assert.equal(out.result.shots[0].dur, '12');
+});
+
 test('legacy combined Markdown extracts body without bold markers and storyboard rows', () => {
   const parsed = parseLegacyScriptMd('# 标题\n\n## 完整剧本\n\n**小羊**推开木门。\n\n## 分镜表\n| 镜号 | 秒数 | 景别画面 | 声音 |\n|---|---|---|---|\n| 1 | 5秒 | 中景推门 | 门响 |\n', '旧稿.md');
   assert.equal(parsed.scriptText, '小羊推开木门。');
@@ -67,12 +113,21 @@ test('model result normalization keeps flexible durations, enforces character ta
   const result = normalizeStageResult('storyboard', {
     globalStyle: '写实电影感（1920×1080）竖屏',
     aspect: '9:16',
+    cutPlan: [
+      { beat: '推门说话', scene: '门口·夜', needCut: true, reason: '开场首镜', estDur: '7' },
+      { beat: '换景别拍反应', scene: '门口·夜', needCut: true, reason: '中景切特写看反应', estDur: '3' }
+    ],
     shots: [
-      { dur: '7秒', shotSizeCamera: '近景', action: '红铃铛小羊推门，说“红铃铛小羊不走”', transition: '切', sound: '脚步' },
+      { dur: '7秒', shotSizeCamera: '近景', action: '红铃铛小羊推门，说“红铃铛小羊不走”', transition: '切', sound: '脚步', jianyingTransition: '硬切（剪映直接拼接，不加转场特效）' },
       { dur: '3', combined: '「角色A」转身', sound: '衣料声' }
     ]
   }, data);
   assert.deepEqual(result.shots.map((s) => s.dur), ['7', '3']);
+  assert.equal(result.shots[0].jianyingTransition, '硬切（剪映直接拼接，不加转场特效）');
+  assert.equal('jianyingTransition' in result.shots[1], false);
+  assert.throws(() => normalizeStageResult('storyboard', {
+    globalStyle: '写实电影感', shots: [{ dur: '8', combined: '景别与运镜：中景\n画面与角色动作：【角色A】走动\n转场：硬切' }]
+  }, data), /cutPlan/);
   assert.match(result.shots[0].combined, /【角色A】推门/);
   assert.match(result.shots[0].combined, /“红铃铛小羊不走”/);
   assert.match(result.shots[1].combined, /【角色A】转身/);

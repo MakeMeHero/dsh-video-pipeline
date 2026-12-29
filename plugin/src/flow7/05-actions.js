@@ -18,7 +18,7 @@ function flow7ApplyGenerated(stage, result, f, skipSave) {
   } else if (stage === 'storyboard') {
     if (result.globalStyle) f.globalStyle = result.globalStyle;
     if (result.aspect) f.aspect = result.aspect;
-    f.storyboard = (result.shots || []).map(function (s) { return { label: s.label, dur: s.dur, combined: s.combined, sound: s.sound || '', edited: false }; });
+    f.storyboard = (result.shots || []).map(function (s) { return { label: s.label, dur: s.dur, combined: s.combined, sound: s.sound || '', jianyingTransition: s.jianyingTransition || '', edited: false }; });
     f.ver.storyboard++;
     f.builtVer.storyboard = f.ver.char;
     f.done.storyboard = false;
@@ -112,7 +112,7 @@ function flow7ApplyItemResult(kind, key, r, f) {
     f.done.storyboard = false; f.ver.storyboard++;
   } else if (kind === 'storyboard') {
     const row = (f.storyboard || []).find(function (x) { return String(x.label) === String(key); });
-    if (row) { row.dur = r.shot.dur || row.dur; row.combined = r.shot.combined; row.sound = r.shot.sound || ''; row.edited = false; }
+    if (row) { row.dur = r.shot.dur || row.dur; row.combined = r.shot.combined; row.sound = r.shot.sound || ''; row.jianyingTransition = r.shot.jianyingTransition || ''; row.edited = false; }
     f.done.storyboard = false; f.ver.storyboard++;
   } else if (kind === 'keyframe') {
     const kf = (f.keyframes || []).find(function (x) { return String(x.label) === String(key); });
@@ -213,7 +213,9 @@ function flow7RegenerateItem(kind, key, revision) {
   const prevItemText = String(m.existing || '');
   const prevItemLast = kind === 'keyframeLast'
     ? String(((f.keyframes || []).find(function (x) { return String(x.label) === String(m.key); }) || {}).lastPrompt || '')
-    : '';
+    : (kind === 'storyboard'
+      ? String(((f.storyboard || []).find(function (x) { return String(x.label) === String(m.key); }) || {}).jianyingTransition || '')
+      : '');
   flow7RunJob({
     stage: m.stage, kind: 'item', itemKey: histKey, title: m.title, text: f.busyText, data: data,
     errPrefix: '重新生成「' + m.title + '」失败：',
