@@ -80,6 +80,7 @@ try {
     const opts = sel ? Array.from(sel.options).map((o) => ({ value: o.value, text: o.textContent.trim(), disabled: o.disabled, selected: o.selected, placeholder: o.getAttribute('data-placeholder') === '1' })) : [];
     return {
       selectValue: sel ? sel.value : null,
+      selectDisabled: sel ? sel.disabled : null,
       options: opts,
       hasEmpty: !!sr.querySelector('#content [data-f7-noprj]'),
       contentText: sr.querySelector('#content') ? sr.querySelector('#content').textContent.slice(0, 400) : '',
@@ -109,7 +110,7 @@ try {
   const fresh = await readUi();
   check('fresh boot shows the empty workspace, not a demo project page', fresh.hasEmpty && fresh.scripts === 0, { hasEmpty: fresh.hasEmpty, scripts: fresh.scripts });
   check('fresh dropdown has exactly one disabled placeholder "未选择文件夹" and no demo options',
-    fresh.options.length === 1 && fresh.options[0].text === '未选择文件夹' && fresh.options[0].disabled && fresh.options[0].placeholder && fresh.selectValue === '',
+    fresh.options.length === 1 && fresh.options[0].text === '未选择文件夹' && fresh.options[0].disabled && fresh.options[0].placeholder && fresh.selectValue === '' && fresh.selectDisabled === true,
     fresh.options);
   check('fresh boot contains no demo project names in dropdown or content', !includesDemo(fresh), fresh.contentText.slice(0, 120));
   check('fresh boot leaves pipeline & pills empty; folder controls are usable',
@@ -133,7 +134,7 @@ try {
     !chosen.hasEmpty && chosen.dataNoProject === null && chosen.dataExternal === '1' && chosen.options.length >= 1,
     { noProject: chosen.dataNoProject, external: chosen.dataExternal, options: chosen.options });
   check('after picking, dropdown lists only the real local project (no xmas/su demo options)',
-    chosen.options.length === 1 && chosen.options[0].disabled !== true && chosen.options[0].text === fixtureName && chosen.selectValue === chosen.options[0].value && !includesDemo(chosen),
+    chosen.options.length === 1 && chosen.options[0].disabled !== true && chosen.options[0].text === fixtureName && chosen.selectValue === chosen.options[0].value && chosen.selectDisabled === false && !includesDemo(chosen),
     chosen.options);
   const liveLocalId = chosen.selectValue;
   const st = await waitState((s) => s && s.projectId === liveLocalId && s.projects && s.projects[liveLocalId] && s.projects[liveLocalId].external === true && !s.projects.xmas && !s.projects.su);

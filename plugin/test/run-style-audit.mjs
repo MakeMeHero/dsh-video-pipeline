@@ -482,9 +482,9 @@ for (const skin of skins) {
             '<video class="f7-rev-ab-video" controls playsinline preload="none"></video></div>').join('') +
         '</div>';
       sr.querySelector('#dlg-review-meta').innerHTML =
-        '<div class="f7-rev-metas"><div class="f7-rev-kv"><span>建议秒数</span><b>5</b></div>' +
+        '<div class="f7-rev-metas"><div class="f7-rev-kv"><span>建议时长</span><b>5 秒</b></div>' +
         '<div class="f7-rev-kv"><span>当前版本</span><b>镜头1-v2.mp4</b></div>' +
-        '<div class="f7-rev-kv"><span>定稿状态</span><b>待审片</b></div></div>' +
+        '<div class="f7-rev-kv"><span>定稿状态</span><b>未定稿</b></div></div>' +
         '<div class="f7-rev-prompt-head">分镜提示词</div>' +
         '<pre class="f7-rev-prompt">' + '镜头 1 分镜提示词：夏夜低机位缓慢移动，人物动作连贯，玻璃罐中的萤火虫带来细小亮点，环境声与画面对位。'.repeat(3) + '</pre>';
       sr.querySelector('#dlg-review-bar').innerHTML =
@@ -589,7 +589,7 @@ for (const skin of skins) {
       const rows = [];
       for (let i = 0; i < 40; i++) rows.push('<div class="f7-diff-row is-' + (i % 3 === 0 ? 'add' : (i % 3 === 1 ? 'del' : 'same')) + '"><span class="f7-diff-mark">' + (i % 3 === 0 ? '+' : (i % 3 === 1 ? '−' : ' ')) + '</span><span class="f7-diff-text">镜头 1 分镜提示词：夏夜低机位缓慢移动，人物动作连贯，玻璃罐中的萤火虫带来细小亮点，环境声与画面对位，第 ' + (i + 1) + ' 行。</span></div>');
       sr.querySelector('#dlg-diff-body').innerHTML = rows.join('');
-      sr.querySelector('#dlg-diff-actions').innerHTML = '<button type="button" class="btn btn-sm" data-act="f7-restore-history">恢复这一版</button><button type="button" class="btn btn-sm" data-close-dlg="dlg-diff">关闭 Esc</button>';
+      sr.querySelector('#dlg-diff-actions').innerHTML = '<button type="button" class="btn btn-sm" data-act="f7-restore-history">恢复此版本</button><button type="button" class="btn btn-sm" data-close-dlg="dlg-diff">关闭</button>';
       dlg.showModal();
       const dr = dlg.getBoundingClientRect();
       const body = sr.querySelector('#dlg-diff-body');
@@ -725,8 +725,8 @@ for (const width of [380, 320, 280]) {
       '<div class="f7-inbox-body">' +
         '<div class="f7-inbox-name">jimeng-20261223-a-very-long-unmatched-audio-or-video-name.mp4</div>' +
         '<div class="f7-inbox-meta">2.4 MB · 4.20s · 1280×720 · <span class="f7-inbox-loc">已存于 素材收件箱/</span></div>' +
-        '<div class="f7-inbox-reason"><span class="f7-inbox-conf is-low">待认领（仍在 素材收件箱/）</span></div>' +
-        '<select class="f7-input f7-inbox-select"><option>待认领（选择归属…）</option><option>镜头 1 · 分镜视频</option></select>' +
+        '<div class="f7-inbox-reason"><span class="f7-inbox-conf is-low">待选归属（暂存收件箱）</span></div>' +
+        '<select class="f7-input f7-inbox-select"><option>请选择归属…</option><option>镜头 1 · 分镜视频</option></select>' +
         '<div class="f7-inbox-warns"><span>画幅 9:16 与全局设定 16:9 不一致</span></div>' +
       '</div><button type="button" class="f7-inbox-remove" aria-label="移除">×</button></article>';
     const item = list.querySelector('.f7-inbox-item');

@@ -105,7 +105,7 @@ function flow7BindMediaEvents() {
               it.targetType = zt.targetType; it.targetKey = zt.targetKey; it.slot = zt.slot;
               it.confidence = 'manual'; it.reason = '手动拖到目标指定'; it.manual = true;
               flow7RenderInbox();
-              toast('已预填归属到 ' + flow7TargetLabelText(zt) + '（正在写入收件箱文件夹，稍候点「确认归档」移动）', 'info');
+              toast('已预填归属到 ' + flow7TargetLabelText(zt) + '（文件暂留收件箱，点「确认归档」后才移动）', 'info');
             } else {
               it.status = 'moving'; it.error = ''; flow7RenderInbox();
               flow7InboxApi({ action: 'assign', items: [{ name: it.name, targetType: zt.targetType, targetKey: zt.targetKey, slot: zt.slot, select: (zt.exact && (zt.slot === 'first' || zt.slot === 'last')) || undefined }] }).then(function (res) {
@@ -116,7 +116,7 @@ function flow7BindMediaEvents() {
                   toast('移动失败：' + it.error, 'warn');
                   return;
                 }
-                flow7SyncInboxFromServer(res.inboxFiles || [], res.manifest || f.mediaBindings || {});
+                flow7SyncInboxFromServer(res.inboxFiles || [], res.manifest || ((flow7State() || {}).mediaBindings) || {});
                 renderAll(); flow7RenderInboxBadge();
                 toast('已从「素材收件箱」移动到 ' + flow7TargetLabelText(zt), 'checkCircle');
                 if (r.item && !r.duplicate) flow7ShowUndoToast('已移入：' + it.name, [r.item.id]);
@@ -231,7 +231,7 @@ function flow7BindMediaEvents() {
     const it = flow7Inbox.items.find(function (x) { return x.id === sel; });
     if (!it) return;
     const val = e.target.value || '';
-    if (!val) { it.targetType = ''; it.targetKey = ''; it.slot = ''; it.confidence = 'low'; it.reason = '手动设为待认领'; }
+    if (!val) { it.targetType = ''; it.targetKey = ''; it.slot = ''; it.confidence = 'low'; it.reason = '手动设为待选归属'; }
     else {
       const parts = val.split('|');
       it.targetType = parts[0] || ''; it.targetKey = parts[1] || ''; it.slot = parts[2] || '';
@@ -279,14 +279,20 @@ function flow7BindMediaEvents() {
         flow7RenderInbox(); flow7RenderInboxBadge();
         return;
       }
-      if (!window.confirm('从「素材收件箱」文件夹中移除并删除暂存副本「' + it.name + '」吗？\n（只删除收件箱里的这份副本，你外部原来的源文件不受影响）')) return;
       const rootDir = f.rootDir;
-      flow7InboxApi({ action: 'remove', name: it.name }, rootDir).then(function (res) {
-        flow7SyncInboxFromServer(res.inboxFiles || [], res.manifest || f.mediaBindings || {});
-        flow7RenderInbox(); flow7RenderInboxBadge();
-        renderAll();
-        toast('已从 素材收件箱/ 移除暂存副本（外部原文件未动）', 'checkCircle');
-      }).catch(function (err) { toast('移除失败：' + (err.message || err), 'warn'); });
+      workbenchConfirm({
+        title: '删除收件箱暂存副本',
+        message: '要从「素材收件箱」中删除暂存副本「' + it.name + '」吗？\n只删除收件箱里的这份副本，你电脑里原来的外部源文件不受影响。',
+        confirmText: '删除副本', danger: true
+      }).then(function (ok) {
+        if (!ok || root.__vsDestroyed) return;
+        flow7InboxApi({ action: 'remove', name: it.name }, rootDir).then(function (res) {
+          flow7SyncInboxFromServer(res.inboxFiles || [], res.manifest || ((flow7State() || {}).mediaBindings) || {});
+          flow7RenderInbox(); flow7RenderInboxBadge();
+          renderAll();
+          toast('已删除收件箱中的暂存副本「' + it.name + '」（外部原文件未动）', 'checkCircle');
+        }).catch(function (err) { toast('删除副本失败：' + friendlyErrorText(err), 'warn'); });
+      });
     } else if (act === 'f7-inbox-archive') {
       e.preventDefault();
       flow7ArchiveInbox();
@@ -306,31 +312,38 @@ function flow7BindMediaEvents() {
       e.stopPropagation();
       const id = btn.getAttribute('data-media-id') || '';
       if (!id) return;
-      const mb = f.mediaBindings && Array.isArray(f.mediaBindings.items) ? f.mediaBindings : null;
-      const rec = mb ? mb.items.find(function (x) { return x.id === id; }) : null;
-      const prevItems = mb ? mb.items.slice() : null;
-      const prevSelected = mb && mb.selected ? Object.assign({}, mb.selected) : {};
-      const rel = rec && rec.rel;
-      if (mb) {
-        mb.items = mb.items.filter(function (x) { return x.id !== id; });
-        Object.keys(mb.selected || {}).forEach(function (k) { if (mb.selected[k] === id) delete mb.selected[k]; });
-        flow7MediaBumpRev();
-      }
-      if (rel) {
-        ['charImages', 'keyframeImages', 'shotVideos'].forEach(function (pool) {
-          if (Array.isArray(f[pool])) f[pool] = f[pool].filter(function (x) { return x.rel !== rel; });
-        });
-      }
-      renderAll();
-      flow7MediaUpdate({ action: 'unbind', itemId: id }).then(function (res) {
-        if (flow7Inbox.open) flow7RenderInbox();
-        flow7RenderInboxBadge();
+      workbenchConfirm({
+        title: '要解绑这个素材吗？',
+        message: '解绑后它会从当前卡片移除。如果文件没有被其他槽位引用，还会把文件移到「素材收件箱」文件夹（不会删除文件）；若其他槽位仍在使用则只解除绑定、保留在原目录。',
+        confirmText: '解绑', danger: true
+      }).then(function (ok) {
+        if (!ok || root.__vsDestroyed || flow7State() !== f) return;
+        const mb = f.mediaBindings && Array.isArray(f.mediaBindings.items) ? f.mediaBindings : null;
+        const rec = mb ? mb.items.find(function (x) { return x.id === id; }) : null;
+        const prevItems = mb ? mb.items.slice() : null;
+        const prevSelected = mb && mb.selected ? Object.assign({}, mb.selected) : {};
+        const rel = rec && rec.rel;
+        if (mb) {
+          mb.items = mb.items.filter(function (x) { return x.id !== id; });
+          Object.keys(mb.selected || {}).forEach(function (k) { if (mb.selected[k] === id) delete mb.selected[k]; });
+          flow7MediaBumpRev();
+        }
+        if (rel) {
+          ['charImages', 'keyframeImages', 'shotVideos', 'soundFiles'].forEach(function (pool) {
+            if (Array.isArray(f[pool])) f[pool] = f[pool].filter(function (x) { return x.rel !== rel; });
+          });
+        }
         renderAll();
-        toast(res && res.movedToInbox ? '已解除绑定并移入「素材收件箱」（文件未删除）' : '已解除绑定', 'checkCircle');
-      }).catch(function (err) {
-        if (mb && prevItems) { mb.items = prevItems; mb.selected = prevSelected; }
-        flow7LoadDisk({ force: true });
-        toast('解除绑定失败：' + (err.message || err), 'warn');
+        flow7MediaUpdate({ action: 'unbind', itemId: id }).then(function (res) {
+          if (flow7Inbox.open) flow7RenderInbox();
+          flow7RenderInboxBadge();
+          renderAll();
+          toast(res && res.movedToInbox ? '已解除绑定并移入「素材收件箱」（文件未删除）' : '已解除绑定（文件仍被其他槽位引用，保留在原位置）', 'checkCircle');
+        }).catch(function (err) {
+          if (mb && prevItems) { mb.items = prevItems; mb.selected = prevSelected; }
+          flow7LoadDisk({ force: true, silent: true });
+          toast('解除绑定失败（已还原界面状态）：' + friendlyErrorText(err), 'warn');
+        });
       });
     } else if (act === 'f7-select-media') {
       e.preventDefault();
@@ -533,7 +546,9 @@ root.addEventListener('click', function (e) {
   if (!f) return;
   if (act === 'f7-copy') {
     e.preventDefault();
-    flow7CopyText(flow7CopyPayload(f, btn.getAttribute('data-f7-copy')));
+    const copyKey = btn.getAttribute('data-f7-copy');
+    const copyVal = flow7CopyPayload(f, copyKey);
+    flow7CopyText(copyVal, flow7CopyToastText(copyKey, copyVal));
     return;
   }
   if (act === 'f7-home-next') {
@@ -555,7 +570,8 @@ root.addEventListener('click', function (e) {
   if (act === 'f7-unlock-shot') { e.preventDefault(); flow7UnlockShot(btn.getAttribute('data-f7-label')); return; }
   if (act === 'f7-refresh-disk') { e.preventDefault(); flow7LoadDisk({ force: true }); return; }
   if (act === 'f7-reset') { e.preventDefault(); flow7Reset(); return; }
-  if (act === 'f7-dismiss-error') { e.preventDefault(); f.error = ''; f.errorStage = ''; renderAll(); return; }
+  if (act === 'f7-dismiss-error') { e.preventDefault(); f.error = ''; f.errorStage = ''; f.saveErrorStage = ''; f.saveErrorMode = ''; renderAll(); return; }
+  if (act === 'f7-retry-save') { e.preventDefault(); flow7RetrySave(btn.getAttribute('data-f7-stage') || ''); return; }
   if (act === 'f7-play-video') {
     e.preventDefault();
     const url = btn.getAttribute('data-f7-url') || '';
@@ -594,17 +610,13 @@ root.addEventListener('click', function (e) {
     const stg = btn.getAttribute('data-f7-stage') || '';
     const item = btn.getAttribute('data-f7-item') || '';
     const hid = btn.getAttribute('data-f7-hid') || '';
-    if (stg && !item) flow7RestoreStageHistory(stg);
+    if (stg && !item) flow7RestoreStageHistory(stg, hid);
     else flow7RestoreHistory(stg, item, hid);
     return;
   }
   if (act === 'f7-diff-one') {
     e.preventDefault();
-    const stg = btn.getAttribute('data-f7-stage') || '';
-    const item = btn.getAttribute('data-f7-item') || '';
-    const hid = btn.getAttribute('data-f7-hid') || '';
-    const rec = flow7FindHistory(flow7State(), hid, stg, item);
-    if (rec) flow7OpenDiff('对比：' + (FLOW7_META[stg] ? FLOW7_META[stg].name : stg) + ' · ' + flow7TimeAgo(rec.at) + ' 的版本（该版 → 当前）', flow7HistoryText(rec), flow7CurrentTextFor(flow7State(), stg, item), '');
+    flow7OpenSingleHistoryDiff(btn.getAttribute('data-f7-stage') || '', btn.getAttribute('data-f7-item') || '', btn.getAttribute('data-f7-hid') || '');
     return;
   }
   if (act === 'f7-restore-one') { e.preventDefault(); flow7RestoreHistory(btn.getAttribute('data-f7-stage') || '', btn.getAttribute('data-f7-item') || '', btn.getAttribute('data-f7-hid') || ''); return; }
@@ -647,37 +659,23 @@ function flow7JobCancelCurrent(f) {
   else if (stage === 'keyframe') hasContent = (f.keyframes || []).some(function (k) { return !!String(k.prompt || '').trim(); });
   else if (stage === 'shot') hasContent = (f.shotPrompts || []).some(function (s) { return !!String(s.prompt || '').trim(); });
   else if (stage === 'sound') hasContent = !!String(f.soundBgm || '').trim() || (f.soundCues || []).length > 0;
-  if (hasContent && !window.confirm('取消这次「' + title + '」吗？取消后现有内容保持不变。')) return;
-  flow7JobAbort(f);
+  const isItem = job.kind === 'item';
+  const cleanName = isItem ? title : ((FLOW7_META[stage] && FLOW7_META[stage].name) || title.replace(/草稿$/, ''));
+  const doAbort = function () {
+    if (f.job && f.job.id === job.id) flow7JobAbort(f);
+  };
+  if (!hasContent || isItem) { doAbort(); return; }
+  workbenchConfirm({
+    title: '要停止正在生成的「' + cleanName + '」吗？',
+    message: '停止后不会写入新内容，当前已有的文本保持不变。',
+    confirmText: '停止生成', cancelText: '继续生成', danger: true
+  }).then(function (ok) { if (ok) doAbort(); });
 }
 function flow7MetaOf(view) {
   return FLOW7_ORDER.map(function (k) { return FLOW7_META[k]; }).find(function (m) { return m.view === view; }) || null;
 }
-function flow7RestoreStageHistory(stage) {
-  const f = flow7State();
-  if (!f) return;
-  const rec = flow7LatestHistory(f, stage, '');
-  if (!rec) { toast('还没有可恢复的历史版本', 'info'); return; }
-  if (flow7JobActive(f)) { toast('正在生成中，请先等待完成或点「取消生成」', 'info'); return; }
-  const name = (FLOW7_META[stage] ? FLOW7_META[stage].name : stage);
-  if (!window.confirm('把「' + name + '」恢复为 ' + flow7TimeAgo(rec.at) + ' 的那一版吗？当前内容会先存入历史，可再次切换回来。')) return;
-  flow7PushHistory(f, { stage: stage, label: name, source: 'manual', snapshot: flow7SnapshotStage(stage, f), text: flow7SerializeStage(stage, f) });
-  flow7ApplyStageSnapshot(stage, rec.snapshot, f);
-  f.done[stage] = false;
-  if (stage === 'shot') f.shotDone = {};
-  f.ver[stage] = (Number(f.ver[stage]) || 0) + 1;
-  const dlg = byId('dlg-diff');
-  if (dlg && dlg.open) dlg.close();
-  flow7WriteToDisk(stage, true).then(function (wr) {
-    if (!wr.ok) {
-      f.error = '已恢复历史版本，但' + flow7SaveFailText(stage, wr);
-      f.errorStage = stage;
-      toast('内容已恢复到页面，但写入项目文件夹失败', 'warn');
-    } else {
-      toast('「' + name + '」已恢复为 ' + flow7TimeAgo(rec.at) + ' 的版本（当前内容已存入历史，可切回）', 'checkCircle');
-    }
-    renderAll();
-  });
+function flow7RestoreStageHistory(stage, hid) {
+  flow7RestoreHistory(stage, '', hid || '');
 }
 
 (function bindFlow7DialogKeys() {
@@ -686,16 +684,28 @@ function flow7RestoreStageHistory(stage) {
   dlgReview.__f7KeysBound = true;
   dlgReview.addEventListener('keydown', function (e) {
     if (root.__vsDestroyed || e.defaultPrevented || !dlgReview.open) return;
+    // Never steal keys from form controls (inputs, textareas, selects) — check BEFORE
+    // arrow-key navigation so caret/selection in inputs keeps working.
+    const t = e.target;
+    const tag = t && t.tagName;
+    if (/^(TEXTAREA|INPUT|SELECT)$/.test(tag || '') || (t && t.isContentEditable)) return;
+    // Native <video controls> handles its own Space/Arrow keys (play/pause, seek).
+    if (tag === 'VIDEO') return;
     if (e.key === 'ArrowLeft') { e.preventDefault(); flow7ReviewStep(flow7State(), -1); return; }
     if (e.key === 'ArrowRight') { e.preventDefault(); flow7ReviewStep(flow7State(), 1); return; }
-    const tag = e.target && e.target.tagName;
-    if (/^(TEXTAREA|INPUT|SELECT)$/.test(tag || '')) return;
     const v = byId('dlg-review-video');
     if (!v) return;
-    if (e.key === ' ' && !v.paused) { e.preventDefault(); v.pause(); }
-    if (e.key === 'Enter' && v.paused) { e.preventDefault(); const pr = v.play(); if (pr && pr.catch) pr.catch(function () {}); }
+    if (e.key === ' ') {
+      // Always preventDefault when a video is present: pressing Space must never
+      // activate a focused button (e.g. 「分镜定稿」). Space toggles both ways.
+      e.preventDefault();
+      if (v.paused) { const pr = v.play(); if (pr && pr.catch) pr.catch(function () {}); }
+      else v.pause();
+      return;
+    }
+    if (e.key === 'Enter' && v.paused && tag !== 'BUTTON' && tag !== 'A') {
+      e.preventDefault();
+      const pr = v.play(); if (pr && pr.catch) pr.catch(function () {});
+    }
   });
 })();
-
-
-

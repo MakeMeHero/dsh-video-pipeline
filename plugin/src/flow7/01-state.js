@@ -3,11 +3,12 @@
 // Runs inside bootWorkbench(root, bridge, initial) scope.
 // ============================================================================
 const FLOW7_ORDER = FLOW7_SHARED_CONFIG.map(function (s) { return s.key; });
+// TERMS is injected at the top of bootWorkbench from FLOW7_TERMS (lib/flow7-config.js).
 const FLOW7_META = {};
 const FLOW7_UPSTREAM_MAP = {};
 const FLOW7_NEXT_STAGE = {};
 FLOW7_SHARED_CONFIG.forEach(function (s) {
-  FLOW7_META[s.key] = { view: s.view, name: s.name, dir: s.subdir, file: s.file, icon: s.icon };
+  FLOW7_META[s.key] = { view: s.view, name: s.name, dir: s.subdir, file: s.file, icon: s.icon, desc: s.desc || '' };
   if (s.upstream) {
     FLOW7_UPSTREAM_MAP[s.key] = s.upstream;
     FLOW7_NEXT_STAGE[s.upstream] = s.key;
@@ -31,37 +32,42 @@ function flow7VerSeed(value) {
   return out;
 }
 const FLOW7_OLD_VIEW_MAP = { board: 'fs-shot', script: 'fs-script', assets: 'fs-char', studio: 'fs-keyframe', compose: 'fs-sound' };
+function flow7UpstreamDescText(upStage) {
+  const upName = (FLOW7_META[upStage] && FLOW7_META[upStage].name) || '';
+  const tpl = (TERMS.upstream && TERMS.upstream.descTemplate) || '上游「{name}」已更新，本模块内容尚未同步。';
+  return tpl.replace('{name}', upName);
+}
 const FLOW7_TODO_HINT = {
-  script: '输入描述生成剧本，可直接手改；定稿后若角色为空则自动生成（已有内容不覆盖）',
-  char: '复制提示词去外部平台生图，图片直接拖到角色卡或点「导入图片」即可；定稿后若脚本为空则自动生成',
-  storyboard: '生成全局风格与画幅定调 + 分镜脚本表，可直接修改；定稿后若关键帧为空则自动生成（已有内容不覆盖）',
-  keyframe: '图片直接拖到首帧/尾帧槽位、点导入或 Ctrl+V 粘贴，由插件自动落盘；定稿后生成镜头提示词',
-  shot: '视频提示词已按每镜槽位参考图自动适配写法，一键复制去即梦；每个镜头单独定稿，全部定稿后本模块变绿',
-  sound: '生成可直接复制去 AI 音乐/音效工具的整体 BGM 与逐镜音效提示词；确认后定稿',
-  final: '成片可拖入或导入到 ' + flow7DirOf('final') + ' 带声播放验收后定稿；不上传成片也可直接点「确认成片定稿」完成流程'
+  script: '输入描述生成剧本，可直接手改；定稿后若「角色」为空则自动生成角色提示词（已有内容不覆盖）',
+  char: '复制提示词去外部平台生图，图片直接拖到角色卡或点「导入图片」即可；定稿后若「脚本」为空则自动生成脚本',
+  storyboard: '生成全局风格与画幅 + 分镜脚本表，可直接修改；定稿后若「关键帧」为空则自动生成关键帧提示词',
+  keyframe: '图片直接拖到首帧/尾帧槽位、点导入或 Ctrl+V 粘贴，会自动保存到项目文件夹；定稿后若「分镜」为空则自动生成分镜提示词',
+  shot: '分镜提示词已按每镜槽位参考图自动适配写法，一键复制去即梦；每个镜头单独定稿，全部定稿后本模块标为已定稿',
+  sound: '生成可直接复制去 AI 音乐/音效工具的整体 BGM 与逐镜音效建议；确认后定稿',
+  final: '成片可拖入或导入到 ' + flow7DirOf('final') + ' 带声播放验收后定稿；不导入成片也可直接点「确认成片定稿」完成流程'
 };
 const FLOW7_BUSY_TEXT = {
   script: '正在调用模型生成剧本…（通常 10–60 秒，请稍候）',
   char: '正在调用模型生成角色提示词…（通常 10–60 秒，请稍候）',
-  storyboard: '正在调用模型生成分镜脚本…（通常 20–90 秒，请稍候）',
+  storyboard: '正在调用模型生成脚本…（通常 20–90 秒，请稍候）',
   keyframe: '正在调用模型生成关键帧提示词…（通常 20–90 秒，请稍候）',
   shot: '正在调用模型生成各镜头分镜提示词…（通常 20–90 秒，请稍候）',
   sound: '正在调用模型生成声音建议…（通常 10–40 秒，请稍候）'
 };
 const FLOW7_DONE_TEXT = {
-  script: '已生成剧本草稿，可自行修改后点「剧本定稿」',
-  char: '已生成角色提示词草稿',
-  storyboard: '已生成分镜脚本草稿，可修改后定稿',
-  keyframe: '已生成关键帧提示词草稿',
-  shot: '已生成各镜头分镜提示词草稿，请逐镜检查并定稿',
-  sound: '已生成声音建议草稿'
+  script: '已生成剧本（未定稿），可自行修改后点「剧本定稿」',
+  char: '已生成角色提示词（未定稿）',
+  storyboard: '已生成脚本（未定稿），可修改后点「脚本定稿」',
+  keyframe: '已生成关键帧提示词（未定稿）',
+  shot: '已生成各镜头分镜提示词（未定稿），请逐镜检查并定稿',
+  sound: '已生成声音建议（未定稿）'
 };
 const FLOW7_CONFIRM_BUSY = {
-  script: '正在保存剧本定稿并生成角色提示词…（通常 10–60 秒）',
-  char: '正在保存角色定稿并生成脚本…（通常 20–90 秒）',
-  storyboard: '正在保存脚本定稿并生成关键帧提示词…（通常 20–90 秒）',
-  keyframe: '正在保存关键帧定稿并生成分镜提示词…（通常 20–90 秒）',
-  sound: '正在保存声音方案定稿…',
+  script: '正在保存剧本定稿…',
+  char: '正在保存角色定稿…',
+  storyboard: '正在保存脚本定稿…',
+  keyframe: '正在保存关键帧提示词定稿…',
+  sound: '正在保存声音建议定稿…',
   final: '正在保存成片确认…'
 };
 const FLOW7_CONFIRM_DONE = {
@@ -70,7 +76,7 @@ const FLOW7_CONFIRM_DONE = {
   storyboard: '脚本已定稿，已自动生成关键帧提示词 → 去「关键帧」模块查看',
   keyframe: '关键帧提示词已定稿，已自动生成分镜提示词 → 去「分镜」模块查看',
   shot: '分镜提示词已定稿',
-  sound: '声音方案已定稿',
+  sound: '声音建议已定稿',
   final: '成片已确认定稿'
 };
 
@@ -221,7 +227,7 @@ function flow7SingleTargetMeta(kind, key, f) {
   }
   if (kind === 'charGlobal') {
     const basisOk = !!String(f.scriptText || '').trim();
-    return { kind, key: '', target: { kind: 'charGlobal' }, stage: 'storyboard', title: '全局风格与画幅定调', aria: '重新生成全局风格与画幅定调',
+    return { kind, key: '', target: { kind: 'charGlobal' }, stage: 'storyboard', title: TERMS.product.globalStyle, aria: '按要求改写' + TERMS.product.globalStyle,
       basisLabel: '当前剧本与角色提示词', existing: f.globalStyle, doneLocked: !!f.done.storyboard, lockScope: 'module',
       basisOk, basisMsg: '请先在「剧本」模块完成剧本' };
   }
@@ -286,14 +292,125 @@ function f7ItemRegenBtn(kind, key, f) {
 function flow7RevisionExisting(kind, key, f) {
   if (kind === 'keyframe') {
     const row = (f.keyframes || []).find(function (x) { return String(x.label) === String(key); }) || {};
-    return '首帧 prompt：\n' + String(row.prompt || '') + '\n\n配套尾帧 lastPrompt（默认保持不变）：\n' + String(row.lastPrompt || '');
+    return '首帧提示词（本次改写目标）：\n' + String(row.prompt || '') + '\n\n现有尾帧提示词（仅供衔接参考，本次不改动）：\n' + (String(row.lastPrompt || '').trim() ? String(row.lastPrompt) : '（空）');
   }
   if (kind === 'storyboard') {
     const row = (f.storyboard || []).find(function (x) { return String(x.label) === String(key); }) || {};
-    return '建议秒数 dur：' + String(row.dur || '') + '\n综合脚本 combined：\n' + String(row.combined || '') + '\n\n声音设计 sound：\n' + String(row.sound || '');
+    return '建议时长（秒）：' + String(row.dur || '') + '\n\n画面脚本（景别与运镜 / 画面动作 / 转场，本次改写目标）：\n' + String(row.combined || '') + '\n\n音乐与音效（本次保持不变）：\n' + (String(row.sound || '').trim() ? String(row.sound) : '（空）') + '\n\n剪映切镜建议（本次保持不变）：\n' + (String(row.jianyingTransition || '').trim() ? String(row.jianyingTransition) : '（空）');
   }
   const m = flow7SingleTargetMeta(kind, key, f);
   return m ? String(m.existing || '') : '';
+}
+
+// Pure target text sent to the model as revision.existing (never the display-labelled preview above).
+function flow7RevisionTargetText(kind, key, f) {
+  const m = flow7SingleTargetMeta(kind, key, f);
+  return m ? String(m.existing || '') : '';
+}
+
+// Keyframe history uses distinct itemKeys per slot ('<label>:first' / '<label>:last')
+// so first-frame and last-frame snapshots never share a bucket. Legacy plain-label
+// keyframe buckets ('keyframe|1') mixed both fields and are refused for auto-restore.
+function flow7KeyframeSlotFromItemKey(itemKey) {
+  const s = String(itemKey == null ? '' : itemKey);
+  if (s.slice(-6) === ':first') return { slot: 'first', label: s.slice(0, -6) };
+  if (s.slice(-5) === ':last') return { slot: 'last', label: s.slice(0, -5) };
+  return null;
+}
+
+// Capture ONLY the structured fields belonging to one history item (null when the
+// target row/card does not exist, so callers can refuse to fake a restore).
+function flow7CaptureItemFields(stage, itemKey, f) {
+  if (!f || !itemKey) return null;
+  if (stage === 'keyframe') {
+    const parsed = flow7KeyframeSlotFromItemKey(itemKey);
+    if (!parsed) return null;
+    const kf = (f.keyframes || []).find(function (x) { return String(x.label) === String(parsed.label); });
+    if (!kf) return null;
+    return parsed.slot === 'first' ? { prompt: String(kf.prompt || '') } : { lastPrompt: String(kf.lastPrompt || '') };
+  }
+  if (stage === 'char') {
+    const cp = (f.charPrompts || []).find(function (c) { return String(c.key) === String(itemKey); });
+    return cp ? { prompt: String(cp.prompt || '') } : null;
+  }
+  if (stage === 'storyboard') {
+    if (String(itemKey) === 'global') return { globalStyle: String(f.globalStyle || '') };
+    const row = (f.storyboard || []).find(function (r) { return String(r.label) === String(itemKey); });
+    return row ? { dur: String(row.dur || ''), combined: String(row.combined || ''), sound: String(row.sound || ''), jianyingTransition: String(row.jianyingTransition || '') } : null;
+  }
+  if (stage === 'shot') {
+    const sp = (f.shotPrompts || []).find(function (s) { return String(s.label) === String(itemKey); });
+    return sp ? { prompt: String(sp.prompt || '') } : null;
+  }
+  if (stage === 'sound') {
+    if (String(itemKey) === 'bgm') return { bgm: String(f.soundBgm || '') };
+    const cue = (f.soundCues || []).find(function (c) { return String(c.label) === String(itemKey); });
+    return cue ? { sfx: String(cue.sfx || '') } : null;
+  }
+  return null;
+}
+
+// Plain text of an item snapshot for line-diff display and the legacy itemText field.
+function flow7ItemFieldsDisplayText(stage, itemKey, fields) {
+  if (!fields || typeof fields !== 'object') return '';
+  if (stage === 'keyframe') {
+    const parsed = flow7KeyframeSlotFromItemKey(itemKey);
+    if (parsed && parsed.slot === 'last') return String(fields.lastPrompt || '');
+    return String(fields.prompt || '');
+  }
+  if (stage === 'char' || stage === 'shot') return String(fields.prompt || '');
+  if (stage === 'storyboard') return String(itemKey) === 'global' ? String(fields.globalStyle || '') : String(fields.combined || '');
+  if (stage === 'sound') return String(itemKey) === 'bgm' ? String(fields.bgm || '') : String(fields.sfx || '');
+  return '';
+}
+
+// Apply structured fields to ONE item only. Missing keys are left untouched
+// (never overwritten with ''). Returns false without mutating anything when the
+// target item or the primary field is missing.
+function flow7ApplyItemFields(stage, itemKey, fields, f) {
+  if (!f || !itemKey || !fields || typeof fields !== 'object') return false;
+  const has = function (k) { return fields[k] !== undefined && fields[k] !== null && typeof fields[k] === 'string'; };
+  if (stage === 'keyframe') {
+    const parsed = flow7KeyframeSlotFromItemKey(itemKey);
+    if (!parsed) return false;
+    const kf = (f.keyframes || []).find(function (x) { return String(x.label) === String(parsed.label); });
+    if (!kf) return false;
+    if (parsed.slot === 'first') { if (!has('prompt')) return false; kf.prompt = fields.prompt; }
+    else { if (!has('lastPrompt')) return false; kf.lastPrompt = fields.lastPrompt; }
+    kf.edited = true;
+    return true;
+  }
+  if (stage === 'char') {
+    const cp = (f.charPrompts || []).find(function (c) { return String(c.key) === String(itemKey); });
+    if (!cp || !has('prompt')) return false;
+    cp.prompt = fields.prompt; cp.edited = true; return true;
+  }
+  if (stage === 'storyboard') {
+    if (String(itemKey) === 'global') {
+      if (!has('globalStyle')) return false;
+      f.globalStyle = fields.globalStyle; return true;
+    }
+    const row = (f.storyboard || []).find(function (r) { return String(r.label) === String(itemKey); });
+    if (!row || !has('combined')) return false;
+    row.combined = fields.combined;
+    if (has('dur')) row.dur = fields.dur;
+    if (has('sound')) row.sound = fields.sound;
+    if (has('jianyingTransition')) row.jianyingTransition = fields.jianyingTransition;
+    row.edited = true;
+    return true;
+  }
+  if (stage === 'shot') {
+    const sp = (f.shotPrompts || []).find(function (s) { return String(s.label) === String(itemKey); });
+    if (!sp || !has('prompt')) return false;
+    sp.prompt = fields.prompt; sp.edited = true; return true;
+  }
+  if (stage === 'sound') {
+    if (String(itemKey) === 'bgm') { if (!has('bgm')) return false; f.soundBgm = fields.bgm; return true; }
+    const cue = (f.soundCues || []).find(function (c) { return String(c.label) === String(itemKey); });
+    if (!cue || !has('sfx')) return false;
+    cue.sfx = fields.sfx; return true;
+  }
+  return false;
 }
 
 // ---------------- Disk load / save ----------------

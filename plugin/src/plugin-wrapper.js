@@ -56,12 +56,12 @@ function WorkbenchPage() {
         return fetch('/video-workbench/api/state', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(snapshot) })
           .then(function (r) {
             return r.json().catch(function () { return null; }).then(function (j) {
-              if (!r.ok || !j || !j.ok) throw new Error('HTTP ' + r.status);
+              if (!r.ok || !j || !j.ok) throw new Error((j && j.error) ? String(j.error) : ('HTTP ' + r.status));
               if (j.state && typeof j.state === 'object') {
                 syncedState = mergeStatePatch(syncedState, snapshot);
                 if (j.state.skinUpdatedAt != null) syncedState.skinUpdatedAt = j.state.skinUpdatedAt;
                 if (j.state.skin) syncedState.skin = j.state.skin;
-                if (runtime && j.state.skin && runtime.getState().skin !== j.state.skin && Number(j.state.skinUpdatedAt || 0) >= Number(runtime.getState().skinUpdatedAt || 0) && typeof runtime.setSkin === 'function') runtime.setSkin(j.state.skin, j.state.skinUpdatedAt);
+                if (runtime && j.state.skin && runtime.getState().skin !== j.state.skin && Number(j.state.skinUpdatedAt || 0) > Number(runtime.getState().skinUpdatedAt || 0) && typeof runtime.setSkin === 'function') runtime.setSkin(j.state.skin, j.state.skinUpdatedAt);
               }
             });
           })
@@ -75,7 +75,11 @@ function WorkbenchPage() {
       }
     };
     const onSkinEvent = function (ev) {
-      if (!disposed && runtime && ev && ev.detail && ev.detail.skin) runtime.setSkin(ev.detail.skin, ev.detail.skinUpdatedAt);
+      if (!disposed && runtime && ev && ev.detail && ev.detail.skin) {
+        // Skin switches must persist immediately through the serialized save chain; relying on later edits
+        // to piggyback a save leaves state.json on the previous skin after a reload.
+        if (runtime.setSkin(ev.detail.skin, ev.detail.skinUpdatedAt)) saveNow();
+      }
     };
     window.addEventListener('dsh-video-workbench:skin', onSkinEvent);
     fetch('/video-workbench/api/state', { headers: { accept: 'application/json' }, cache: 'no-store' })
@@ -261,9 +265,9 @@ function BundleSkinSettings() {
         let effortField = '';
         if (curModel && curModel.reasoning && curModel.reasoning.efforts && curModel.reasoning.efforts.length) {
           const curEffort = (sel && sel.reasoningEffort) || '';
-          let eOpts = '<option value="">' + escHtml('模型默认推理强度' + (curModel.reasoning.defaultEffort ? '（' + curModel.reasoning.defaultEffort + '）' : '')) + '</option>';
+          let eOpts = '<option value="">' + escHtml('模型默认推理强度' + (curModel.reasoning.defaultEffort ? '（' + curModel.reasoning.defaultEffort + '）' : '（跟随模型自身默认）')) + '</option>';
           curModel.reasoning.efforts.forEach(function (ef) {
-            eOpts += '<option value="' + escHtml(ef.id) + '">' + escHtml(ef.name + (ef.name !== ef.id ? '（' + ef.id + '）' : '')) + '</option>';
+            eOpts += '<option value="' + escHtml(ef.id) + '">' + escHtml(ef.name + (String(ef.name).toLowerCase() !== String(ef.id).toLowerCase() ? '（' + ef.id + '）' : '')) + '</option>';
           });
           effortField = '<div class="vs-bmodel-field"><label class="vs-bmodel-label" for="vs-bmodel-effort">推理强度（可选）</label>' +
             '<select id="vs-bmodel-effort" class="vs-bmodel-select" data-vs-effort-select' + (modelSaving ? ' disabled' : '') + '>' + eOpts + '</select></div>';
@@ -274,7 +278,7 @@ function BundleSkinSettings() {
           '<select id="vs-bmodel-select" class="vs-bmodel-select" data-vs-model-select aria-label="生成模型"' + (modelSaving ? ' disabled' : '') + '>' + opts + '</select></div>' +
           effortField +
           '<button type="button" class="vs-bmodel-btn" data-vs-model-refresh' + (modelSaving ? ' disabled' : '') + '>刷新模型列表</button></div>' +
-          (eff ? '<div class="vs-bmodel-effective">当前生效模型：<code>' + escHtml(eff.provider + '/' + eff.model) + '</code>' + (eff.reasoningEffort ? ' · 推理强度 ' + escHtml(eff.reasoningEffort) : '') + '</div>' : '') +
+          (eff ? '<div class="vs-bmodel-effective">当前生效模型：<code>' + escHtml(eff.provider + '/' + eff.model) + '</code>' + (eff.reasoningEffort ? ' · 推理强度 ' + escHtml(eff.reasoningEffort) : ' · 推理强度：模型默认（不强制 low）') + '</div>' : '') +
           '<div class="vs-bmodel-meta">共 ' + totalModels + ' 个可选模型，来自 DSH ' + groups.length + ' 个提供方分组。用于剧本、角色提示词、脚本、关键帧、分镜提示词与声音建议的生成 / 重新生成；点选立即生效并自动保存。</div>' +
           (modelData.catalogError ? '<div class="vs-bmodel-warn">模型目录读取异常：' + escHtml(modelData.catalogError) + '</div>' : '') +
           (modelData.failures.length ? '<div class="vs-bmodel-warn">部分提供方读取失败：' + escHtml(modelData.failures.slice(0, 3).map(function (f) { return (f.name || f.id) + '（' + f.message + '）'; }).join('；')) + '</div>' : '') +

@@ -16,23 +16,44 @@ function dshAccepts(runtimeVersion) {
   return semver.satisfies(runtimeVersion, pkg.engines.dsh, { includePrerelease: true });
 }
 
+// Some marketplace listings / third-party checks call semver.satisfies without
+// includePrerelease (strict default). Prerelease versions only match when a comparator
+// in the same OR-branch carries a prerelease tag with the same [major, minor, patch]
+// tuple — hence the explicit 0.4.0-alpha.1 branch. When DSH ships a 0.4.1-alpha/rc series
+// and default-mode checks matter, extend with `|| >=0.4.1-alpha.1 <0.5.0-0`.
+function dshAcceptsStrictDefault(runtimeVersion) {
+  return semver.satisfies(runtimeVersion, pkg.engines.dsh);
+}
+
 test('manifest version, lockfile and publishConfig stay consistent for market release', () => {
-  assert.equal(pkg.version, '0.2.0');
+  assert.equal(pkg.version, '0.2.1');
+  assert.ok(semver.valid(pkg.version), 'version is valid semver');
   assert.equal(lock.version, pkg.version);
   assert.equal(lock.packages[''].version, pkg.version);
+  assert.equal(lock.packages[''].name, pkg.name);
   assert.equal(lock.packages[''].engines.dsh, pkg.engines.dsh);
+  assert.ok(fs.existsSync(path.join(pluginDir, 'README.md')), 'README.md exists so npm package page has docs');
   assert.equal(pkg.publishConfig.access, 'public');
   assert.equal(pkg.publishConfig.registry, 'https://registry.npmjs.org');
   assert.equal(pkg.dependencies, undefined, 'no runtime dependencies that could shadow host packages');
 });
 
 test('engines.dsh admits DSH 0.3.0-rc.2+ and 0.4.x prereleases, rejects older and 0.5+ hosts', () => {
-  assert.equal(pkg.engines.dsh, '>=0.3.0-rc.2 <0.5.0-0');
+  assert.equal(pkg.engines.dsh, '>=0.3.0-rc.2 <0.4.0-0 || >=0.4.0-alpha.1 <0.5.0-0');
   for (const version of ['0.3.0-rc.2', '0.3.0-rc.4', '0.3.0', '0.4.0-alpha.3', '0.4.0-rc.1', '0.4.0', '0.4.2']) {
     assert.equal(dshAccepts(version), true, 'expected compatible: ' + version);
   }
   for (const version of ['0.2.0', '0.3.0-rc.1', '0.5.0-0', '0.5.0-rc.1', '0.5.0', '1.0.0']) {
     assert.equal(dshAccepts(version), false, 'expected incompatible: ' + version);
+  }
+});
+
+test('engines.dsh 0.4.0 prereleases are also visible to strict default semver checks (no includePrerelease)', () => {
+  for (const version of ['0.3.0-rc.2', '0.3.0', '0.4.0-alpha.1', '0.4.0-beta.2', '0.4.0-rc.1', '0.4.0', '0.4.5']) {
+    assert.equal(dshAcceptsStrictDefault(version), true, 'strict semver should accept: ' + version);
+  }
+  for (const version of ['0.2.9', '0.3.0-rc.1', '0.4.0-0', '0.5.0-0', '0.5.0-rc.1', '0.5.0']) {
+    assert.equal(dshAcceptsStrictDefault(version), false, 'strict semver should reject: ' + version);
   }
 });
 

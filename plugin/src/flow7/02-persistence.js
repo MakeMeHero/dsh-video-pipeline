@@ -13,6 +13,14 @@ function flow7WriteToDisk(stage, quiet, keepalive, fOverride) {
   const p = fOverride ? null : curP();
   const payload = flow7PayloadFor(stage, f);
   if (!f || !f.rootDir || (!fOverride && !p) || !payload) return Promise.resolve({ ok: false, error: '当前没有可保存的项目内容' });
+  // Explicit write already carries the newest state: cancel any pending debounce timer
+  // for this stage so it cannot race a second atomic rename to the same file 0.8s later.
+  const projId = p ? p.id : (Object.keys(state.projects || {}).find(function (k) { return state.projects[k] && (state.projects[k].dir === f.rootDir || state.projects[k].flow7Root === f.rootDir); }) || '');
+  if (projId) {
+    const tKey = projId + ':' + stage;
+    if (flow7SaveTimers[tKey]) { clearTimeout(flow7SaveTimers[tKey]); flow7SaveTimers[tKey] = null; }
+    delete flow7DirtyTextStages[tKey];
+  }
   const body = JSON.stringify({ rootDir: f.rootDir, fileKey: stage, payload: payload });
   const opts = { method: 'POST', headers: { 'content-type': 'application/json' }, body: body };
   if (keepalive && body.length < 60000) opts.keepalive = true;
@@ -20,21 +28,27 @@ function flow7WriteToDisk(stage, quiet, keepalive, fOverride) {
     return r.text().then(function (text) {
       let j = null;
       try { j = text ? JSON.parse(text) : null; } catch (e) { /* non-JSON error page */ }
-      if (j && typeof j === 'object' && j.error) return { ok: !!(r.ok && j.ok), error: String(j.error), httpStatus: r.status };
+      if (j && typeof j === 'object' && j.error) {
+        const isRouteMissing = r.status === 405 || (r.status === 404 && (j.code === 'ROUTE_NOT_FOUND' || j.error === 'not found'));
+        const msg = isRouteMissing ? (TERMS.backendOutdated || '插件后端版本过旧，请完全退出并重新启动 DSH（仅刷新页面无效）') : friendlyErrorText(String(j.error));
+        return { ok: !!(r.ok && j.ok), error: msg, httpStatus: r.status, routeMissing: isRouteMissing };
+      }
       if (r.ok && j && j.ok) return { ok: true, httpStatus: r.status };
-      return { ok: false, httpStatus: r.status, error: 'HTTP ' + r.status + (r.status === 404 || r.status === 405 ? '（保存接口不可用：插件后端可能尚未加载最新版本，请重载插件或重启 DSH）' : '') };
+      const fallbackErr = (r.status === 404 || r.status === 405) ? (TERMS.backendOutdated || '插件后端版本过旧，请完全退出并重新启动 DSH（仅刷新页面无效）') : friendlyErrorText('HTTP ' + r.status);
+      return { ok: false, httpStatus: r.status, error: fallbackErr };
     });
   }).then(function (res) {
     if (res.ok) {
       Object.keys(flow7ByProject).forEach(function (k) {
         if (flow7ByProject[k] === f) delete flow7DirtyTextStages[k + ':' + stage];
       });
+      if (f.saveErrorStage === stage) { f.saveErrorStage = ''; f.saveErrorMode = ''; if (f.error && f.errorStage === stage) { f.error = ''; f.errorStage = ''; } }
     }
-    if (!res.ok && !quiet) toast('写入文件夹失败：' + (res.error || '未知错误'), 'warn');
+    if (!res.ok && !quiet) toast('保存到项目文件夹失败：' + (res.error || '未知错误'), 'warn');
     return res;
   }).catch(function (err) {
-    const msg = '网络异常（' + String(err && err.message || err) + '）';
-    if (!quiet) toast('写入文件夹失败：' + msg, 'warn');
+    const msg = friendlyErrorText(String(err && err.message || err || '网络连接中断'));
+    if (!quiet) toast('保存到项目文件夹失败：' + msg, 'warn');
     return { ok: false, error: msg };
   });
 }
@@ -42,9 +56,13 @@ function flow7SaveFailText(stage, res) {
   const meta = FLOW7_META[stage];
   return '保存「' + ((meta && meta.name) || stage) + '」到项目文件夹失败：' + ((res && res.error) || '未知错误');
 }
+function flow7UnsavedErrorText(detail) {
+  const clean = friendlyErrorText(String(detail || '未知错误')).replace(/[。；;]+$/, '');
+  return '内容尚未保存到文件（原因：' + clean + '）。' + (TERMS.unsavedAdvice || '请勿关闭或刷新页面。');
+}
 function flow7SaveGenerated(stage, f) {
   return flow7WriteToDisk(stage, true).then(function (wr) {
-    if (!wr.ok) { f.error = '草稿已生成，但写入项目文件夹失败：' + (wr.error || '未知错误'); f.errorStage = stage; renderAll(); }
+    if (!wr.ok) { f.error = flow7UnsavedErrorText('生成内容后自动保存失败：' + (wr.error || '未知错误')); f.errorStage = stage; f.saveErrorStage = stage; f.saveErrorMode = 'write'; renderAll(); }
     return wr;
   });
 }
@@ -56,11 +74,23 @@ function flow7ScheduleSave(stage) {
   flow7SaveTimers[key] = setTimeout(function () {
     flow7SaveTimers[key] = null;
     flow7WriteToDisk(stage, true, false, f).then(function (wr) {
-      if (wr.ok) { delete flow7DirtyTextStages[key]; return; }
+      if (wr.ok) { delete flow7DirtyTextStages[key]; renderAll(); return; }
       const cur = flow7State();
-      if (cur && cur === f && !root.__vsDestroyed) { f.error = '自动保存草稿到项目文件夹失败：' + (wr.error || '未知错误'); f.errorStage = stage; renderAll(); }
+      if (cur && cur === f && !root.__vsDestroyed) { f.error = flow7UnsavedErrorText('自动保存失败：' + (wr.error || '未知错误')); f.errorStage = stage; f.saveErrorStage = stage; f.saveErrorMode = 'write'; renderAll(); }
     });
   }, 800);
+}
+function flow7RetrySave(stage) {
+  const f = flow7State();
+  if (!f || f.busy || !stage) return;
+  const mode = f.saveErrorMode || '';
+  if (mode === 'confirm') { flow7Confirm(stage); return; }
+  if (mode === 'confirm-all-shot') { flow7ConfirmShot('', true); return; }
+  if (mode.indexOf('confirm-shot:') === 0) { flow7ConfirmShot(mode.slice(13), false); return; }
+  flow7WriteToDisk(stage, true).then(function (wr) {
+    if (wr.ok) { f.error = ''; f.errorStage = ''; f.saveErrorStage = ''; f.saveErrorMode = ''; renderAll(); toast('已保存到项目文件夹', 'check'); }
+    else { f.error = flow7UnsavedErrorText(wr.error || '未知错误'); f.errorStage = stage; f.saveErrorStage = stage; renderAll(); toast('重试保存仍未成功，请勿关闭或刷新页面', 'warn'); }
+  });
 }
 // Flush pending .md autosaves on page hide / unmount so .md stays the only source of truth
 // for text bodies (global state.json no longer stores them).
@@ -98,7 +128,7 @@ function flow7CallGenerate(stage, data, opts) {
     signal: signal
   }).then(function (r) {
     return r.json().catch(function () { return null; }).then(function (j) {
-      return { ok: r.ok && j && j.ok, result: j && j.result, promptMeta: j && j.promptMeta, error: (j && j.error) || ('HTTP ' + r.status) };
+      return { ok: r.ok && j && j.ok, result: j && j.result, promptMeta: j && j.promptMeta, error: (j && j.error) || ('HTTP ' + r.status), code: (j && j.code) || '', status: r.status };
     });
   });
 }
@@ -142,7 +172,7 @@ function flow7LoadDisk(opts) {
     .then(function (data) {
       f.loadingDisk = false; f.diskLoaded = true;
       if (!data || !data.ok) {
-        if (force) toast('读取项目文件夹失败：' + ((data && data.error) || '未知错误'), 'warn');
+        if (force && !(opts && opts.silent)) toast('读取项目文件夹失败：' + friendlyErrorText((data && data.error) || '未知错误'), 'warn');
         return false;
       }
       if (!curP() || curP().id !== pid) return false;
@@ -233,7 +263,7 @@ function flow7LoadDisk(opts) {
         return true;
       }
       if (auto && root.__vsFileDragOver) return true;
-      if (force) toast('已重新扫描项目文件夹：图片 / 视频 / 音频素材已更新', 'refresh');
+      if (force && !(opts && opts.silent)) toast('已重新扫描项目文件夹：图片 / 视频 / 音频素材已更新', 'refresh');
       renderAll();
       flow7RenderInboxBadge();
       return true;
@@ -261,10 +291,11 @@ function flow7EnsureLoaded() {
 })();
 
 // ---------------- Clipboard fast copy button ----------------
-function flow7CopyText(text) {
+function flow7CopyText(text, toastText) {
   const s = String(text == null ? '' : text);
   if (!s.trim()) { toast('没有可复制的内容', 'info'); return; }
-  const done = function () { toast('已复制到剪贴板，可直接粘贴到外部平台', 'check'); };
+  const msg = typeof toastText === 'function' ? toastText() : (toastText || '已复制到剪贴板');
+  const done = function () { toast(msg, 'check'); };
   const fallback = function () {
     try {
       const ta = document.createElement('textarea');
@@ -285,27 +316,50 @@ function flow7JianyingFor(f, label) {
   const shots = (f && f.shotPrompts) || [];
   const idx = shots.findIndex(function (s) { return String(s.label) === String(label); });
   const next = idx >= 0 ? shots[idx + 1] : null;
-  if (!next) return { hasNext: false, nextLabel: '', text: '', isHardCut: true };
+  if (!next) return { hasNext: false, nextLabel: '', text: '', isHardCut: true, effectName: '' };
   const row = ((f && f.storyboard) || []).find(function (r) { return String(r.label) === String(label); }) || {};
   let text = String(row.jianyingTransition || '').replace(/\s+/g, ' ').trim()
     .replace(/^镜头\s*\S+\s*→\s*镜头?\s*\S+\s*[：:]\s*/, '');
+  const quoted = text ? text.match(/「([^」]{1,12})」/) : null;
+  const isHardCut = /^硬切/.test(text) || (/无需转场特效|不加转场特效/.test(text) && !quoted);
+  if (text && !isHardCut && quoted && quoted[1] !== '转场') {
+    return { hasNext: true, nextLabel: String(next.label), text: text, isHardCut: false, effectName: quoted[1].trim() };
+  }
+  if (isHardCut) {
+    return { hasNext: true, nextLabel: String(next.label), text: '硬切（剪映直接拼接，不加转场特效）', isHardCut: true, effectName: '' };
+  }
   if (!text) {
     const m = String(row.combined || '').match(/转场[：:]\s*([^\n]+)/);
     const tr = m ? m[1].trim() : '';
-    if (!tr || /硬切|直接切|无转场/.test(tr)) text = '硬切（剪映直接拼接，不加转场特效）';
-    else text = '参考脚本转场：' + tr + '（可在剪映「转场」面板搜索同名或相近效果；衔接顺畅时可直接硬切）';
+    if (!tr || /硬切|直接切|无转场/.test(tr)) return { hasNext: true, nextLabel: String(next.label), text: '硬切（剪映直接拼接，不加转场特效）', isHardCut: true, effectName: '' };
   }
-  const isHardCut = /^硬切/.test(text) || /无需转场特效|不加转场特效/.test(text);
-  return { hasNext: true, nextLabel: String(next.label), text: text, isHardCut: isHardCut };
+  // Fallback or non-quoted editing technique (e.g. 视线匹配 / J-cut): NOT a fixed Jianying
+  // effect name, so never tell users to search the whole sentence in Jianying's panel.
+  const src = text || '剪辑衔接';
+  const cleanSrc = src.replace(/【[^】]*】/g, '').replace(/^参考脚本转场[：:]\s*/, '').replace(/^脚本建议的衔接方式[：:]\s*/, '');
+  const shortName = cleanSrc.split(/[，,。；（(]/)[0].trim().slice(0, 12) || '剪辑手法';
+  text = '脚本建议的衔接方式：' + shortName + '（这是剪辑手法，不是剪映固定特效名；如需加转场特效，可在剪映「转场」面板搜索叠化、闪白等）';
+  return { hasNext: true, nextLabel: String(next.label), text: text, isHardCut: false, isHandoffOnly: true, effectName: '' };
 }
 function flow7StoryboardAllText(f) {
   return (f.storyboard || []).map(function (r) {
-    return '镜头' + r.label + '（建议 ' + (r.dur || '5') + 's）\n' + String(r.combined || '').trim();
+    return '镜头' + r.label + '（建议 ' + (r.dur || '5') + ' 秒）\n' + String(r.combined || '').trim();
   }).join('\n\n');
 }
+function flow7IsBgmNoneText(text) {
+  const t = String(text || '').trim();
+  return /^【?无需配乐/.test(t) || /^【?无背景音乐[（(]?纯音乐：0/.test(t);
+}
+function flow7IsSfxNoneText(text) {
+  return /^\s*【?无需额外音效/.test(String(text || ''));
+}
 function flow7SoundAllText(f) {
-  const lines = ['【整体背景音乐建议】', String(f.soundBgm || '').trim(), ''];
+  const lines = [];
+  if (String(f.soundBgm || '').trim() && !flow7IsBgmNoneText(f.soundBgm)) {
+    lines.push('【整体背景音乐建议】', String(f.soundBgm || '').trim(), '');
+  }
   (f.soundCues || []).forEach(function (c) {
+    if (!String(c.sfx || '').trim() || flow7IsSfxNoneText(c.sfx)) return;
     lines.push('【镜头 ' + c.label + ' · 音效建议】', String(c.sfx || '').trim(), '');
   });
   return lines.join('\n').trim();
@@ -344,15 +398,39 @@ function flow7CopyPayload(f, key) {
   }
   if (k.indexOf('jianying:') === 0) {
     const info = flow7JianyingFor(f, k.slice(9));
-    return info.hasNext ? info.text : '';
+    return info.hasNext ? (info.effectName || '') : '';
   }
   if (k === 'sound-all') return flow7SoundAllText(f);
-  if (k === 'sound-bgm') return f.soundBgm || '';
+  if (k === 'sound-bgm') return flow7IsBgmNoneText(f.soundBgm) ? '' : (f.soundBgm || '');
   if (k.indexOf('sound:') === 0) {
     const c = (f.soundCues || []).find(function (x) { return String(x.label) === k.slice(6); });
-    return c ? c.sfx : '';
+    return c && !flow7IsSfxNoneText(c.sfx) ? (c.sfx || '') : '';
   }
   return '';
+}
+
+// Per-content copy feedback (A-10 / S-13): name WHAT was copied and where it belongs.
+function flow7CopyToastText(key, text) {
+  const k = String(key || '');
+  const s = String(text || '');
+  const roleHint = s.indexOf('【角色') >= 0 ? '（粘贴后请将【角色代号】对应到平台的参考图位置）' : '';
+  if (k.indexOf('jianying:') === 0) {
+    return s ? ('已复制转场特效名「' + s + '」，可在剪映「转场」面板粘贴搜索') : '已复制';
+  }
+  if (k === 'script') return '已复制剧本正文';
+  if (k === 'global') return '已复制全局风格与画幅比例';
+  if (k === 'storyboard-all') return '已复制整份分镜脚本';
+  if (k.indexOf('storyboard:') === 0) return '已复制镜头 ' + k.slice(11) + ' 画面提示词';
+  if (k === 'keyframes-all') return '已复制全部关键帧提示词' + roleHint;
+  if (k.indexOf('keyframe:') === 0) return '已复制镜头 ' + k.slice(9) + ' 首帧提示词' + roleHint;
+  if (k.indexOf('keyframe-last:') === 0) return '已复制镜头 ' + k.slice(14) + ' 尾帧提示词' + roleHint;
+  if (k.indexOf('char:') === 0) return '已复制角色生图提示词';
+  if (k === 'shots-all') return '已复制全部分镜提示词' + roleHint;
+  if (k.indexOf('shot:') === 0) return '已复制镜头 ' + k.slice(5) + ' 分镜提示词' + roleHint;
+  if (k === 'sound-all') return '已复制全部声音建议（BGM 与逐镜音效）';
+  if (k === 'sound-bgm') return '已复制整体背景音乐（BGM）建议';
+  if (k.indexOf('sound:') === 0) return '已复制镜头 ' + k.slice(6) + ' 音效提示词';
+  return '已复制到剪贴板';
 }
 
 // ---------------- Media helpers (slot bindings + current version + disk fallback) ----------------

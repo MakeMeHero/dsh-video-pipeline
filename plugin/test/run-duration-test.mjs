@@ -16,6 +16,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { launchChromium } from './browser-runtime.mjs';
+import { acceptIfWorkbenchConfirm } from './ui-confirm.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pluginDir = path.resolve(here, '..');
@@ -164,6 +165,7 @@ try {
   })()`);
   await page.waitForFunction(`!!(${SR}) && !!${SR}.querySelector('[data-act="f7-regen"][data-f7-stage="storyboard"]')`);
   await page.locator('.f7-view-head [data-act="f7-regen"][data-f7-stage="storyboard"]').click();
+  await acceptIfWorkbenchConfirm(page);
   await page.waitForFunction(`!!(${SR}) && ${SR}.querySelectorAll('#content .f7-script-row:not(.f7-script-thead)').length === 3 && !${SR}.querySelector('.f7-busybar')`, null, { timeout: 20000 });
   await page.waitForTimeout(500);
   const b5 = await readBoard();
@@ -172,7 +174,7 @@ try {
   const diskPath5 = path.join(fixtureRoot, '03.脚本', '分镜脚本.md');
   const disk5 = fs.existsSync(diskPath5) ? flow7.parseStageContent('storyboard', fs.readFileSync(diskPath5, 'utf8')).storyboardShots : [];
   check('UI 设置 5 秒后生成脚本：模型按镜头长短返回 3 镜 [4,7,3]，页面保留 3 镜原秒数不合并、标题合计一致',
-    b5.count === 3 && b5.durs.join() === '4,7,3' && b5.head.includes('3 镜') && b5.head.includes('合计 14s / 目标 5s'),
+    b5.count === 3 && b5.durs.join() === '4,7,3' && b5.head.includes('3 镜') && b5.head.includes('合计 14 秒 / 目标 5 秒'),
     b5);
   check('5 秒参考分镜落盘 03.脚本/分镜脚本.md 保留 3 行与原秒数',
     disk5.length === 3 && disk5.map((r) => String(r.dur)).join(',') === '4,7,3', JSON.stringify({ disk: disk5.map((r) => ({ label: r.label, dur: r.dur })), writeResponses }));
@@ -190,12 +192,13 @@ try {
   await page.waitForFunction(`!!(${SR}) && !!${SR}.querySelector('.f7-view-head [data-act="f7-regen"][data-f7-stage="storyboard"]')`);
   const callsBefore10 = llmCalls.length;
   await page.locator('.f7-view-head [data-act="f7-regen"][data-f7-stage="storyboard"]').click();
+  await acceptIfWorkbenchConfirm(page);
   await page.waitForFunction(`(() => { const sr = ${SR}; return sr.querySelectorAll('#content .f7-script-row:not(.f7-script-thead)').length === 3 && !sr.querySelector('.f7-busybar') && sr.querySelector('[data-f7="sbDur"]').value === '7'; })()`, null, { timeout: 20000 });
   await page.waitForTimeout(500);
   const b10 = await readBoard();
   const sum10 = b10.durs.reduce((a, d) => a + Number(d), 0);
   check('改为 10 秒后重新生成：保留模型给的 3 镜与秒数 [7,4,3]（总和 14 落在 10–15 区间），不被改写成 2 镜',
-    b10.count === 3 && b10.durs.join() === '7,4,3' && sum10 === 14 && b10.head.includes('3 镜') && b10.head.includes('合计 14s / 目标 10s'), b10);
+    b10.count === 3 && b10.durs.join() === '7,4,3' && sum10 === 14 && b10.head.includes('3 镜') && b10.head.includes('合计 14 秒 / 目标 10 秒'), b10);
   check('10 秒模型请求包含参考总时长 10 秒与 10–15 秒区间、不限制固定镜数',
     llmCalls.slice(callsBefore10).some((c) => c.user.includes('参考总时长：约 10 秒') && c.user.includes('10–15 秒') && !c.user.includes('正好') && c.system.includes('不固定分镜数量')));
 

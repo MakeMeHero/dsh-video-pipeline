@@ -62,30 +62,35 @@ function flow7RunGenerate(stage) {
   if (!f || !p || flow7JobActive(f)) return;
   if (f.busy) { f.busy = ''; f.busyStage = ''; f.busyText = ''; }
   if (stage === 'script' && !String(f.idea || '').trim()) { toast('请先输入想生成的视频描述', 'info'); return; }
-  const hadContent = stage === 'script' ? !!String(f.scriptText || '').trim() : flow7HasStageContent(stage, f);
+  const start = function () {
+    if (root.__vsDestroyed || flow7JobActive(f)) return;
+    const hadContent = stage === 'script' ? !!String(f.scriptText || '').trim() : flow7HasStageContent(stage, f);
+    f.busy = 'generate:' + stage; f.busyStage = stage;
+    f.busyText = FLOW7_BUSY_TEXT[stage] || '正在调用模型生成…'; f.error = ''; f.errorStage = ''; f.saveErrorStage = ''; f.saveErrorMode = '';
+    const title = (TERMS.product && TERMS.product[stage]) || (FLOW7_META[stage] ? FLOW7_META[stage].name : stage);
+    const prevSnap = flow7SnapshotStage(stage, f);
+    const prevText = flow7SerializeStage(stage, f);
+    renderAll();
+    flow7RunJob({
+      stage: stage, kind: 'generate', title: title, text: f.busyText,
+      data: flow7GenerateData(stage, f, p),
+      onDone: function (res) {
+        f.busy = ''; f.busyStage = ''; f.busyText = '';
+        if (hadContent && String(prevText || '').trim()) {
+          flow7PushHistory(f, { stage: stage, label: title, source: 'generate', snapshot: prevSnap, text: prevText });
+        }
+        flow7ApplyGenerated(stage, res.result, f);
+        toast((FLOW7_DONE_TEXT[stage] || '生成完成') + (hadContent ? '（旧版已存入历史，可对比或恢复）' : ''), 'spark');
+      },
+      onFail: function (msg) { f.busy = ''; f.busyStage = ''; f.busyText = ''; }
+    });
+  };
   if (stage === 'script' && String(f.scriptText || '').trim()) {
-    const msg = (f.done.script ? '当前剧本已定稿。' : '') + '重新生成会按当前视频描述替换剧本正文并恢复为未定稿（不会自动覆盖下游已有内容，上游更新会提示），是否继续？';
-    if (!window.confirm(msg)) return;
+    const msg = (f.done.script ? '当前剧本已定稿。' : '') + '重新生成会按当前视频描述替换剧本正文并恢复为未定稿（不会自动覆盖下游已有内容），旧版会自动存入历史。';
+    workbenchConfirm({ title: '要重新生成剧本吗？', message: msg, confirmText: '重新生成' }).then(function (ok) { if (ok) start(); });
+    return;
   }
-  f.busy = 'generate:' + stage; f.busyStage = stage;
-  f.busyText = FLOW7_BUSY_TEXT[stage] || '正在调用模型生成…'; f.error = ''; f.errorStage = '';
-  const title = (FLOW7_META[stage] ? FLOW7_META[stage].name : stage) + '草稿';
-  const prevSnap = flow7SnapshotStage(stage, f);
-  const prevText = flow7SerializeStage(stage, f);
-  renderAll();
-  flow7RunJob({
-    stage: stage, kind: 'generate', title: title, text: f.busyText,
-    data: flow7GenerateData(stage, f, p),
-    onDone: function (res) {
-      f.busy = ''; f.busyStage = ''; f.busyText = '';
-      if (hadContent && String(prevText || '').trim()) {
-        flow7PushHistory(f, { stage: stage, label: title, source: 'generate', snapshot: prevSnap, text: prevText });
-      }
-      flow7ApplyGenerated(stage, res.result, f);
-      toast((FLOW7_DONE_TEXT[stage] || '生成完成') + (hadContent ? '（旧版已存入历史，可对比或恢复）' : ''), 'spark');
-    },
-    onFail: function (msg) { f.busy = ''; f.busyStage = ''; f.busyText = ''; }
-  });
+  start();
 }
 
 function flow7SingleResultValid(kind, r) {
@@ -112,11 +117,14 @@ function flow7ApplyItemResult(kind, key, r, f) {
     f.done.storyboard = false; f.ver.storyboard++;
   } else if (kind === 'storyboard') {
     const row = (f.storyboard || []).find(function (x) { return String(x.label) === String(key); });
-    if (row) { row.dur = r.shot.dur || row.dur; row.combined = r.shot.combined; row.sound = r.shot.sound || ''; row.jianyingTransition = r.shot.jianyingTransition || ''; row.edited = false; }
+    // Keep sound and jianyingTransition untouched on single-row rewrite: sound is not
+    // even shown in the script table, and empty model fields must never clear them.
+    if (row) { row.dur = r.shot.dur || row.dur; row.combined = r.shot.combined; row.edited = false; }
     f.done.storyboard = false; f.ver.storyboard++;
   } else if (kind === 'keyframe') {
     const kf = (f.keyframes || []).find(function (x) { return String(x.label) === String(key); });
-    if (kf) { kf.prompt = r.item.prompt; kf.lastPrompt = String(r.item.lastPrompt || '') || String(kf.lastPrompt || ''); kf.edited = false; }
+    // First-frame rewrite keeps existing tail frame; only fill tail when it was empty.
+    if (kf) { kf.prompt = r.item.prompt; if (!String(kf.lastPrompt || '').trim() && r.item.lastPrompt) kf.lastPrompt = String(r.item.lastPrompt); kf.edited = false; }
     f.done.keyframe = false; f.ver.keyframe++;
   } else if (kind === 'keyframeLast') {
     const kf = (f.keyframes || []).find(function (x) { return String(x.label) === String(key); });
@@ -149,7 +157,7 @@ function flow7AskRevision(meta) {
   instruction.value = ''; instruction.removeAttribute('aria-invalid');
   byId('f7-revise-error').textContent = '';
   byId('f7-revise-lock').textContent = meta.doneLocked
-    ? (meta.lockScope === 'shot' ? '本条已定稿：改写后仅本镜恢复为未定稿，其他镜头不变。' : '本条所属模块已定稿：改写后该模块恢复为未定稿，其他条目不变。')
+    ? (meta.lockScope === 'shot' ? '本条已定稿：改写后仅本镜恢复为未定稿，其他镜头不变；改写前版本自动存入历史。' : '本条所属模块已定稿：改写后该模块恢复为未定稿，其他条目不变；旧版自动存入历史。')
     : '只替换这一条；改写前版本自动存入历史，可对比或恢复。';
   const custom = dlg.querySelector('input[name="f7-revise-mode"][value="custom"]');
   if (custom) custom.checked = true;
@@ -196,6 +204,12 @@ function flow7RegenerateItem(kind, key, revision) {
     m.existing = flow7RevisionExisting(kind, key, f);
     flow7AskRevision(m).then(function (choice) {
       if (choice) flow7RegenerateItem(kind, key, choice.mode === 'regenerate' ? null : choice);
+    }).catch(function (err) {
+      f.busy = ''; f.busyStage = ''; f.busyText = '';
+      f.error = '改写「' + m.title + '」未完成：' + String(err && err.message || err);
+      f.errorStage = m.stage;
+      toast('改写未完成，原内容未改动：' + String(err && err.message || err), 'warn');
+      renderAll();
     });
     return;
   }
@@ -205,31 +219,30 @@ function flow7RegenerateItem(kind, key, revision) {
   renderAll();
   const data = flow7GenerateData(m.stage, f, p);
   data.target = m.target;
-  if (revision) data.revision = { mode: revision.mode, instruction: String(revision.instruction || '').trim(), existing: flow7RevisionExisting(kind, key, f) };
+  if (revision) data.revision = { mode: revision.mode, instruction: String(revision.instruction || '').trim(), existing: flow7RevisionTargetText(kind, key, f) };
   const histStage = kind === 'charGlobal' ? 'storyboard' : m.stage;
-  // charGlobal → storyboard|global; soundBgm → sound|bgm (its meta key is '', which would
-  // otherwise collide with the whole-module history slot and never resolve on restore).
-  const histKey = kind === 'charGlobal' ? 'global' : (kind === 'soundBgm' ? 'bgm' : m.key);
-  const prevItemText = String(m.existing || '');
-  const prevItemLast = kind === 'keyframeLast'
-    ? String(((f.keyframes || []).find(function (x) { return String(x.label) === String(m.key); }) || {}).lastPrompt || '')
-    : (kind === 'storyboard'
-      ? String(((f.storyboard || []).find(function (x) { return String(x.label) === String(m.key); }) || {}).jianyingTransition || '')
-      : '');
+  // Distinct item history slots: global → storyboard|global; soundBgm → sound|bgm;
+  // keyframe first → keyframe|<label>:first; keyframeLast → keyframe|<label>:last.
+  const histKey = kind === 'charGlobal' ? 'global'
+    : (kind === 'keyframe' ? (m.key + ':first')
+      : (kind === 'keyframeLast' ? (m.key + ':last')
+        : (kind === 'soundBgm' ? 'bgm' : m.key)));
+  const prevFields = flow7CaptureItemFields(histStage, histKey, f);
+  const prevItemText = prevFields ? flow7ItemFieldsDisplayText(histStage, histKey, prevFields) : '';
   flow7RunJob({
     stage: m.stage, kind: 'item', itemKey: histKey, title: m.title, text: f.busyText, data: data,
-    errPrefix: '重新生成「' + m.title + '」失败：',
+    errPrefix: '改写「' + m.title + '」失败：',
     onDone: function (res) {
       f.busy = ''; f.busyStage = ''; f.busyText = '';
       if (!flow7SingleResultValid(kind, res.result)) {
-        f.error = '重新生成「' + m.title + '」返回了非单条结果：请完全退出并重新打开 DSH 加载新版插件后端后再试（原内容未改动）';
+        f.error = '改写「' + m.title + '」返回的结果格式不正确，原内容未改动。请直接重试一次；若仍失败，' + TERMS.backendOutdated;
         f.errorStage = m.stage;
-        toast('返回结果格式不符，原内容未改动；请重启 DSH 后重试', 'warn');
+        toast('改写返回格式不符，原内容未改动，请直接重试一次', 'warn');
         renderAll();
         return;
       }
-      if (prevItemText.trim()) {
-        flow7PushHistory(f, { stage: histStage, itemKey: histKey, label: m.title, source: 'revision', itemText: prevItemText, itemLast: prevItemLast });
+      if (prevFields) {
+        flow7PushHistory(f, { stage: histStage, itemKey: histKey, label: m.title, source: 'revision', fields: prevFields, itemText: prevItemText });
       }
       flow7ApplyItemResult(kind, m.key, res.result, f);
       flow7WriteToDisk(m.stage, true).then(function (wr) {
@@ -239,7 +252,7 @@ function flow7RegenerateItem(kind, key, revision) {
           toast('新内容已生成，但写入项目文件夹失败', 'warn');
         } else {
           f.error = ''; f.errorStage = '';
-          toast('已改写「' + m.title + '」，其他条目未改动' + (prevItemText.trim() ? '；旧版已存入历史，可对比或恢复' : ''), 'spark');
+          toast('已改写「' + m.title + '」，其他条目未改动' + (prevFields ? '；旧版已存入历史，可对比或恢复' : ''), 'spark');
         }
       });
     },
@@ -250,19 +263,26 @@ function flow7Regenerate(stage) {
   const f = flow7State();
   if (!f) return;
   if (f.busy || flow7JobActive(f)) { toast('正在生成「' + flow7BusyStageName(f) + '」，请先等待完成或点「取消生成」', 'info'); return; }
+  // Upstream prerequisites checked BEFORE asking for overwrite confirmation (never confirm in vain).
+  if (stage === 'char' && !String(f.scriptText || '').trim()) { toast('请先在「剧本」模块完成剧本', 'info'); return; }
+  if (stage === 'storyboard' && (!String(f.scriptText || '').trim() || !f.charPrompts.length)) { toast('请先完成剧本与角色提示词，再生成脚本', 'info'); return; }
+  if (stage === 'keyframe' && !f.storyboard.length) { toast('请先在「脚本」模块完成脚本', 'info'); return; }
+  if (stage === 'shot' && !f.storyboard.length) { toast('请先在「脚本」模块完成脚本并生成关键帧提示词', 'info'); return; }
+  if (stage === 'sound' && !f.storyboard.length) { toast('请先完成脚本后再生成声音建议', 'info'); return; }
   const hasExisting = stage === 'char' ? (f.charPrompts.length > 0)
     : stage === 'storyboard' ? (f.storyboard.length > 0 || !!String(f.globalStyle || '').trim())
     : stage === 'keyframe' ? f.keyframes.length > 0
     : stage === 'shot' ? f.shotPrompts.length > 0
     : stage === 'sound' ? (!!f.soundBgm || f.soundCues.length > 0) : false;
+  const basisLabel = stage === 'char' ? '当前剧本' : stage === 'storyboard' ? '当前剧本与角色提示词' : stage === 'keyframe' ? '当前脚本' : stage === 'shot' ? '当前脚本与关键帧提示词' : '当前剧本与脚本';
   if (hasExisting) {
-    if (!window.confirm('按最新上游重新生成「' + FLOW7_META[stage].name + '」会覆盖本模块已生成/修改的内容（不会改动上游模块），是否继续？')) return;
+    workbenchConfirm({
+      title: '要重新生成「' + FLOW7_META[stage].name + '」吗？',
+      message: '按' + basisLabel + '重新生成会覆盖本模块当前内容（不会改动上游模块），旧版会自动存入历史，可对比或恢复。',
+      confirmText: '重新生成'
+    }).then(function (ok) { if (ok) flow7RunGenerate(stage); });
+    return;
   }
-  if (stage === 'char' && !String(f.scriptText || '').trim()) { toast('请先在「剧本」模块完成剧本', 'info'); return; }
-  if (stage === 'storyboard' && (!String(f.scriptText || '').trim() || !f.charPrompts.length)) { toast('请先完成剧本与角色定稿，再生成脚本', 'info'); return; }
-  if (stage === 'keyframe' && !f.storyboard.length) { toast('请先在「脚本」模块完成脚本', 'info'); return; }
-  if (stage === 'shot' && !f.storyboard.length) { toast('请先在「脚本」模块完成脚本并生成关键帧提示词', 'info'); return; }
-  if (stage === 'sound' && !f.storyboard.length) { toast('请先完成脚本后再生成声音建议', 'info'); return; }
   flow7RunGenerate(stage);
 }
 // Fresh downstream generation after 定稿 — ONLY invoked when the target module has no existing content.
@@ -291,36 +311,62 @@ function flow7AutoGenerateNext(nextStage, f, p) {
   };
   const spec = specs[nextStage];
   if (!spec) return Promise.resolve();
-  f.busyStage = nextStage; f.busyText = spec.busy; renderAll();
-  return flow7CallGenerate(nextStage, spec.data()).then(function (r) {
-    if (!r.ok) throw new Error(spec.errPrefix + r.error);
+  // Route chained auto-generation through flow7RunJob so it gets the top job bar,
+  // elapsed timer, 「取消生成」 button and f.job-based input locking on nextStage.
+  // quietFail keeps failure reporting in flow7Confirm (single S-06 toast + retry action).
+  return flow7RunJob({
+    stage: nextStage, kind: 'generate',
+    title: (FLOW7_META[nextStage] && FLOW7_META[nextStage].name) || nextStage,
+    text: spec.busy, data: spec.data(), quietFail: true
+  }).then(function (r) {
+    if (r && r.canceled) return { canceled: true };
+    if (!r || !r.ok) {
+      const reason = friendlyErrorText((r && r.error) || '模型生成失败');
+      const e = new Error(spec.errPrefix + reason);
+      e.flow7Reason = reason; e.flow7NextStage = nextStage;
+      throw e;
+    }
     flow7ApplyGenerated(nextStage, r.result, f, true);
+    f.busy = 'save:' + nextStage; f.busyStage = nextStage; f.busyText = '正在保存自动生成的' + ((FLOW7_META[nextStage] && FLOW7_META[nextStage].name) || '') + '…';
+    renderAll();
     return flow7WriteToDisk(nextStage, true).then(function (wr2) {
-      if (!wr2.ok) throw new Error(spec.saveLabel + (wr2.error || '未知错误'));
+      f.busy = ''; f.busyStage = ''; f.busyText = '';
+      if (!wr2.ok) {
+        const reason = friendlyErrorText(wr2.error || '写入项目文件夹失败');
+        const e = new Error(spec.saveLabel + reason);
+        e.flow7Reason = reason; e.flow7NextStage = nextStage;
+        throw e;
+      }
+      return { generated: true };
     });
   }).catch(function (err) {
+    f.busy = ''; f.busyStage = ''; f.busyText = '';
     f.errorStage = nextStage;
+    if (err && typeof err === 'object') err.flow7NextStage = nextStage;
     throw err;
   });
 }
+const FLOW7_RETRY_BTN_TEXT = {
+  char: '生成角色提示词', storyboard: '生成脚本', keyframe: '生成关键帧提示词', shot: '生成分镜提示词'
+};
 function flow7Confirm(stage) {
   const f = flow7State(); const p = curP();
   if (!f || !p) return;
-  if (f.busy) { toast('正在生成「' + flow7BusyStageName(f) + '」，完成后可定稿', 'info'); return; }
+  if (f.busy || flow7JobActive(f)) { toast('正在生成「' + flow7BusyStageName(f) + '」，完成后可定稿', 'info'); return; }
   if (stage === 'script' && !String(f.scriptText || '').trim()) { toast('剧本正文为空，请先生成或填写剧本', 'info'); return; }
   if (stage === 'char' && (!f.charPrompts.length || f.charPrompts.some(function (c) { return !String(c.prompt || '').trim(); }))) { toast('请先生成并补全所有角色的提示词再定稿', 'info'); return; }
-  if (stage === 'storyboard' && (!f.storyboard.length || f.storyboard.some(function (r) { return !String(r.combined || '').trim(); }))) { toast('请先生成并补全所有镜头的综合提示词再定稿', 'info'); return; }
+  if (stage === 'storyboard' && (!f.storyboard.length || f.storyboard.some(function (r) { return !String(r.combined || '').trim(); }))) { toast('请先生成并补全所有镜头的画面提示词再定稿', 'info'); return; }
   if (stage === 'keyframe' && (!f.keyframes.length || f.keyframes.some(function (k) { return !String(k.prompt || '').trim(); }))) { toast('请先生成并补全所有镜头关键帧提示词再定稿', 'info'); return; }
   if (stage === 'sound' && !String(f.soundBgm || '').trim() && !f.soundCues.length) { toast('还没有声音建议，请先生成或填写', 'info'); return; }
   f.busy = 'confirm:' + stage;
-  f.busyStage = FLOW7_NEXT_STAGE[stage] || stage;
+  f.busyStage = stage;
   f.busyText = FLOW7_CONFIRM_BUSY[stage] || '正在保存定稿…'; f.error = ''; f.errorStage = stage;
   let skippedNext = '';
   renderAll();
   Promise.resolve().then(function () {
     if (stage === 'final') { f.done.final = true; return null; }
     return flow7WriteToDisk(stage, true).then(function (wr) {
-      if (!wr.ok) throw new Error(flow7SaveFailText(stage, wr));
+      if (!wr.ok) { const saveErr = new Error(flow7SaveFailText(stage, wr)); saveErr.flow7SaveFailed = true; throw saveErr; }
       f.done[stage] = true;
       const nextStage = FLOW7_NEXT_STAGE[stage] || '';
       if (!nextStage) return null;
@@ -328,20 +374,46 @@ function flow7Confirm(stage) {
       if (flow7HasStageContent(nextStage, f)) { skippedNext = nextStage; return null; }
       return flow7AutoGenerateNext(nextStage, f, p);
     });
-  }).then(function () {
-    f.busy = ''; f.busyStage = ''; f.busyText = ''; f.error = ''; f.errorStage = '';
-    if (skippedNext) {
+  }).then(function (chainRes) {
+    f.busy = ''; f.busyStage = ''; f.busyText = ''; f.error = ''; f.errorStage = ''; f.saveErrorStage = ''; f.saveErrorMode = '';
+    if (chainRes && chainRes.canceled) {
+      const nextMeta = FLOW7_META[FLOW7_NEXT_STAGE[stage]] || { name: '下游内容' };
+      toast(FLOW7_META[stage].name + '已定稿并保存，已取消自动生成「' + nextMeta.name + '」', 'info');
+    } else if (skippedNext) {
       toast(FLOW7_META[stage].name + '已定稿并保存；「' + FLOW7_META[skippedNext].name + '」已有内容，已保留未自动覆盖（可在「' + FLOW7_META[skippedNext].name + '」模块点「重新生成」手动更新）', 'checkCircle');
     } else {
       const finalSkipped = stage === 'final' && !flow7FallbackFinalVideos(f, curP()).length;
-      toast(finalSkipped ? '未放入成片，已直接确认定稿完成流程' : (FLOW7_CONFIRM_DONE[stage] || '已定稿'), 'checkCircle');
+      toast(finalSkipped ? '已确认完成（当前未放入成片视频），全流程已结束' : (FLOW7_CONFIRM_DONE[stage] || '已定稿'), 'checkCircle');
     }
     renderAll();
   }).catch(function (err) {
     f.busy = ''; f.busyStage = ''; f.busyText = '';
-    const msg = String(err && err.message || err);
-    f.error = /保存|写入项目文件夹失败/.test(msg) ? msg : msg + '（可稍后在下一模块点「重新生成」重试）';
-    toast('定稿未完成，请查看页面顶部提示', 'warn');
+    const cleanReason = (err && err.flow7Reason) || friendlyErrorText(err && err.message || err);
+    const nextStage = err && err.flow7NextStage;
+    if (nextStage && f.done[stage]) {
+      // Upstream write + done succeeded; only downstream auto-generation failed.
+      // Never claim "定稿未完成", never say "下一模块" from the downstream page itself.
+      const nextMeta = FLOW7_META[nextStage] || { name: nextStage, view: '' };
+      const upName = FLOW7_META[stage].name;
+      const btnText = FLOW7_RETRY_BTN_TEXT[nextStage] || '重新生成';
+      f.error = cleanReason + '（上游「' + upName + '」已定稿并保存；可在本页点下方「' + btnText + '」或右上「重新生成」按钮重试）';
+      f.errorStage = nextStage;
+      toast(upName + '已定稿并保存，但自动生成「' + nextMeta.name + '」失败：' + cleanReason, {
+        type: 'warn', icon: 'warn',
+        actionLabel: '前往「' + nextMeta.name + '」重试',
+        onAction: function () { if (nextMeta.view) { state.view = nextMeta.view; renderAll({ resetScroll: true }); } }
+      });
+    } else if (err && err.flow7SaveFailed) {
+      f.error = flow7UnsavedErrorText(friendlyErrorText(cleanReason));
+      f.errorStage = stage;
+      f.saveErrorStage = stage;
+      f.saveErrorMode = 'confirm';
+      toast('定稿内容尚未保存到文件，请勿关闭或刷新页面', { type: 'warn', icon: 'warn' });
+    } else {
+      f.error = cleanReason;
+      f.errorStage = stage;
+      toast('定稿未完成：' + cleanReason, { type: 'warn', icon: 'warn' });
+    }
     renderAll();
   });
 }
@@ -361,35 +433,38 @@ function flow7UnlockAllShot() {
   renderAll();
   toast('已解锁全部镜头，可修改分镜提示词后逐镜重新定稿', 'info');
 }
-function flow7ConfirmShot(label, all) {
+function flow7ConfirmShot(label, all, afterFn) {
   const f = flow7State();
-  if (!f || f.busy) return;
+  if (!f || f.busy || flow7JobActive(f)) return Promise.resolve(false);
   if (all) {
-    if (!f.shotPrompts.length || f.shotPrompts.some(function (it) { return !String(it.prompt || '').trim(); })) { toast('请先补全所有镜头的分镜提示词', 'info'); return; }
+    if (!f.shotPrompts.length || f.shotPrompts.some(function (it) { return !String(it.prompt || '').trim(); })) { toast('请先补全所有镜头的分镜提示词', 'info'); return Promise.resolve(false); }
     f.busy = 'confirm-all-shot'; f.busyStage = 'shot'; f.busyText = '正在保存全部分镜提示词定稿…'; renderAll();
-    flow7WriteToDisk('shot', true).then(function (wr) {
+    return flow7WriteToDisk('shot', true).then(function (wr) {
       f.busy = ''; f.busyStage = ''; f.busyText = '';
-      if (!wr.ok) { f.error = flow7SaveFailText('shot', wr); f.errorStage = 'shot'; toast('保存失败：' + (wr.error || '未知错误'), 'warn'); renderAll(); return; }
+      if (!wr.ok) { f.error = flow7UnsavedErrorText(friendlyErrorText(wr.error || '未知错误')); f.errorStage = 'shot'; f.saveErrorStage = 'shot'; f.saveErrorMode = 'confirm-all-shot'; toast('定稿内容尚未保存到文件，请勿关闭或刷新页面', 'warn'); renderAll(); return false; }
       f.shotPrompts.forEach(function (it) { f.shotDone[it.label] = true; });
-      f.error = '';
-      toast(FLOW7_CONFIRM_DONE.shot, 'checkCircle');
+      f.error = ''; f.saveErrorStage = ''; f.saveErrorMode = '';
+      toast(TERMS.shotConfirmDoneAll, 'checkCircle');
       renderAll();
       if (typeof afterFn === 'function') afterFn();
+      else if (flow7Review.open) flow7RenderReview();
+      return true;
     });
-    return;
   }
   const it = (f.shotPrompts || []).find(function (x) { return String(x.label) === String(label); });
-  if (!it || !String(it.prompt || '').trim()) { toast('该镜分镜提示词为空，请先补全', 'info'); return; }
+  if (!it || !String(it.prompt || '').trim()) { toast('该镜分镜提示词为空，请先补全', 'info'); return Promise.resolve(false); }
   f.busy = 'shot:' + label; f.busyStage = 'shot'; f.busyText = '正在保存镜头 ' + label + ' 的分镜定稿…'; renderAll();
-  flow7WriteToDisk('shot', true).then(function (wr) {
+  return flow7WriteToDisk('shot', true).then(function (wr) {
     f.busy = ''; f.busyStage = ''; f.busyText = '';
-    if (!wr.ok) { f.error = flow7SaveFailText('shot', wr); f.errorStage = 'shot'; toast('保存失败：' + (wr.error || '未知错误'), 'warn'); renderAll(); return; }
+    if (!wr.ok) { f.error = flow7UnsavedErrorText(friendlyErrorText(wr.error || '未知错误')); f.errorStage = 'shot'; f.saveErrorStage = 'shot'; f.saveErrorMode = 'confirm-shot:' + label; toast('本镜定稿尚未保存到文件，请勿关闭或刷新页面', 'warn'); renderAll(); return false; }
     f.shotDone[label] = true;
-    f.error = '';
+    f.error = ''; f.saveErrorStage = ''; f.saveErrorMode = '';
     const pr = flow7ShotProgress(f);
-    toast(pr.done >= pr.total ? '全部镜头分镜已定稿，分镜模块已变绿' : ('镜头 ' + label + ' 分镜已定稿（' + pr.done + '/' + pr.total + '）'), 'checkCircle');
+    toast(pr.done >= pr.total ? TERMS.shotConfirmDoneAll : ('镜头 ' + label + ' 分镜已定稿（' + pr.done + '/' + pr.total + '）'), 'checkCircle');
     renderAll();
     if (typeof afterFn === 'function') afterFn();
+    else if (flow7Review.open) flow7RenderReview();
+    return true;
   });
 }
 function flow7UnlockShot(label) {
@@ -398,15 +473,16 @@ function flow7UnlockShot(label) {
   delete f.shotDone[label];
   f.error = '';
   renderAll();
+  if (flow7Review.open) flow7RenderReview();
   toast('已解锁镜头 ' + label + '，修改后请重新定稿', 'info');
 }
-const FLOW7_RESET_FALLBACK = '将重置当前项目在插件里保存的 7 模块文本与定稿进度（不会删除项目文件夹里的任何文件），是否继续？';
+const FLOW7_RESET_FALLBACK = '将清除当前项目 7 个模块的定稿状态与上游更新标记，并清空「想生成的视频描述」输入框；已写入固定 Markdown 的剧本与提示词文本会保留并重新载入，不会删除任何素材文件。是否继续？';
 let flow7ResetResolve = null;
 
 function flow7AskReset() {
   const dlg = byId('dlg-flow7-reset');
   if (!dlg || typeof dlg.showModal !== 'function') {
-    return Promise.resolve(window.confirm(FLOW7_RESET_FALLBACK));
+    return workbenchConfirm({ title: '要重置当前项目的定稿进度吗？', message: FLOW7_RESET_FALLBACK, confirmText: '确认重置', danger: true });
   }
   const nameEl = byId('f7-reset-project-name');
   if (nameEl) nameEl.textContent = (curP() && curP().name) || '当前项目';
@@ -418,7 +494,7 @@ function flow7AskReset() {
       dlg.showModal();
     } catch (e) {
       flow7ResetResolve = null;
-      resolve(window.confirm(FLOW7_RESET_FALLBACK));
+      workbenchConfirm({ title: '要重置当前项目的定稿进度吗？', message: FLOW7_RESET_FALLBACK, confirmText: '确认重置', danger: true }).then(resolve);
     }
   });
 }

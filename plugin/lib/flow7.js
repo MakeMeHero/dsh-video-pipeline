@@ -121,7 +121,7 @@ export function createFlow7Project(rootInput, projectName, rootResolver) {
 /** Safe absolute path for a fixed stage file inside root. Never creates folders on read. */
 function stageFileAbs(rootReal, key, createParent) {
   const spec = getFlow7Spec(key);
-  if (!spec || !spec.file) throw Object.assign(new Error('该模块不支持文本落盘：' + key), { status: 400 });
+  if (!spec || !spec.file) throw Object.assign(new Error('该模块不支持文本保存到文件：' + key), { status: 400 });
   const dirAbs = path.resolve(rootReal, spec.subdir);
   const fileAbs = path.resolve(dirAbs, spec.file);
   if (!normKey(fileAbs).startsWith(normKey(dirAbs + path.sep))) {
@@ -142,11 +142,27 @@ export function atomicWriteText(fileAbs, text) {
   const tmp = fileAbs + '.tmp-' + process.pid + '-' + Date.now().toString(36) + '-' + randomUUID().slice(0, 8);
   try {
     fs.writeFileSync(tmp, text, 'utf8');
-    fs.renameSync(tmp, fileAbs);
+    renameWithRetrySync(tmp, fileAbs);
   } catch (err) {
     try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch { /* ignore */ }
     throw err;
   }
+}
+
+// Windows antivirus / indexer briefly holds handles after a rename; retry EPERM/EBUSY
+// with short backoff (max ~105ms total) instead of failing a legitimate save.
+export function renameWithRetrySync(src, dst) {
+  const backoff = [0, 15, 30, 60];
+  let lastErr = null;
+  const sab = new Int32Array(new SharedArrayBuffer(4));
+  for (let i = 0; i < backoff.length; i++) {
+    if (backoff[i] > 0) Atomics.wait(sab, 0, 0, backoff[i]);
+    try { fs.renameSync(src, dst); return; } catch (err) {
+      lastErr = err;
+      if (!err || (err.code !== 'EPERM' && err.code !== 'EBUSY' && err.code !== 'EACCES')) throw err;
+    }
+  }
+  throw lastErr;
 }
 
 // ---------------- Markdown serializers & parsers (round-trip safe) ----------------
@@ -250,7 +266,7 @@ export function serializeStageContent(key, payload) {
       return lines.join('\n') + '\n';
     }
     default:
-      throw Object.assign(new Error('未知落盘类型：' + key), { status: 400 });
+      throw Object.assign(new Error('未知的保存文件类型：' + key), { status: 400 });
   }
 }
 
@@ -584,7 +600,25 @@ function normalizeShotDur(value) {
   return String(Number.isFinite(n) && n > 0 ? Math.min(60, Math.max(1, Math.round(n))) : 5);
 }
 
-const CHAR_REF_ONLY_RULE = '角色写法硬约束：正文里凡是要指代角色，只能写成【角色A】【角色B】这种格式（【角色 + 角色代号 key + 】，必须与输入「角色代号对照表」里的 tag 完全一致）。严禁出现角色的本名、外号或昵称（例如剧本里的“红铃铛小羊”这类名字必须改写成对应的【角色A】，原名一个字都不能留在正文里），严禁写不加括号的“角色A”，也严禁写发型发色、毛色、五官脸型、配饰、服装款式颜色材质、体型等任何外貌特征（只写姿态、朝向、位置、动作与道具状态，角色外貌由角色参考图提供）';
+const CHAR_REF_ONLY_RULE = '角色写法硬约束：正文里凡是要指代角色，只能写成【角色A】【角色B】这种格式（直接写【角色A】，方括号内紧跟代号字母、不留空格，必须与输入「角色代号对照表」里的 tag 完全一致）。严禁出现角色的本名、外号或昵称（例如剧本里的“红铃铛小羊”这类名字必须改写成对应的【角色A】，原名一个字都不能留在正文里），严禁写不加括号的“角色A”，也严禁写发型发色、毛色、五官脸型、配饰、服装款式颜色材质、体型等任何外貌特征（只写姿态、朝向、位置、动作与道具状态，角色外貌由角色参考图提供）';
+
+// Shot prompts go directly to external text-to-video tools. Only shots WITH reference images
+// can rely on 【角色A】 + @图片N; pure text-to-video shots (case D) must carry appearance anchors.
+const CHAR_SHOT_REF_RULE = '角色写法按该镜参考图实况区分：情况 A/B/C（有参考图）只写【角色A】【角色B】这种格式指代角色（直接写【角色A】，括号内紧跟字母不留空格，与对照表 tag 完全一致），不写本名外号或外貌（外貌由随附参考图锁定）；情况 D（未导入任何参考图的文生视频镜头）严禁只写【角色A】代号、严禁只写本名外号——必须直接用简短具体的外貌锚点（发型、年龄段、标志性服装等，提炼自输入的「角色外观资料」）描写人物指代角色，情况 D 正文里不出现【角色A】字样';
+
+function formatCharAppearanceForPrompt(data) {
+  const list = (data && data.charPrompts) || [];
+  if (!Array.isArray(list) || !list.length) return '角色外观资料：（未提供角色外观文本；情况 D 请依据剧本给出简短外貌特征锚点）';
+  const lines = [];
+  list.slice(0, 12).forEach(function (c, i) {
+    if (!c) return;
+    const key = String(c.key || String.fromCharCode(65 + i)).trim();
+    const raw = String(c.prompt || c.desc || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+    if (raw) lines.push('- 角色' + key + '（内部代号【角色' + key + '】，仅供识别身份）外观资料：' + raw);
+  });
+  if (!lines.length) return '角色外观资料：（未提供角色外观文本；情况 D 请依据剧本给出简短外貌特征锚点）';
+  return '角色外观资料（仅供无参考图的情况 D 提炼外貌锚点使用；有参考图的情况 A/B/C 不要把这些外貌写进正文）：\n' + lines.join('\n');
+}
 
 function escapeRegExp(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -677,10 +711,10 @@ function buildLlmPrompt(stage, d) {
           '三条切镜铁律：① 换场景必须切镜（地点空间改变、时间跳跃、现实与回忆/梦境切换一律切镜，严禁跨场景一镜到底）；② 场景不变且动作/视线/情绪/对话连贯就不切，用镜内运镜与走位承接，合并成 5–15 秒一镜到底，严禁每到 5 秒就切镜、严禁把连贯表演拆成多个 4–5 秒碎片（目标总时长 ≤15 秒且同场景连贯时通常 1 镜到底；单段确需超 15 秒才在连续动作闭合点衔接切分）；③ 确需切镜时要适当切，切后景别/机位/信息要有有效变化（如远景切近景看表情细节、近景拉回全景交代空间、说话者切关键听者反应），避免相邻同景别同角度原地硬切，也不为景别花样切碎连贯表演。\n' +
           '时长与镜数原则：不固定分镜数量，也不按每镜约 5 秒等分——先按上述切镜判断决定镜头边界，再随每个镜头应该的长短给 dur（常规叙事 5–12 秒、一镜到底 5–15 秒，仅短促反应插入可 1–4 秒；关键台词逐字保留、按自然语速给足时间，不为凑秒数删词或让人物加速说话）。\n' +
           '参考总时长约 ' + dur + ' 秒，不用严格固定秒数：各镜 dur 之和贴近该参考值即可，允许在参考值基础上适当增加 0–5 秒（即总和落在 ' + dur + '–' + (dur + 5) + ' 秒之间）。剧情完整、同场景连贯一镜到底与自然语速优先于卡秒数。完成判断后直接输出 JSON。\n' +
-          '剪映切镜特效建议（jianyingTransition，每镜必填字符串）：写本镜结束 → 下一镜开始在剪映里怎么接。默认硬切不加特效（包括远景切近景等常规景别切换与普通换场景），写「硬切（剪映直接拼接，不加转场特效）」；只有时间流逝、回忆/梦境进出、情绪冲击、运动模糊衔接等确有必要时，才给剪映「转场」面板里真实常见的特效名（如叠化/闪白/闪黑/模糊/光效/推近/拉远/色散等），格式「剪映「叠化」· 0.4秒 — 一句理由」（特效名用中文直角引号「」包住，建议时长 0.2–0.6 秒、不超 0.8 秒）。最后一镜后面无镜头，jianyingTransition 写空字符串 ""。须与 combined 的「转场：」段一致。\n' +
+          '剪映切镜特效建议（jianyingTransition，每镜必填字符串）：写本镜结束 → 下一镜开始在剪映里怎么接。默认硬切不加特效（包括远景切近景等常规景别切换与普通换场景），写「硬切（剪映直接拼接，不加转场特效）」；只有时间流逝、回忆/梦境进出、情绪冲击、运动模糊衔接等确有必要时，才给剪映「转场」面板里真实常见的特效名（如叠化/闪白/闪黑/模糊/光效/推近/拉远/色散等），格式固定为：剪映「特效名」· 0.4秒 — 一句理由（例如值直接写：剪映「叠化」· 0.4秒 — 跨场景过渡；字符串最外层不加引号，特效名保留一层中文直角引号「」，建议时长 0.2–0.6 秒、不超 0.8 秒）。最后一镜后面无镜头，jianyingTransition 写空字符串 ""。须与 combined 的「转场：」段一致。\n' +
           'JSON 结构（cutPlan 必须在 shots 前面）：{"globalStyle":"全局风格与画幅定调（含画幅、美术风格、色彩色调、材质/胶片质感、跨镜头一致性锁）","aspect":"如 16:9 或 9:16","cutPlan":[{"beat":"剧情连续节拍简述","scene":"地点·时间/空间状态","needCut":true,"reason":"首镜开场/换场景必切/同场景连贯不切合并入上镜/景别切换理由等","estDur":"8"}],"shots":[{"label":"1","dur":"8","combined":"景别与运镜：...\\n画面与角色动作：...\\n转场：...","sound":"该镜对白/拟音/环境声设计","jianyingTransition":"硬切（剪映直接拼接，不加转场特效）"}]}\n' +
           '画幅写法硬性要求：globalStyle 里画幅只写成「X:Y 画幅」（如「9:16 画幅」），绝不写「竖画幅/横画幅/竖屏/横屏」等方向词，也不写「1080×1920 / 1920×1080」等像素分辨率。\n' +
-          '要求：cutPlan 为非空数组且逐条给出 needCut 与 reason；globalStyle 必填且具体可直接指导生图与视频风格统一；aspect 与 globalStyle 里声明的画幅一致；label 用 1、2、3… 顺序镜号（数量由切镜判断决定）；dur 为不小于 1 的整数秒纯数字字符串（优先 5–15 秒，单镜不超 15 秒除非剧情极短或用户手调）；combined 必须同时含「景别与运镜：」「画面与角色动作：」「转场：」三段内容（冒号用中文全角：）；' + CHAR_REF_ONLY_RULE + '；sound 写清该镜实际可听见的声音（逐字台词、拟音与环境底声写清），非画内 BGM 留给声音模块统一设计。',
+          '要求：cutPlan 为非空数组且逐条给出 needCut 与 reason；globalStyle 必填且具体可直接指导生图与视频风格统一；aspect 与 globalStyle 里声明的画幅一致；label 用 1、2、3… 顺序镜号（数量由切镜判断决定）；dur 为不小于 1 的整数秒纯数字字符串（优先 5–15 秒，单镜不超 15 秒除非剧情极短或用户手调）；combined 必须同时含「景别与运镜：」「画面与角色动作：」「转场：」三段内容（冒号用中文全角：），且 combined 内不写 0-3秒 之类数字时间段（用起势/随后/最后自然节拍）；' + CHAR_REF_ONLY_RULE + '；sound 写清该镜实际可听见的声音（逐字台词、拟音与环境底声写清），非画内 BGM 留给声音模块统一设计。',
         user: '参考总时长：约 ' + dur + ' 秒（非严格固定，各镜 dur 之和可在 ' + dur + '–' + (dur + 5) + ' 秒之间，允许比参考值多 0–5 秒）\n分镜数量与单镜长短：不设固定镜数、不按 5 秒等分；先输出 cutPlan 判断哪里必须切、哪里同场景连贯合并为 5–15 秒一镜到底，再生成 shots\n\n已定稿剧本：\n' + String(d.scriptText || '').slice(0, 8000) +
           '\n\n参考画幅：' + String(d.aspect || '16:9') +
           (String(d.globalStyle || '').trim() ? '\n现有全局风格参考（可沿用或优化定调）：\n' + String(d.globalStyle) : '') +
@@ -704,9 +738,10 @@ function buildLlmPrompt(stage, d) {
       out = {
         system: common + '\n' + STAGE_MARKERS.shot + '\n任务：根据已定稿脚本、关键帧提示词与 user 里给出的各镜头槽位参考图实况，为每一个镜头生成可直接复制去即梦/Seedance 的「视频生成提示词 / 视频描述」。\n' +
           'JSON 结构：{"items":[{"label":"1","prompt":"完整视频生成提示词"}]}\n' +
-          '要求：items 数量与输入脚本镜头数完全一致，label 一一对应；每个镜头严格根据它的参考图实况选择规则包中的情况 A/B/C/D 写法，写清有序动作变化与可验证落点、一个主导运镜、该镜同期声（对白逐字且只出现一次）及该情况要求的锚点句；单条 prompt 对应一段一镜到底视频（动作密度匹配该镜脚本 dur，支持 5–15 秒长镜连续递进，正文内不写切镜/切换机位指令）；不把画幅、时长设置参数、分辨率写进正文，不用数字时间戳，不堆画质词。' + CHAR_REF_ONLY_RULE + '。上游脚本/关键帧文本里若已出现角色本名外号（如“红铃铛小羊”）或外貌词，只提取动作与站位，角色一律改写为【角色A】格式。',
+          '要求：items 数量与输入脚本镜头数完全一致，label 一一对应；每个镜头严格根据它的参考图实况选择规则包中的情况 A/B/C/D 写法，写清有序动作变化与可验证落点、一个主导运镜、该镜同期声（对白逐字且只出现一次）及该情况要求的锚点句；单条 prompt 对应一段一镜到底视频（动作密度匹配该镜脚本 dur，支持 5–15 秒长镜连续递进，正文内不写切镜/切换机位指令）；不把画幅、时长设置参数、分辨率写进正文，不用数字时间戳（即使脚本残留数字时间段也改为自然节拍），不堆画质词。' + CHAR_SHOT_REF_RULE + '。',
         user: '全局风格：' + String(d.globalStyle || '') + '；画幅：' + String(d.aspect || '') +
           '\n' + formatCharRosterForPrompt(d) +
+          '\n' + formatCharAppearanceForPrompt(d) +
           '\n已定稿脚本：\n' + JSON.stringify(d.shots || []) +
           '\n已定稿关键帧提示词：\n' + JSON.stringify(d.keyframes || []) +
           '\n\n' + formatShotRefsForPrompt(d.shotRefs, null),
@@ -716,8 +751,8 @@ function buildLlmPrompt(stage, d) {
     case 'sound':
       out = {
         system: common + '\n' + STAGE_MARKERS.sound + '\n任务：综合剧本与脚本（含各镜声音设计），按内置声音提示词规则输出可直接复制去 AI 音乐/音效工具生成音频的整体 BGM 提示词和逐镜音效提示词。\n' +
-          'JSON 结构：{"bgm":"可直接复制的整体背景音乐生成提示词（全局曲风与速度区间、纯音乐声明与主奏乐器、按剧情分段的乐器进出与能量编排、不压人声、收尾方式）","cues":[{"label":"1","sfx":"该镜关键声音提示词（只写1个核心声音，15-40字一句话）"}]}\n' +
-          '要求：每镜 sfx 只保留 1 个最关键的声音（优先关键动作音效，无突出动作声才写环境底声），15-40 字一句话；同场环境底声只在首镜简写一次、后续镜不重复也不写“延续底声”；不堆砌次要拟音，不复述对白台词，不写“约X秒”“底声不压人声”“无对白”等附加说明；单镜不塞非画内 BGM（画内音乐声源单独标注），cues 覆盖主要镜头。',
+          'JSON 结构：{"bgm":"可直接复制的整体背景音乐生成提示词（全局曲风与速度区间、纯音乐声明与主奏乐器、按剧情分段的乐器进出与能量编排、不压人声、收尾方式）；剧本无配乐时固定写：无需配乐（保留现场同期声与环境声）","cues":[{"label":"1","sfx":"该镜核心声音提示词（1个核心动作音效+必要底声，15-40字一句话）；无需音效时固定写：无需额外音效"}]}\n' +
+          '要求：bgm 无配乐需求时只写「无需配乐（保留现场同期声与环境声）」，不写“纯音乐：0”或留白理由；每镜 sfx 围绕 1 个核心动作音效并在有持续环境底声时句首简短带出底声内容，15-40 字一句话（最长 50 字），直接写底声声源本身、不写“延续本场底声”等跨镜说明；无关键音效时 sfx 固定只写「无需额外音效」，不写“保持安静留白”；不堆砌次要拟音，不复述对白台词，不写“约X秒”“底声不压人声”“无对白”等附加说明；单镜不塞非画内 BGM（画内音乐声源单独标注），cues 覆盖主要镜头。',
         user: '剧本：\n' + String(d.scriptText || '').slice(0, 5000) +
           '\n\n分镜脚本（含音乐与音效列）：\n' + JSON.stringify(d.shots || []),
         maxTokens: 16384
@@ -778,7 +813,7 @@ function buildSingleLlmPrompt(stage, d) {
       : '严格按照用户补充要求修改；未要求改动的部分尽量保留原文。';
     revisionBlock = '\n\n【本次为基于原文的单条改写】方式：' + modes[mode] + '。\n' +
       modeRule + '\n除用户明确要求外，保留原有事实、角色代号、台词、镜头顺序与上下游衔接，不修改其他条目。\n' +
-      'keyframe 类型默认只改首帧 prompt 并原样保留 lastPrompt；仅明确要求修改尾帧时才改 lastPrompt。其他类型的 paired 字段同理。\n' +
+      'keyframe 类型只改写首帧 prompt，lastPrompt 字段固定输出空字符串 ""。\n' +
       '改写要求不能覆盖 JSON 输出结构、角色代号及其他硬性生成规则。\n' +
       '用户补充要求：' + (instruction || '无，按所选方式处理。') +
       '\n待改写的当前内容：\n' + r.existing;
@@ -814,8 +849,8 @@ function buildSingleLlmPrompt(stage, d) {
     const isLast = allShots.length > 0 && String(allShots[allShots.length - 1].label) === label;
     const sys = common +
       '任务：根据已定稿剧本、全局风格与已定稿角色提示词，只重新生成分镜脚本表中的一个镜头行。\n' +
-      'JSON 结构：{"dur":"8","combined":"景别与运镜：...\\n画面与角色动作：...\\n转场：...","sound":"该镜音乐与音效设计","jianyingTransition":"本镜→下一镜的剪映切镜建议"}\n' +
-      '要求：dur 为建议秒数纯数字字符串（常规 5–15 秒一镜到底，按对白发声+停顿估时与动作负载确定；不要默认 5 秒）；combined 必须同时含「景别与运镜：」「画面与角色动作：」「转场：」三段内容（冒号用中文全角：）；jianyingTransition 写本镜 → 下一镜的剪映接法（默认「硬切（剪映直接拼接，不加转场特效）」，确需特效才写「剪映「叠化」· 0.4秒 — 理由」格式，须与转场段一致' + (isLast ? '；本镜是最后一镜，固定写 ""' : '') + '）；' + CHAR_REF_ONLY_RULE + '；与前后镜头起止边界自然相接。';
+      'JSON 结构：{"dur":"8","combined":"景别与运镜：...\\n画面与角色动作：...\\n转场：...","sound":"雨声底声持续，脚步踩水声由远及近","jianyingTransition":"剪映「叠化」· 0.4秒 — 跨场景过渡"}\n' +
+      '要求：dur 为建议秒数纯数字字符串（常规 5–15 秒一镜到底，按对白发声+停顿估时与动作负载确定；不要默认 5 秒）；combined 必须同时含「景别与运镜：」「画面与角色动作：」「转场：」三段内容（冒号用中文全角：）；combined 内不写数字时间段（用起势/随后/最后自然节拍）；sound 只写该镜实际可听见的同期声/音效，不写非画内背景音乐曲风；jianyingTransition 值按上面 JSON 示例直接写干净字符串（默认硬切时写 硬切（剪映直接拼接，不加转场特效），最外层不加引号，须与转场段一致' + (isLast ? '；本镜是最后一镜，固定写 ""' : '') + '）；' + CHAR_REF_ONLY_RULE + '；与前后镜头起止边界自然相接。';
     const user = '已定稿剧本：\n' + String(d.scriptText || '').slice(0, 8000) +
       '\n\n全局风格与画幅：\n' + String(d.globalStyle || '') + ' (' + String(d.aspect || '') + ')' +
       '\n\n' + formatCharRosterForPrompt(d) +
@@ -839,13 +874,13 @@ function buildSingleLlmPrompt(stage, d) {
       return withMeta({ system: sysLast + pack.text, user: userLast, maxTokens: 8192 });
     }
     const sys = common +
-      '任务：根据已定稿脚本、角色提示词与全局风格，只生成一个镜头的「关键帧首帧生图提示词」及配套「尾帧提示词」（首尾成对）。\n' +
-      'JSON 结构：{"prompt":"完整首帧生图提示词","lastPrompt":"完整尾帧生图提示词"}\n' +
-      '要求：prompt 只投影首帧起点静止画面（构图、机位景别、出场角色身份、姿态与空间位置、光影与画风，删掉终点才有的状态），可直接生图不写“同上”；lastPrompt 只投影同一空间与同一组角色下本镜终点的静止画面。' + CHAR_REF_ONLY_RULE + '（生图时角色外貌由随附的角色参考图提供）。';
+      '任务：根据已定稿脚本、角色提示词与全局风格，只重新生成一个镜头的「关键帧首帧生图提示词」。\n' +
+      'JSON 结构：{"prompt":"完整首帧生图提示词","lastPrompt":""}\n' +
+      '要求：prompt 只投影首帧起点静止画面（构图、机位景别、出场角色身份、姿态与空间位置、光影与画风，删掉终点才有的状态），可直接生图不写“同上”；lastPrompt 字段固定输出空字符串 ""，不要生成尾帧内容。' + CHAR_REF_ONLY_RULE + '（生图时角色外貌由随附的角色参考图提供）。';
     const user = '全局风格：' + String(d.globalStyle || '') + '；画幅：' + String(d.aspect || '') +
       '\n' + formatCharRosterForPrompt(d) +
       '\n已定稿分镜脚本：\n' + JSON.stringify(d.shots || d.storyboardShots || []) +
-      '\n\n本次单项重生成目标：镜头 label="' + label + '" 的首帧关键帧提示词及配套尾帧 lastPrompt。该镜脚本行：' + JSON.stringify(targetRow) + revisionBlock;
+      '\n\n本次单项重生成目标：镜头 label="' + label + '" 的首帧关键帧提示词 prompt（只改首帧，不改动尾帧；lastPrompt 固定返回 ""）。该镜脚本行：' + JSON.stringify(targetRow) + revisionBlock;
     return withMeta({ system: sys + pack.text, user, maxTokens: 8192 });
   }
   if (kind === 'shot') {
@@ -853,11 +888,12 @@ function buildSingleLlmPrompt(stage, d) {
     const sys = common +
       '任务：根据已定稿脚本、关键帧提示词与该镜槽位参考图实况，只生成一个镜头可直接去即梦/Seedance 的「视频生成提示词 / 视频描述」。\n' +
       'JSON 结构：{"prompt":"完整分镜视频提示词"}\n' +
-      '要求：严格按该镜参考图实况在规则包的情况 A/B/C/D 中选一种写法，写清有序动作变化与可验证落点、一个主导运镜、该镜同期声（对白逐字只出现一次）及对应锚点句；不写画幅/时长设置参数/分辨率/数字时间戳，不堆画质词。' + CHAR_REF_ONLY_RULE + '。上游脚本/关键帧文本里的角色本名外号或外貌词不要照抄，统一改成【角色A】代号。';
+      '要求：严格按该镜参考图实况在规则包的情况 A/B/C/D 中选一种写法，写清有序动作变化与可验证落点、一个主导运镜、该镜同期声（对白逐字只出现一次）及对应锚点句；不写画幅/时长设置参数/分辨率/数字时间戳（脚本残留数字时间段改为自然节拍），不堆画质词。' + CHAR_SHOT_REF_RULE + '。';
     const user = '全局风格：' + String(d.globalStyle || '') + '；画幅：' + String(d.aspect || '') +
       '\n' + formatCharRosterForPrompt(d) +
       '\n已定稿脚本：\n' + JSON.stringify(d.shots || []) +
       '\n已定稿关键帧提示词：\n' + JSON.stringify(d.keyframes || []) +
+      '\n' + formatCharAppearanceForPrompt(d) +
       '\n\n' + formatShotRefsForPrompt(d.shotRefs, label) +
       '\n\n本次单项重生成目标：镜头 label="' + label + '" 的分镜视频提示词。该镜脚本行：' + JSON.stringify(targetRow) + revisionBlock;
     return withMeta({ system: sys + pack.text, user, maxTokens: 8192 });
@@ -866,7 +902,7 @@ function buildSingleLlmPrompt(stage, d) {
     const sys = common +
       '任务：综合剧本与脚本，按内置声音提示词规则只重新生成整体背景音乐 BGM 的可复制 AI 音乐生成提示词（不改各镜音效提示词）。\n' +
       'JSON 结构：{"bgm":"可直接复制的整体 BGM 生成提示词（曲风与 BPM 区间、纯音乐声明与主奏乐器、分段乐器进出与能量曲线、不压人声、收尾方式）"}\n' +
-      '要求：只输出可直接粘贴去音乐工具的完整提示词，不输出建议列表或解释，与各镜音效协调。';
+      '要求：只输出可直接粘贴去音乐工具的完整提示词或固定结论（剧本明确无配乐时只写：无需配乐（保留现场同期声与环境声），不写“纯音乐：0”或留白理由），不输出建议列表或解释，与各镜音效协调。';
     const user = '剧本：\n' + String(d.scriptText || '').slice(0, 5000) +
       '\n\n分镜脚本（含音乐与音效列）：\n' + JSON.stringify(d.shots || []) +
       '\n\n现有各镜音效建议（供 BGM 协调参考，不要重新生成它们）：\n' + JSON.stringify(d.soundCues || []) +
@@ -877,8 +913,8 @@ function buildSingleLlmPrompt(stage, d) {
   const cueRow = (d.shots || []).find(function (r) { return labelKey(r.label) === label; }) || {};
   const sys = common +
     '任务：综合剧本与脚本，按内置声音提示词规则只重新生成某一个镜头可直接复制去 AI 音效工具的音效提示词（不改其他镜头）。\n' +
-    'JSON 结构：{"sfx":"该镜关键声音提示词（只写1个核心声音，15-40字一句话）"}\n' +
-    '要求：只保留该镜 1 个最关键的声音（优先关键动作音效，无突出动作声才写环境底声），15-40 字一句话；同场非首镜不重复写环境底声；不堆砌次要拟音，不复述对白台词，不写“约X秒”“底声不压人声”等附加说明，不写抽象情绪词，不塞非画内 BGM。';
+    'JSON 结构：{"sfx":"该镜核心声音提示词（1个核心动作音效+必要底声，15-40字一句话）；无需音效时固定写：无需额外音效"}\n' +
+    '要求：围绕该镜 1 个核心动作音效并在该场景有持续环境底声时句首简短带出底声声源，15-40 字一句话（最长 50 字），直接写底声内容不写“延续前镜/延续本场”等跨镜说明（这条会单独复制去生成音频）；无需额外音效时只写「无需额外音效」，不写“保持安静留白”；不堆砌次要拟音，不复述对白台词，不写“约X秒”“底声不压人声”等附加说明，不写抽象情绪词，不塞非画内 BGM。';
   const user = '剧本：\n' + String(d.scriptText || '').slice(0, 5000) +
     '\n\n分镜脚本（含音乐与音效列）：\n' + JSON.stringify(d.shots || []) +
     '\n\n当前整体背景音乐建议（配合参考，不要改动）：\n' + String(d.bgm || '') +
@@ -1073,7 +1109,7 @@ export function normalizeStageResult(stage, obj, data) {
 export async function runFlow7Generate(opts) {
   const { llm, selection, stage, data, timeoutMs = 180000, signal = null } = opts;
   if (!llm || typeof llm.stream !== 'function') {
-    throw Object.assign(new Error('DSH 模型服务（ctx.llm）不可用，请确认已在 DSH 中配置模型。'), { status: 503 });
+    throw Object.assign(new Error('模型服务暂不可用，请确认已在 DSH 中配置可用模型。'), { status: 503 });
   }
   if (!selection || !selection.provider || !selection.model) {
     throw Object.assign(new Error('未找到 DSH 默认模型选择，请先在 DSH 设置里选择默认模型。'), { status: 503 });
@@ -1139,7 +1175,9 @@ export async function runFlow7Generate(opts) {
   let lastErr = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     const tokenLimit = attempt === 0 ? maxTokens : Math.min(maxTokens * 2, 65536);
-    const effort = (attempt > 0 && lastFailureKind === 'budget') ? 'low' : (explicitEffort || 'low');
+    // User chose "模型默认推理强度" (explicitEffort === '') -> omit reasoningEffort so the
+    // model's true default applies (not an implicit forced 'low'). Budget retry still drops to low.
+    const effort = (attempt > 0 && lastFailureKind === 'budget') ? 'low' : explicitEffort;
     try {
       let out;
       try {
@@ -1173,7 +1211,13 @@ export async function runFlow7Generate(opts) {
   if (lastErr && lastErr.isLlmApiError) {
     throw Object.assign(new Error(lastErr.message || '模型调用失败'), { status: lastErr.status || 502 });
   }
-  throw Object.assign(new Error('模型两次输出均未通过格式校验：' + (lastErr ? lastErr.message : '未知错误')), { status: 502 });
+  // Technical format feedback (cutPlan / scriptText field names) stays in logs for debugging,
+  // never surfaces raw to creators.
+  try { console.warn('[video-workbench] LLM output failed format validation twice:', lastErr ? lastErr.message : 'unknown'); } catch {}
+  throw Object.assign(
+    new Error('模型连续两次生成的格式都不符合要求，原有内容已保留。请直接重试一次，或在插件设置中更换模型。'),
+    { status: 502, code: 'LLM_FORMAT_INVALID' }
+  );
 }
 
 export function normalizeModelSelection(value) {

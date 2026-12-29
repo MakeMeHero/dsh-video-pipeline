@@ -217,7 +217,7 @@ function f7ImportRowHtml(targetType, targetKey, slot, kindLabel, hint) {
     '<span class="f7-import-hint">' + esc(hint || '也可直接拖拽文件到这里，或点选卡片后 Ctrl+V 粘贴') + '</span></div>';
 }
 function f7BoundUnbindBtn(im) {
-  return im && im.bound && im.id ? '<button type="button" class="f7-link-btn f7-unbind-btn" data-act="f7-unbind-media" data-media-id="' + esc(im.id) + '" title="解除绑定并移入「素材收件箱」（不删除文件）">解绑</button>' : '';
+  return im && im.bound && im.id ? '<button type="button" class="f7-link-btn f7-unbind-btn" data-act="f7-unbind-media" data-media-id="' + esc(im.id) + '" title="解除绑定（未被其他槽位引用时会移入「素材收件箱」，不删除文件；点击会先确认）">解绑</button>' : '';
 }
 function f7KfSlotHtml(f, label, kind, st) {
   const isFirst = kind === 'first';
@@ -258,13 +258,20 @@ function f7KfRefsHtml(f, label, st) {
       '</div></div>';
   }).join('') + '</div></div>';
 }
+// S-04: version badge reflects the filename's -vN suffix (plain 镜头1.mp4 is v1), never the array index.
+function flow7ShotVersionNum(v) {
+  const name = String((v && (v.name || v.rel)) || '');
+  const m = name.match(/-v(\d+)(?:\.[a-z0-9]+)?$/i) || name.match(/-v(\d+)(?=[-_.])/i);
+  return m ? Math.max(1, parseInt(m[1], 10) || 1) : 1;
+}
 function f7ShotVersionsHtml(f, label, st) {
   const curName = st.selected && !st.selected.proto ? st.selected.name : '';
   let chips = '';
   if (st.versions.length) {
     chips = '<div class="f7-ver-chips" role="group" aria-label="镜头 ' + esc(label) + ' 视频版本">' + st.versions.map(function (v, i) {
       const active = st.selected && ((v.id && v.id === st.selected.id) || (v.rel && v.rel === st.selected.rel));
-      return '<button type="button" class="f7-ver-chip' + (active ? ' active' : '') + '" data-act="f7-select-video" data-media-id="' + esc(v.id || '') + '" data-rel="' + esc(v.rel || '') + '" data-f7-label="' + esc(label) + '" title="' + esc(v.name) + '">v' + (i + 1) + (active ? ' · 当前' : '') + '</button>';
+      const vNum = flow7ShotVersionNum(v);
+      return '<button type="button" class="f7-ver-chip' + (active ? ' active' : '') + '" data-act="f7-select-video" data-media-id="' + esc(v.id || '') + '" data-rel="' + esc(v.rel || '') + '" data-f7-label="' + esc(label) + '" title="' + esc('选用 ' + v.name + '（v' + vNum + '）') + '">v' + vNum + (active ? ' · 当前' : '') + '</button>';
     }).join('') + '</div>';
   }
   return '<div class="f7-shot-versions">' + chips +

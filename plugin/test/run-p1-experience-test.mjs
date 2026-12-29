@@ -6,6 +6,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { launchChromium } from './browser-runtime.mjs';
+import { acceptWorkbenchConfirm } from './ui-confirm.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pluginDir = path.resolve(here, '..');
@@ -81,8 +82,8 @@ try {
   await page.waitForSelector('.f7-page-script', { timeout: 15000 });
   await nav('fs-home');
   const home = await page.evaluate(`(() => { const sr=${SR}; const q=(s)=>sr.querySelector(s); return { title:q('#f7-home-title').textContent, cards:sr.querySelectorAll('.f7-home-stage').length, progress:q('[role="progressbar"]').getAttribute('aria-valuenow'), next:q('.f7-home-next-note').textContent, updates:sr.querySelectorAll('.f7-home-update-row').length, stale:sr.querySelector('.f7-home-stage.is-stale').textContent, text:q('#content').textContent }; })()`);
-  check('继续创作首页显示七步进度、首个待办和上游更新优先项', home.cards === 7 && home.progress === '4' && home.updates === 1 && /角色/.test(home.next) && /角色/.test(home.stale), JSON.stringify(home));
-  check('首页显示待处理统计，且继续按钮不直接触发生成', /3 项待处理/.test(home.text) && /1 项上游更新/.test(home.text) && llmCalls.length === 0, JSON.stringify({ calls: llmCalls.length }));
+  check('继续创作首页显示七步进度（已定稿计数不含受上游更新影响模块）、首个待办和上游更新优先项', home.cards === 7 && home.progress === '3' && home.updates === 1 && /角色/.test(home.next) && /角色/.test(home.stale), JSON.stringify(home));
+  check('首页三类状态统计互斥且与卡片徽章一致（3 未定稿 + 3 已定稿 + 1 上游已更新），继续按钮不直接触发生成', /3 个未定稿/.test(home.text) && /1 个上游已更新/.test(home.text) && !/待定稿|待开始|项待处理/.test(home.text) && llmCalls.length === 0, JSON.stringify({ calls: llmCalls.length, text: home.text.replace(/\s+/g, ' ').slice(0, 600) }));
   await page.locator('[data-act="f7-home-next"]').click();
   await page.waitForSelector('.f7-page-char', { timeout: 8000 });
   check('继续下一步进入有上游更新的角色模块', await page.evaluate(`(() => ${SR}.querySelector('.vs-root').getAttribute('data-view')==='fs-char')()`));
@@ -154,6 +155,7 @@ try {
     check('改写方式 ' + mode + ' 传递对应规则与原文', call.user.includes('方式：' + ({ polish: '局部润色', expand: '适度扩写', shorten: '压缩精简' })[mode]) && call.user.includes('待改写的当前内容'), call.user.slice(-500));
   }
   await page.locator('[data-act="f7-restore-history"][data-f7-stage="shot"][data-f7-item="1"]').click();
+  await acceptWorkbenchConfirm(page);
   await page.waitForFunction(`(() => ${SR}.querySelector('.f7-shot-card[data-f7-label="1"] textarea').value === ${JSON.stringify(seed.shotPrompts[0].prompt)})()`, null, { timeout: 10000 });
   check('改写后仍可恢复本条旧版', true);
   await nav('fs-keyframe');

@@ -23,6 +23,7 @@ import http from 'node:http';
 import zlib from 'node:zlib';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { launchChromium } from './browser-runtime.mjs';
+import { acceptWorkbenchConfirm, acceptIfWorkbenchConfirm } from './ui-confirm.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pluginDir = path.resolve(here, '..');
@@ -369,7 +370,7 @@ console.log('\n[0] Node-level flow7 unit & API checks');
   });
   const singleBadJson = await singleBad.json();
   mock.badJsonCount = 0;
-  check('POST /api/flow7/generate single-item malformed outputs twice → clean 502 without partial result', singleBad.status === 502 && singleBadJson.ok === false && /格式校验/.test(singleBadJson.error || ''), JSON.stringify({ status: singleBad.status, error: singleBadJson.error }));
+  check('POST /api/flow7/generate single-item malformed outputs twice → friendly LLM_FORMAT_INVALID 502 without partial result', singleBad.status === 502 && singleBadJson.ok === false && singleBadJson.code === 'LLM_FORMAT_INVALID' && /格式都不符合要求/.test(singleBadJson.error || '') && !/cutPlan|scriptText/.test(singleBadJson.error), JSON.stringify({ status: singleBad.status, code: singleBadJson.code, error: singleBadJson.error }));
   mock.calls.length = 0;
   // Curated stage prompt packs + keyframe first/last + auto shot reference hints
   {
@@ -495,11 +496,11 @@ console.log('\n[0] Node-level flow7 unit & API checks');
   mock.calls.length = 0;
   // runFlow7Generate error paths
   let noLlmErr = null; try { await flow7.runFlow7Generate({ llm: null, selection: { provider: 'p', model: 'm' }, stage: 'script', data: { idea: 'x' } }); } catch (e) { noLlmErr = e; }
-  check('runFlow7Generate without ctx.llm fails cleanly with 503 (no fake template fallback)', noLlmErr && noLlmErr.status === 503 && /llm/i.test(noLlmErr.message), noLlmErr && noLlmErr.message);
+  check('runFlow7Generate without llm fails cleanly with 503 (no fake template fallback, no ctx.llm leak)', noLlmErr && noLlmErr.status === 503 && /模型服务/.test(noLlmErr.message) && !noLlmErr.message.includes('ctx.llm'), noLlmErr && noLlmErr.message);
   let badJsonCalls = 0;
   const badJsonLlm = { async *stream() { badJsonCalls++; yield { type: 'text-delta', text: '这不是 JSON' }; yield { type: 'finish', reason: { kind: 'stop' } }; } };
   let badJsonErr = null; try { await flow7.runFlow7Generate({ llm: badJsonLlm, selection: { provider: 'p', model: 'm' }, stage: 'script', data: { idea: 'x' } }); } catch (e) { badJsonErr = e; }
-  check('malformed model JSON is retried once then fails with 502 (never saves garbage)', badJsonCalls === 2 && badJsonErr && badJsonErr.status === 502 && /格式校验/.test(badJsonErr.message), 'calls=' + badJsonCalls + ' msg=' + (badJsonErr && badJsonErr.message));
+  check('malformed model JSON is retried once then fails with friendly 502 LLM_FORMAT_INVALID (never leaks cutPlan/scriptText or saves garbage)', badJsonCalls === 2 && badJsonErr && badJsonErr.status === 502 && badJsonErr.code === 'LLM_FORMAT_INVALID' && /格式都不符合要求/.test(badJsonErr.message) && !/cutPlan|scriptText/.test(badJsonErr.message), 'calls=' + badJsonCalls + ' msg=' + (badJsonErr && badJsonErr.message));
   const scanned = scanProjectFolder(fixtureRoot);
   check('existing folder scanner still recognizes the 7-folder layout (10 shots / 4 chars / 1 output)', scanned.shots.length === 10 && scanned.chars.length === 4 && scanned.outputs.length === 1, JSON.stringify({ s: scanned.shots.length, c: scanned.chars.length, o: scanned.outputs.length }));
 }
@@ -745,7 +746,7 @@ const nav = async (view) => {
   await page.waitForTimeout(120);
 };
 const setSkinLive = async (skin) => {
-  await page.evaluate((s) => window.dispatchEvent(new CustomEvent('dsh-video-workbench:skin', { detail: { skin: s } })), skin);
+  await page.evaluate((s) => window.dispatchEvent(new CustomEvent('dsh-video-workbench:skin', { detail: { skin: s, skinUpdatedAt: Date.now() } })), skin);
   await page.waitForSelector('.vs-root[data-skin="' + skin + '"]');
   await page.waitForTimeout(180);
 };
@@ -814,7 +815,7 @@ try {
   await page.locator('#btn-start-dream').click({ force: true });
   await page.waitForFunction(() => {
     const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
-    return !sr.querySelector('#dlg-dream').open && /请先点击「选择文件夹」选择一个本地文件夹，再开始造梦/.test(sr.querySelector('#toast-wrap').textContent);
+    return !sr.querySelector('#dlg-dream').open && /请先点「选择文件夹」选定项目位置，再开始造梦/.test(sr.querySelector('#toast-wrap').textContent);
   }, null, { timeout: 3000 });
   check('clicking the focusable unavailable button explains why and does not open the dialog', await page.evaluate(() => !document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#dlg-dream').open));
   nativePickMock.mode = 'select';
@@ -995,7 +996,9 @@ try {
   console.log('\n[3] 剧本：generate via DSH model → edit → confirm → auto-generate char prompts');
   mock.delayMs = 350;
   await page.locator('#f7-idea').fill('圣诞节四姐妹在奶油色公寓拆礼物，日系手绘暖黄胶片，52秒无对白');
+  const nativeDialogsBeforeScriptGen = dialogs.length;
   await page.locator('[data-act="f7-generate"][data-f7-stage="script"]').click();
+  const scriptOverwriteDlg = await acceptWorkbenchConfirm(page);
   await page.waitForSelector('.f7-busybar', { timeout: 4000 });
   const busyInfo = await page.evaluate(() => {
     const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
@@ -1008,7 +1011,7 @@ try {
   const gen1 = mock.calls[0];
   check('script generation calls real LLM service boundary with default provider/model + flow7 system prompt', gen1 && gen1.stage === 'script' && gen1.provider === 'mock-provider' && gen1.model === 'mock-model' && gen1.sessionId === 'dsh-video-workbench-flow7' && gen1.system.includes('[flow7-stage:script]') && gen1.user.includes('圣诞节四姐妹') && gen1.hasSignal === true, JSON.stringify({ stage: gen1 && gen1.stage, provider: gen1 && gen1.provider, model: gen1 && gen1.model }));
   check('generated draft replaces script text but stays red 未定稿 and editable', await page.evaluate(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; const st = sr.querySelector('.f7-statusbar[data-f7-stage="script"]'); const ta = sr.querySelector('#f7-script-text'); return st.classList.contains('f7-state-todo') && ta.value.includes('【MOCK-') && ta.readOnly === false; }));
-  check('dialog confirmed overwriting the imported legacy draft before calling the model', dialogs.length >= 1 && dialogs[0].includes('重新生成'), JSON.stringify(dialogs.slice(-1)));
+  check('in-workbench dialog confirmed overwriting the imported legacy draft before calling the model (no native confirm)', dialogs.length === nativeDialogsBeforeScriptGen && scriptOverwriteDlg.body.includes('重新生成') && scriptOverwriteDlg.ok === '重新生成', JSON.stringify({ native: dialogs.length, custom: scriptOverwriteDlg }));
   await page.screenshot({ path: shot('21-flow7-script-generated-paper.png') });
 
   const scriptEdited = await page.locator('#f7-script-text').inputValue() + '\n【手改剧本】结尾补一句：彩带飘向镜头。';
@@ -1058,7 +1061,7 @@ try {
     };
   });
   check('角色 page renders 4 character cards with model-generated prompts (still 未定稿 editable)', charInfo.count === 4 && charInfo.keys.join('') === 'ABCD' && charInfo.prompts.every((p) => p.includes('MOCK-') && p.includes('全身定妆照')) && charInfo.todo && charInfo.readOnly === false, JSON.stringify({ count: charInfo.count, keys: charInfo.keys }));
-  check('角色 page 不再显示「全局风格与画幅定调」卡片（已移到脚本模块）', charInfo.hasGlobalCard === false);
+  check('角色 page 不再显示「全局风格与画幅」卡片（已移到脚本模块）', charInfo.hasGlobalCard === false);
   check('角色 page displays real 02.角色 images as clickable thumbnails (4 loaded from folder-media)', charInfo.thumbs === 4 && charInfo.imgs.every((i) => i && /\/folder-media\/[^/]+\/02\.%E8%A7%92%E8%89%B2\//.test(i.src)) && charInfo.imgs.every((i) => i.w > 0), JSON.stringify(charInfo.imgs.map((i) => i && i.src.slice(-30))));
   const charLayout = await page.evaluate(() => {
     const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
@@ -1121,6 +1124,7 @@ try {
   await page.locator('[data-f7="durationInput"]').dispatchEvent('change');
   await nav('fs-storyboard');
   await page.locator('.f7-view-head [data-act="f7-regen"][data-f7-stage="storyboard"]').click();
+  await acceptWorkbenchConfirm(page);
   await page.waitForFunction(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; return sr.querySelectorAll('#content .f7-script-row:not(.f7-script-thead)').length === 3 && !sr.querySelector('.f7-busybar'); }, null, { timeout: 20000 });
   await page.waitForTimeout(250);
   const sbManualCalls = mockCallsOf('storyboard');
@@ -1148,13 +1152,13 @@ try {
   const sbSavedParsed = flow7.parseStageContent('storyboard', readFixture('03.脚本/分镜脚本.md'));
   const sbSavedShots = sbSavedParsed.storyboardShots;
   check('脚本 page shows 3 model-generated storyboard rows without 音乐与音效 column (未定稿 red, editable; 音效仍落盘供声音模块使用)', sbInfo.rows.length === 3 && sbInfo.rows.map((r) => r.label).join('') === '123' && sbInfo.rows.every((r) => r.cells === 4 && !r.hasSoundCol && r.combined.includes('景别与运镜：MOCK-') && r.combined.includes('画面与角色动作：') && r.combined.includes('转场：')) && sbInfo.todo && sbSavedShots.length === 3 && sbSavedShots.every((r) => r.sound.includes('MOCK-')), JSON.stringify(sbInfo.rows.map((r) => r.dur)));
-  check('脚本模块生成并展示「全局风格与画幅定调」+ 画幅，且随脚本落盘到 03.脚本/分镜脚本.md',
+  check('脚本模块生成并展示「全局风格与画幅」+ 画幅，且随脚本落盘到 03.脚本/分镜脚本.md',
     sbInfo.globalStyle.includes('MOCK-') && sbInfo.globalStyle.includes('脚本全局风格定调') && sbInfo.aspect === '16:9' && sbSavedParsed.globalStyle === sbInfo.globalStyle && sbSavedParsed.aspect === '16:9', JSON.stringify({ g: sbInfo.globalStyle, a: sbInfo.aspect }));
   check('剪映切镜建议 jianyingTransition 随分镜脚本.md 第五列落盘并可无损解析，旧四列格式兼容',
     sbSavedShots[0].jianyingTransition === '剪映「叠化」· 0.4秒 — MOCK时间过渡' && sbSavedShots[1].jianyingTransition.includes('硬切') &&
     readFixture('03.脚本/分镜脚本.md').includes('剪映切镜建议'), JSON.stringify(sbSavedShots.map((r) => r.jianyingTransition)));
   await copyAndCheck('[data-act="f7-copy"][data-f7-copy="global"]', '画幅：16:9\n' + sbInfo.globalStyle, '脚本页 全局风格 复制 button');
-  check('右上角有「复制整份脚本（综合提示词）」快捷复制按钮', sbInfo.copyAllTopRight, JSON.stringify(sbInfo.headActions));
+  check('右上角有「复制全部脚本」快捷复制按钮（不再叫综合提示词）', sbInfo.copyAllTopRight && await page.evaluate(() => { const b = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('[data-f7-copy="storyboard-all"]'); return b && b.textContent.trim() === '复制全部脚本'; }), JSON.stringify(sbInfo.headActions));
   const aspOptions = await page.evaluate(() => Array.from(document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelectorAll('select[data-f7="aspect"] option')).map((o) => o.value));
   check('画幅改为下拉框：9:16、16:9 排前两位，且包含 21:9 / 4:3 / 1:1 / 3:4 全部六种比例', aspOptions.slice(0, 2).join(',') === '9:16,16:9' && ['21:9', '4:3', '1:1', '3:4'].every((x) => aspOptions.includes(x)) && aspOptions.length === 6, JSON.stringify(aspOptions));
   await page.locator('.f7-script-row[data-f7-label="1"] [data-f7="sbCombined"]').fill(sbInfo.rows[0].combined + '\n画幅：16:9');
@@ -1183,9 +1187,9 @@ try {
   check('脚本表保留模型给出的单镜秒数[5,5,4]合计14s（不被强制缩放），页面标题显示合计14s/目标15s',
     sbTotalDur === 14 && await page.evaluate(() => {
       const h = document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-scriptboard-card h3');
-      return h && h.textContent.includes('3 镜') && h.textContent.includes('合计 14s / 目标 15s');
+      return h && h.textContent.includes('3 镜') && h.textContent.includes('合计 14 秒 / 目标 15 秒');
     }), JSON.stringify(sbInfo.rows.map((r) => r.dur)));
-  const expectedAll = sbInfo.rows.map((r) => '镜头' + r.label + '（建议 ' + r.dur + 's）\n' + r.combined.trim()).join('\n\n');
+  const expectedAll = sbInfo.rows.map((r) => '镜头' + r.label + '（建议 ' + r.dur + ' 秒）\n' + r.combined.trim()).join('\n\n');
   await copyAndCheck('[data-act="f7-copy"][data-f7-copy="storyboard-all"]', expectedAll, '脚本页右上角 复制整份脚本');
   await copyAndCheck('[data-act="f7-copy"][data-f7-copy="storyboard:2"]', sbInfo.rows[1].combined, '脚本第2行 复制本镜');
   await page.screenshot({ path: shot('24-flow7-storyboard-paper.png') });
@@ -1289,10 +1293,12 @@ try {
     shotInit.layout[1].tipText.includes('硬切') && shotInit.layout[2].tipText.includes('无后续切镜'),
     JSON.stringify(shotInit.layout));
   check('分镜 page shows 3 shot cards, all red 未定稿 with per-shot 分镜定稿 buttons', shotInit.count === 3 && shotInit.labels.join('') === '123' && shotInit.states.every((s) => s === 'todo') && shotInit.todoCls && shotInit.confirmBtns.every(Boolean) && shotInit.prompts.every((p) => p.includes('MOCK-') && p.includes('视频提示词')), JSON.stringify({ count: shotInit.count, states: shotInit.states }));
-  check('分镜 module status text shows 未定稿 · 已定稿 0/3 and pipeline step is red', shotInit.statusTodo && /未定稿.*0\/3/.test(shotInit.statusText) && shotInit.pipePartial, shotInit.statusText.replace(/\s+/g, ' ').slice(0, 120));
+  check('分镜 module status text shows 未定稿 · 0/3 镜已定稿 and pipeline step is red', shotInit.statusTodo && /未定稿\s*·\s*0\/3\s*镜已定稿/.test(shotInit.statusText) && shotInit.pipePartial, shotInit.statusText.replace(/\s+/g, ' ').slice(0, 120));
   check('each shot card shows its real 05.分镜 video first frame with a visible centered play icon', shotInit.videos.every((v) => v.hasVideo && /\/folder-media\/.+\/05\.%E5%88%86%E9%95%9C\/%E9%95%9C%E5%A4%B4[123]\.mp4/.test(v.url)) && shotInit.videos.every((v) => v.videoSrc === v.url && v.frameReady && v.playIconVisible), JSON.stringify(shotInit.videos.map((v) => ({ src: v.videoSrc && v.videoSrc.slice(-22), ready: v.frameReady, icon: v.playIconVisible }))));
   await copyAndCheck('[data-act="f7-copy"][data-f7-copy="shot:1"]', shotInit.prompts[0], '分镜 镜头1 复制提示词');
-  await copyAndCheck('[data-act="f7-copy"][data-f7-copy="jianying:1"]', '剪映「叠化」· 0.4秒 — MOCK时间过渡', '分镜 镜头1 剪映切镜建议复制');
+  await copyAndCheck('[data-act="f7-copy"][data-f7-copy="jianying:1"]', '叠化', '分镜 镜头1 剪映切镜建议复制特效名');
+  const hardCutCopyBtn = await page.evaluate(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; const c2 = sr.querySelector('.f7-shot-card[data-f7-label="2"]'); return c2 ? c2.querySelectorAll('.f7-jianying-copy').length : -1; });
+  check('剪映硬切建议不显示「复制特效名」按钮，只有可搜索特效名才提供复制', hardCutCopyBtn === 0, 'hardCutCopyBtn=' + hardCutCopyBtn);
   await page.screenshot({ path: shot('26-flow7-shot-todo-paper.png') });
 
   // Video modal: click shot 1 media → unmuted real clip, playing; close pauses
@@ -1492,11 +1498,12 @@ try {
   check('after editing upstream, direct downstream 关键帧 pipeline step shows 上游已更新 amber chip while staying green 已定稿 (not overwritten); 分镜 waits because 关键帧 content is unchanged', staleNav.kfDone && staleNav.shotDone && staleNav.kfChip.includes('上游已更新') && !staleNav.shotChip.includes('上游已更新'), JSON.stringify(staleNav));
   await nav('fs-keyframe');
   const kfStaleView = await page.evaluate(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; const st = sr.querySelector('.f7-statusbar[data-f7-stage="keyframe"]'); const bar = sr.querySelector('.f7-stalebar'); return { done: st.classList.contains('f7-state-done'), staleText: bar ? bar.textContent : '', staleBtn: !!(bar && bar.querySelector('[data-act="f7-regen"][data-f7-stage="keyframe"]')), prompt: sr.querySelector('.f7-kf-card[data-f7-label="1"] textarea').value, readOnly: sr.querySelector('.f7-kf-card[data-f7-label="1"] textarea').readOnly }; });
-  check('关键帧 page still shows old keyframe prompt + green 已定稿 + amber bar with 按最新上游重新生成 button', kfStaleView.done && kfStaleView.staleText.includes('上游内容已更新') && kfStaleView.staleText.includes('不自动覆盖') && kfStaleView.staleBtn && kfStaleView.prompt.includes('关键帧1') && kfStaleView.readOnly === true, JSON.stringify({ done: kfStaleView.done, staleBtn: kfStaleView.staleBtn }));
+  check('关键帧 page still shows old keyframe prompt + green 已定稿 + amber bar with 按最新上游重新生成 button', kfStaleView.done && kfStaleView.staleText.includes('已更新，本模块内容尚未同步。') && kfStaleView.staleText.includes('不自动覆盖') && kfStaleView.staleBtn && kfStaleView.prompt.includes('关键帧1') && kfStaleView.readOnly === true, JSON.stringify({ done: kfStaleView.done, staleBtn: kfStaleView.staleBtn }));
   const oldKfPrompt = kfStaleView.prompt;
   await page.screenshot({ path: shot('34-flow7-stale-keyframe-paper.png') });
   const kfCallsBefore = mockCallsOf('keyframe').length;
   await page.locator('.f7-stalebar [data-act="f7-regen"][data-f7-stage="keyframe"]').click();
+  await acceptWorkbenchConfirm(page);
   await page.waitForFunction(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; const st = sr.querySelector('.f7-statusbar[data-f7-stage="keyframe"]'); return st && st.classList.contains('f7-state-todo') && !sr.querySelector('.f7-busybar') && !sr.querySelector('.f7-stalebar'); }, null, { timeout: 15000 });
   await page.waitForTimeout(250);
   const afterRegen = await page.evaluate(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; return { prompt: sr.querySelector('.f7-kf-card[data-f7-label="1"] textarea').value, ro: sr.querySelector('.f7-kf-card[data-f7-label="1"] textarea').readOnly, shotDone: sr.querySelector('#pipeline-bar [data-view="fs-shot"]').classList.contains('f7-step-done'), shotChip: sr.querySelector('#pipeline-bar [data-view="fs-shot"] .pipe-sub').textContent }; });
@@ -1511,9 +1518,10 @@ try {
   await nav('fs-shot');
   const shotAfterKf = await page.evaluate(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; const cards = Array.from(sr.querySelectorAll('.f7-shot-card')); const st = sr.querySelector('.f7-statusbar[data-f7-stage="shot"]'); return { states: cards.map((c) => c.getAttribute('data-f7-state')), prompt: cards[0].querySelector('textarea').value, statusText: st.textContent, doneAll: st.classList.contains('f7-state-done'), pill: sr.querySelector('#pipeline-bar [data-view="fs-shot"] .pipe-sub').textContent }; });
   check('NEW RULE 关键帧重新定稿: 分镜已有内容 → 不自动重生成覆盖分镜提示词、不清空已定稿镜头，并提示保留未覆盖',
-    mockCallsOf('shot').length === shotCallsBeforeRe && shotAfterKf.states.join(',') === 'done,done,done' && shotAfterKf.prompt === oldShotPrompt && shotAfterKf.doneAll && shotAfterKf.pill.includes('已定稿') && /未自动覆盖/.test(skipShotToast),
+    mockCallsOf('shot').length === shotCallsBeforeRe && shotAfterKf.states.join(',') === 'done,done,done' && shotAfterKf.prompt === oldShotPrompt && shotAfterKf.doneAll && shotAfterKf.statusText.includes('已定稿') && shotAfterKf.pill.includes('上游已更新') && /未自动覆盖/.test(skipShotToast),
     JSON.stringify({ shotCalls: mockCallsOf('shot').length - shotCallsBeforeRe, states: shotAfterKf.states }));
   await page.locator('.f7-view-head [data-act="f7-regen"][data-f7-stage="shot"]').click();
+  await acceptWorkbenchConfirm(page);
   await page.waitForFunction((oldP) => {
     const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
     const c = sr.querySelector('.f7-shot-card textarea');
@@ -1568,6 +1576,7 @@ try {
   const scriptBeforeFail = await page.locator('#f7-script-text').inputValue();
   mock.failStages.add('script');
   await page.locator('[data-act="f7-generate"][data-f7-stage="script"]').click();
+  await acceptWorkbenchConfirm(page);
   await page.waitForFunction(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; const eb = sr.querySelector('.f7-errorbar'); return !!eb && eb.textContent.includes('mock 模型服务不可用') && !sr.querySelector('.f7-busybar'); }, null, { timeout: 10000 });
   const failedView = await page.evaluate(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; return { error: sr.querySelector('.f7-errorbar').textContent, value: sr.querySelector('#f7-script-text').value, todo: sr.querySelector('.f7-statusbar[data-f7-stage="script"]').classList.contains('f7-state-todo'), readonly: sr.querySelector('#f7-script-text').readOnly }; });
   check('model error shows clean red error bar (mock 模型服务不可用) and keeps old script text unchanged / editable / not done', failedView.error.includes('模型生成失败') && failedView.error.includes('mock 模型服务不可用') && failedView.value === scriptBeforeFail && failedView.todo && failedView.readonly === false, JSON.stringify({ err: failedView.error.slice(0, 80), same: failedView.value === scriptBeforeFail }));
@@ -1619,7 +1628,7 @@ try {
     resetDialogSkins[skin] = info;
     check(skin + ': 重置进度 uses the in-workbench skin dialog with full context instead of native window.confirm',
       dialogs.length === nativeDialogsBefore && info.open && info.skin === skin && info.title.includes('重置当前项目') &&
-      info.desc.includes('7 模块文本') && info.desc.includes('未定稿的改动会丢失') &&
+      info.desc.includes('定稿状态') && info.desc.includes('想生成的视频描述') && !info.desc.includes('未定稿的改动会丢失') &&
       info.safe.includes('不会删除项目文件夹里的任何文件') && info.project === '今晚，把快乐拆开！' &&
       info.cancel === '取消' && info.confirm === '确认重置' && info.width <= info.vw - 32 && info.overflow <= 1 &&
       info.labelledby === 'f7-reset-title' && info.describedby.includes('f7-reset-desc') && info.describedby.includes('f7-reset-safe'),
@@ -1683,6 +1692,7 @@ try {
   await page.waitForTimeout(350);
   if (!(await page.evaluate(() => !!document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('[data-f7="soundBgm"]')))) {
     await page.locator('[data-act="f7-regen"][data-f7-stage="sound"]').first().click();
+    await acceptIfWorkbenchConfirm(page);
     await page.waitForFunction(() => !document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-busybar') && !!document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('[data-f7="soundBgm"]'), null, { timeout: 12000 });
   }
 
@@ -1794,6 +1804,7 @@ try {
     await page.evaluate(() => { const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot; const top = sr.querySelector('.f7-view-head [data-act="f7-regen"][data-f7-stage="storyboard"]'); return !!top && /重新生成整份脚本/.test(top.textContent) && sr.querySelectorAll('[data-f7-kind="storyboard"][data-act="f7-regen-item"]').length === sr.querySelectorAll('#content .f7-script-row:not(.f7-script-thead)').length; }));
   await page.screenshot({ path: shot('46-item-regen-storyboard.png') });
   await page.locator('.f7-view-head [data-act="f7-regen"][data-f7-stage="storyboard"]').click();
+  await acceptWorkbenchConfirm(page);
   await page.waitForFunction(() => { const rows = Array.from(document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelectorAll('#content .f7-script-row:not(.f7-script-thead) [data-f7="sbCombined"]')); return rows.length > 0 && rows.every((t) => !t.value.includes('单镜重生成')) && !document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('.f7-busybar'); }, null, { timeout: 12000 });
   check('脚本顶部「重新生成整份脚本」手动确认后覆盖整份脚本（回到模型整批草稿）', await page.evaluate(() => Array.from(document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelectorAll('[data-f7="sbCombined"]')).every((t) => t.value.includes('景别与运镜：MOCK-'))));
 
@@ -1909,6 +1920,7 @@ try {
 
   const kfBatchBeforeCalls = mockCallsOf('keyframe').length;
   await page.locator('.f7-view-head [data-act="f7-regen"][data-f7-stage="keyframe"]').click();
+  await acceptWorkbenchConfirm(page);
   await page.waitForFunction(() => {
     const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
     const tails = Array.from(sr.querySelectorAll('[data-f7="lastKeyframePrompt"]'));
@@ -1916,7 +1928,8 @@ try {
   }, null, { timeout: 15000 });
   const kfBatchLastCall = mockCallsOf('keyframe')[mockCallsOf('keyframe').length - 1];
   check('直接整批生成关键帧自动产出首帧+尾帧成对提示词，并注入 keyframe-image 规则包（system 无模式选择参数）',
-    mockCallsOf('keyframe').length === kfBatchBeforeCalls + 1 && kfBatchLastCall.system.includes('内置专业技能规则') && kfBatchLastCall.system.includes('首尾成对') && !kfBatchLastCall.system.includes('[flow7-prefs:'));
+    mockCallsOf('keyframe').length === kfBatchBeforeCalls + 1 && kfBatchLastCall.system.includes('内置专业技能规则') && kfBatchLastCall.system.includes('首尾成对') && !kfBatchLastCall.system.includes('[flow7-prefs:'),
+    JSON.stringify({ delta: mockCallsOf('keyframe').length - kfBatchBeforeCalls, singleKinds: mockCallsOf('keyframe').slice(kfBatchBeforeCalls).map((c) => c.singleKind), hasRulePack: kfBatchLastCall.system.includes('内置专业技能规则'), hasPairWord: kfBatchLastCall.system.includes('首尾成对'), toast: await page.evaluate(() => document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#toast-wrap').textContent) }));
 
   // Single tail-prompt regen isolation
   const tailSnapBefore = await page.evaluate(() => {
@@ -1947,7 +1960,8 @@ try {
     tailSnapAfter.firsts.join('|') === tailSnapBefore.firsts.join('|') &&
     tailSnapAfter.lasts[0] === tailSnapBefore.lasts[0] && tailSnapAfter.lasts[2] === tailSnapBefore.lasts[2] &&
     tailSnapAfter.lasts[1] !== tailSnapBefore.lasts[1] && tailSnapAfter.lasts[1].includes('单条尾帧重生成') &&
-    tailDiskItems.length === tailSnapAfter.lasts.length && tailDiskItems.every((it, i) => it.prompt === tailSnapAfter.firsts[i] && it.lastPrompt === tailSnapAfter.lasts[i]));
+    tailDiskItems.length === tailSnapAfter.lasts.length && tailDiskItems.every((it, i) => it.prompt === tailSnapAfter.firsts[i] && it.lastPrompt === tailSnapAfter.lasts[i]),
+    JSON.stringify({ beforeLasts: tailSnapBefore.lasts, afterLasts: tailSnapAfter.lasts, firstsSame: tailSnapAfter.firsts.join('|') === tailSnapBefore.firsts.join('|'), diskCount: tailDiskItems.length, afterCount: tailSnapAfter.lasts.length }));
 
   // End-to-end auto reference detection: give shot 2 BOTH first and last image files on disk, shot 3 stays empty
   const kfDirReal = path.join(fixtureRoot, '04.关键帧');
@@ -2175,9 +2189,13 @@ try {
   await page.waitForFunction(() => {
     const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
     const b = sr.querySelector('#btn-folder-pick');
-    return b && !b.disabled && b.getAttribute('aria-busy') === 'false' && /系统文件夹选择框未能完成/.test(sr.querySelector('#toast-wrap').textContent);
+    return b && !b.disabled && b.getAttribute('aria-busy') === 'false' && /系统文件夹选择框未能正常打开/.test(sr.querySelector('#toast-wrap').textContent);
   }, null, { timeout: 5000 });
-  check('native picker failure is surfaced as a visible toast without any modal dialog', await page.evaluate(() => !document.querySelector('[data-dsh-video-workbench]').shadowRoot.querySelector('#dlg-folder')));
+  check('native picker failure is surfaced as a clean visible toast (no raw stderr / no paste-path hint) without any modal dialog', await page.evaluate(() => {
+    const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
+    const t = sr.querySelector('#toast-wrap').textContent;
+    return !sr.querySelector('#dlg-folder') && !t.includes('粘贴路径') && !t.includes('粘贴文件夹路径');
+  }));
 
   const afterCleanup = await page.evaluate(() => {
     const sr = document.querySelector('[data-dsh-video-workbench]').shadowRoot;
@@ -2728,10 +2746,10 @@ try {
       decodeURIComponent(inboxInfo.imgSrc).indexOf('素材收件箱/') >= 0 &&
       JSON.stringify(listKfNames()) === JSON.stringify(kfBeforeInbox) && JSON.stringify(listShotNames()) === JSON.stringify(shotBeforeInbox) &&
       JSON.stringify(listCharImgs()) === JSON.stringify(charBeforeInbox), JSON.stringify({ stagedOnDiskNames, imgSrc: inboxInfo.imgSrc }));
-    check('收件箱预匹配：镜头1尾帧 → keyframe|1|last，角色B → char|B|main；jimeng 乱名视频保持待认领不瞎猜，并识别 9:16 与全局 16:9 画幅冲突',
+    check('收件箱预匹配：镜头1尾帧 → keyframe|1|last，角色B → char|B|main；jimeng 乱名视频保持待选归属不瞎猜，并识别 9:16 与全局 16:9 画幅冲突',
       inboxInfo.role === 'dialog' && inboxInfo.modal === 'false' &&
       itTail.val === 'keyframe|1|last' && itCharB.val === 'char|B|main' && itJimeng.val === '' &&
-      inboxInfo.tabs.join('|').includes('已匹配 2') && inboxInfo.tabs.join('|').includes('待认领 1') &&
+      inboxInfo.tabs.join('|').includes('已匹配 2') && inboxInfo.tabs.join('|').includes('待选归属 1') &&
       itJimeng.text.includes('画幅 9:16 与全局设定 16:9'), JSON.stringify({ tabs: inboxInfo.tabs, vals: [itTail.val, itCharB.val, itJimeng.val], warn: itJimeng.text.slice(-120) }));
     await page.screenshot({ path: shot('49-phase1-inbox-paper.png') });
     const drawerFit = await page.evaluate(() => {

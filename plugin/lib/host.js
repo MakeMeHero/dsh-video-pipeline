@@ -121,7 +121,7 @@ function readBody(req, limit) {
         chunks.length = 0;
         // Drain remaining bytes instead of destroying the socket so the client gets a clean 413 JSON.
         req.resume();
-        reject(Object.assign(new Error('payload too large'), { status: 413 }));
+        reject(Object.assign(new Error('提交内容过大，请精简后重试'), { status: 413 }));
         return;
       }
       chunks.push(chunk);
@@ -133,7 +133,7 @@ function readBody(req, limit) {
         const raw = Buffer.concat(chunks).toString('utf8') || '{}';
         resolve(JSON.parse(raw));
       } catch {
-        reject(Object.assign(new Error('invalid JSON body'), { status: 400 }));
+        reject(Object.assign(new Error('请求数据格式无效，请重试'), { status: 400 }));
       }
     });
     req.on('error', (err) => { if (!failed) { failed = true; reject(Object.assign(err, { status: 400 })); } });
@@ -172,11 +172,25 @@ function atomicWriteJson(file, data, opts = {}) {
   const tmp = file + '.' + process.pid + '.tmp';
   try {
     fs.writeFileSync(tmp, JSON.stringify(data), 'utf8');
-    fs.renameSync(tmp, file);
+    renameWithRetryLocal(tmp, file);
   } catch (err) {
     try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch { /* ignore */ }
     throw err;
   }
+}
+
+function renameWithRetryLocal(src, dst) {
+  const backoff = [0, 15, 30, 60];
+  let lastErr = null;
+  const sab = new Int32Array(new SharedArrayBuffer(4));
+  for (let i = 0; i < backoff.length; i++) {
+    if (backoff[i] > 0) Atomics.wait(sab, 0, 0, backoff[i]);
+    try { fs.renameSync(src, dst); return; } catch (err) {
+      lastErr = err;
+      if (!err || (err.code !== 'EPERM' && err.code !== 'EBUSY' && err.code !== 'EACCES')) throw err;
+    }
+  }
+  throw lastErr;
 }
 
 function readRecoverableJsonObject(file, label, code, targetFile) {
@@ -578,16 +592,21 @@ function parseFolderPickStdout(stdout) {
 
 function pickFolderNative(initialDir) {
   if (process.platform !== 'win32') {
-    return Promise.resolve({ ok: false, unsupported: true, error: '当前系统不支持直接弹出系统选择框，请在下方粘贴文件夹路径。' });
+    return Promise.resolve({ ok: false, unsupported: true, error: '当前系统不支持直接弹出系统文件夹选择框。请用环境变量 DSH_VIDEO_WORKBENCH_SCAN_DIRS 配置扫描目录并重新打开 DSH，然后在项目列表中选择对应项目。' });
   }
   if (activePickPromise) return activePickPromise;
   const { file, args, opts } = buildFolderPickArgs(initialDir);
 
   activePickPromise = new Promise((resolve) => {
-    execFileImpl(file, args, opts, (err, stdout, stderr) => {
+      execFileImpl(file, args, opts, (err, stdout, stderr) => {
         activePickPromise = null;
         if (err) {
-          resolve({ ok: false, error: '系统文件夹选择框未能完成：' + (err.killed ? '等待超时已关闭' : (stderr || err.message || String(err))).slice(0, 300) + '。你也可以直接粘贴路径。' });
+          if (err.killed) {
+            resolve({ ok: false, error: '系统文件夹选择框等待超时已关闭，请重试。' });
+          } else {
+            try { console.warn('[video-workbench] folder pick failed:', String(stderr || err.message || err).slice(0, 1000)); } catch {}
+            resolve({ ok: false, error: '系统文件夹选择框未能正常打开，请重试；若多次失败请检查系统 PowerShell 是否可用。' });
+          }
           return;
         }
         const selected = parseFolderPickStdout(stdout);
@@ -768,7 +787,7 @@ export function createHandler(deps = {}) {
     if (rel.startsWith('/assets/')) {
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         res.setHeader('allow', 'GET, HEAD');
-        return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+        return sendJson(res, 405, { ok: false, error: '不支持该请求方式，请刷新页面后重试' });
       }
       return serveAsset(req, res, rel.slice('/assets/'.length));
     }
@@ -776,7 +795,7 @@ export function createHandler(deps = {}) {
     if (rel.startsWith('/folder-media/')) {
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         res.setHeader('allow', 'GET, HEAD');
-        return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+        return sendJson(res, 405, { ok: false, error: '不支持该请求方式，请刷新页面后重试' });
       }
       const rest = rel.slice('/folder-media/'.length);
       const slash = rest.indexOf('/');
@@ -788,7 +807,7 @@ export function createHandler(deps = {}) {
     if (rel.startsWith('/original-video/')) {
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         res.setHeader('allow', 'GET, HEAD');
-        return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+        return sendJson(res, 405, { ok: false, error: '不支持该请求方式，请刷新页面后重试' });
       }
       const rest = rel.slice('/original-video/'.length);
       const slash = rest.indexOf('/');
@@ -798,12 +817,12 @@ export function createHandler(deps = {}) {
     }
 
     if (rel === '/api/health') {
-      if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: '不支持该请求方式，请刷新页面后重试' });
       return sendJson(res, 200, { ok: true, plugin: name, stateFile: statePaths().file, assets: fs.existsSync(ASSETS_DIR), folderScan: true });
     }
 
     if (rel === '/api/folders') {
-      if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: '不支持该请求方式，请刷新页面后重试' });
       try {
         const reg = readRegistryRaw().data;
         const scanRoots = (reg.scanRoots && reg.scanRoots.length ? reg.scanRoots : defaultScanRoots());
@@ -815,7 +834,7 @@ export function createHandler(deps = {}) {
     }
 
     if (rel === '/api/folders/roots') {
-      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: '不支持该请求方式，请刷新页面后重试' });
       return readBody(req, 65536).then((body) => {
         const real = resolveExistingDir(body && body.path);
         const reg = readRegistryRaw().data;
@@ -829,7 +848,7 @@ export function createHandler(deps = {}) {
     }
 
     if (rel === '/api/workspace/projects') {
-      if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: '不支持该请求方式，请刷新页面后重试' });
       try {
         const u = new URL(req.url, 'http://127.0.0.1');
         const real = resolveExistingDir(u.searchParams.get('rootDir') || '');
@@ -840,7 +859,7 @@ export function createHandler(deps = {}) {
     }
 
     if (rel === '/api/folder/open') {
-      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: '不支持该请求方式，请刷新页面后重试' });
       return readBody(req, 65536).then((body) => {
         const result = openFolderAndRegister(body && body.path);
         return sendJson(res, result.status, result.ok ? { ok: true, project: result.project } : { ok: false, error: result.error });
@@ -848,7 +867,7 @@ export function createHandler(deps = {}) {
     }
 
     if (rel === '/api/dream/create') {
-      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: '不支持该请求方式，请刷新页面后重试' });
       return readBody(req, 65536).then((body) => {
         const created = createFlow7Project(body && body.rootDir, body && body.name);
         let opened;
@@ -884,13 +903,13 @@ export function createHandler(deps = {}) {
     }
 
     if (rel === '/api/folder/pick') {
-      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: '不支持该请求方式，请刷新页面后重试' });
       return readBody(req, 65536).then((body) => pickFolderNative(body && body.initialDir)).then((r) => sendJson(res, 200, r))
         .catch((err) => sendJson(res, 200, { ok: false, error: err instanceof Error ? err.message : String(err) }));
     }
 
     if (rel === '/api/folder/forget') {
-      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: '不支持该请求方式，请刷新页面后重试' });
       return readBody(req, 65536).then((body) => {
         const id = body && typeof body.id === 'string' ? body.id : '';
         const reg = readRegistryRaw().data;
@@ -904,7 +923,7 @@ export function createHandler(deps = {}) {
 
     // ---------------- 7-module pipeline (flow7): disk scan, fixed-file write, real LLM generation ----------------
     if (rel === '/api/flow7/disk') {
-      if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: '不支持该请求方式，请刷新页面后重试' });
       try {
         const u = new URL(req.url, 'http://127.0.0.1');
         const rootDir = u.searchParams.get('rootDir') || '';
@@ -919,13 +938,13 @@ export function createHandler(deps = {}) {
     }
 
     if (rel === '/api/flow7/write') {
-      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: '不支持该请求方式，请刷新页面后重试' });
       return readBody(req, 3 * 1024 * 1024).then((body) => {
         if (!body || typeof body.rootDir !== 'string' || typeof body.fileKey !== 'string') {
-          return sendJson(res, 400, { ok: false, error: 'rootDir / fileKey 必填' });
+          return sendJson(res, 400, { ok: false, error: '缺少项目目录或目标文件参数，请刷新页面后重试' });
         }
         if (typeof body.content !== 'string' && (!body.payload || typeof body.payload !== 'object')) {
-          return sendJson(res, 400, { ok: false, error: 'content 或 payload 必填' });
+          return sendJson(res, 400, { ok: false, error: '缺少要保存的文件内容，请重试' });
         }
         const written = typeof body.content === 'string'
           ? writeFlow7File(body.rootDir, body.fileKey, body.content, deps.flow7RootResolver)
@@ -947,11 +966,11 @@ export function createHandler(deps = {}) {
       }
       if (req.method !== 'POST') {
         res.setHeader('allow', 'GET, POST');
-        return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+        return sendJson(res, 405, { ok: false, error: '不支持该请求方式，请刷新页面后重试' });
       }
       return readBody(req, 4 * 1024 * 1024).then((body) => {
         if (!body || typeof body.rootDir !== 'string' || !body.rootDir.trim()) {
-          return sendJson(res, 400, { ok: false, error: '缺少项目 rootDir' });
+          return sendJson(res, 400, { ok: false, error: '缺少项目目录参数' });
         }
         const action = body.action || 'push';
         let op;
@@ -966,7 +985,7 @@ export function createHandler(deps = {}) {
 
     // ---- User-initiated media import & slot bindings (non-overwriting copies) ----
     if (rel === '/api/flow7/media/inbox/upload') {
-      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: '不支持该请求方式，请刷新页面后重试' });
       (async () => {
         try {
           const u = new URL(req.url, 'http://127.0.0.1');
@@ -987,9 +1006,9 @@ export function createHandler(deps = {}) {
     }
 
     if (rel === '/api/flow7/media/inbox') {
-      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: '不支持该请求方式，请刷新页面后重试' });
       return readBody(req, 2 * 1024 * 1024).then((body) => {
-        if (!body || typeof body.rootDir !== 'string') throw Object.assign(new Error('缺少项目 rootDir'), { status: 400 });
+        if (!body || typeof body.rootDir !== 'string') throw Object.assign(new Error('缺少项目目录参数'), { status: 400 });
         const rootReal = resolveFlow7Root(body.rootDir, deps.flow7RootResolver);
         flow7AllowedMediaRoots.set(folderIdFor(rootReal), rootReal);
         return handleInboxAction(rootReal, body).then((result) => sendJson(res, 200, Object.assign({}, result, {
@@ -999,7 +1018,7 @@ export function createHandler(deps = {}) {
     }
 
     if (rel === '/api/flow7/media/upload') {
-      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: '不支持该请求方式，请刷新页面后重试' });
       (async () => {
         try {
           const u = new URL(req.url, 'http://127.0.0.1');
@@ -1021,9 +1040,9 @@ export function createHandler(deps = {}) {
     }
 
     if (rel === '/api/flow7/media/import') {
-      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: '不支持该请求方式，请刷新页面后重试' });
       return readBody(req, 4 * 1024 * 1024).then(async (body) => {
-        if (!body || typeof body.rootDir !== 'string') throw Object.assign(new Error('缺少项目 rootDir'), { status: 400 });
+        if (!body || typeof body.rootDir !== 'string') throw Object.assign(new Error('缺少项目目录参数'), { status: 400 });
         const items = Array.isArray(body.items) ? body.items : [{ sourcePath: body.sourcePath, targetType: body.targetType, targetKey: body.targetKey, slot: body.slot }];
         if (items.length > 100) throw Object.assign(new Error('单次最多导入 100 个本地路径'), { status: 400 });
         const rootReal = resolveFlow7Root(body.rootDir, deps.flow7RootResolver);
@@ -1034,9 +1053,9 @@ export function createHandler(deps = {}) {
     }
 
     if (rel === '/api/flow7/media/update') {
-      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: '不支持该请求方式，请刷新页面后重试' });
       return readBody(req, 2 * 1024 * 1024).then(async (body) => {
-        if (!body || typeof body.rootDir !== 'string') throw Object.assign(new Error('缺少项目 rootDir'), { status: 400 });
+        if (!body || typeof body.rootDir !== 'string') throw Object.assign(new Error('缺少项目目录参数'), { status: 400 });
         const rootReal = resolveFlow7Root(body.rootDir, deps.flow7RootResolver);
         flow7AllowedMediaRoots.set(folderIdFor(rootReal), rootReal);
         const result = await updateMediaBindings(rootReal, body);
@@ -1045,7 +1064,7 @@ export function createHandler(deps = {}) {
     }
 
     if (rel === '/api/flow7/generate') {
-      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: '不支持该请求方式，请刷新页面后重试' });
       return readBody(req, 2 * 1024 * 1024).then(async (body) => {
         const stage = body && body.stage;
         if (!stage || !['script', 'char', 'storyboard', 'keyframe', 'shot', 'sound'].includes(stage)) {
@@ -1067,13 +1086,13 @@ export function createHandler(deps = {}) {
           return sendJson(res, 200, { ok: true, stage, result: out.result, model: out.model, modelSource: savedModel ? 'plugin' : 'default', usage: out.usage || null, promptMeta: out.promptMeta || null });
         } catch (err) {
           if (jobId) flow7ActiveGenerations.delete(jobId);
-          return sendJson(res, err.status || 502, { ok: false, error: err instanceof Error ? err.message : String(err) });
+          return sendJson(res, err.status || 502, { ok: false, code: (err && err.code) || undefined, error: err instanceof Error ? err.message : String(err) });
         }
       }).catch((err) => sendJson(res, err.status || 400, { ok: false, error: err instanceof Error ? err.message : String(err) }));
     }
 
     if (rel === '/api/flow7/generate-cancel') {
-      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: '不支持该请求方式，请刷新页面后重试' });
       return readBody(req, 65536).then((body) => {
         const jobId = String((body && body.jobId) || '');
         const ctrl = jobId ? flow7ActiveGenerations.get(jobId) : null;
@@ -1096,7 +1115,7 @@ export function createHandler(deps = {}) {
       if (req.method === 'POST') {
         readBody(req, STATE_LIMIT).then((data) => {
           if (!data || typeof data !== 'object' || Array.isArray(data)) {
-            return sendJson(res, 400, { ok: false, error: 'state must be an object' });
+            return sendJson(res, 400, { ok: false, error: '状态数据格式不正确' });
           }
           try {
             const current = loadState() || {};
@@ -1126,7 +1145,7 @@ export function createHandler(deps = {}) {
         return;
       }
       res.setHeader('allow', 'GET, POST');
-      return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      return sendJson(res, 405, { ok: false, error: '不支持该请求方式，请刷新页面后重试' });
     }
 
     if (rel === '/api/model-settings') {
@@ -1134,7 +1153,7 @@ export function createHandler(deps = {}) {
         return buildPluginModelCatalog(deps).then((cat) => sendJson(res, 200, modelSettingsPayload(cat)))
           .catch((err) => sendJson(res, err.status || 500, { ok: false, code: err && err.code, error: err instanceof Error ? err.message : String(err) }));
       }
-      if (req.method !== 'POST') { res.setHeader('allow', 'GET, POST'); return sendJson(res, 405, { ok: false, error: 'method not allowed' }); }
+      if (req.method !== 'POST') { res.setHeader('allow', 'GET, POST'); return sendJson(res, 405, { ok: false, error: '不支持该请求方式，请刷新页面后重试' }); }
       return readBody(req, 64 * 1024).then(async (body) => {
         if (!body || typeof body !== 'object' || !Object.prototype.hasOwnProperty.call(body, 'selection')) {
           return sendJson(res, 400, { ok: false, error: '缺少 selection 字段（传 null 表示跟随 DSH 默认模型）' });
@@ -1170,7 +1189,7 @@ export function createHandler(deps = {}) {
     }
 
     if (rel === '/api/reset') {
-      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: '不支持该请求方式，请刷新页面后重试' });
       try {
         let savedModel = null;
         try { savedModel = readSavedModelSelection(); } catch { /* explicit reset also works without a readable backup */ }
@@ -1187,7 +1206,7 @@ export function createHandler(deps = {}) {
       }
     }
 
-    return sendJson(res, 404, { ok: false, error: 'not found' });
+    return sendJson(res, 404, { ok: false, code: 'ROUTE_NOT_FOUND', error: 'not found' });
   };
 }
 

@@ -31,10 +31,12 @@ function flow7JobActive(f) {
 // True while a job that owns THIS stage is running: only then may the module's
 // own editing controls be locked. Other modules stay fully editable.
 function flow7StageBusy(f, stage) {
-  const job = f && f.job ? f.job : null;
-  if (!job) return false;
-  if (!job.stage) return true;
-  return String(job.stage) === String(stage);
+  if (!f) return false;
+  const job = f.job || null;
+  if (job) return !job.stage || String(job.stage) === String(stage);
+  // Also honor legacy save/generate busy flags that target a specific stage, so
+  // textareas lock while a confirm-write or chained generation is writing back.
+  return !!f.busy && (!f.busyStage || String(f.busyStage) === String(stage));
 }
 
 function flow7SerializeStage(stage, f) {
@@ -100,6 +102,7 @@ function flow7PushHistory(f, entry) {
     itemText: entry.itemText == null ? '' : String(entry.itemText),
     itemLast: entry.itemLast == null ? '' : String(entry.itemLast)
   };
+  if (entry.fields && typeof entry.fields === 'object') rec.fields = JSON.parse(JSON.stringify(entry.fields));
   list.unshift(rec);
   while (list.length > FLOW7_HISTORY_CAP_PER_KEY) list.pop();
   f.history[key] = list;
@@ -235,12 +238,38 @@ let flow7HistorySeq = 0;
 function flow7LatestHistory(f, stage, itemKey) { return flow7HistoryList(f, flow7HistoryKey(stage, itemKey))[0] || null; }
 function flow7HistoryCount(f, stage, itemKey) { return flow7HistoryList(f, flow7HistoryKey(stage, itemKey)).length; }
 
-// ---------------- Diff (line based, bounded LCS) ----------------
+// ---------------- Diff (line based LCS + inline changed-segment highlight) ----------------
+// Pair lines inside a contiguous edit block and highlight only the characters that
+// actually changed, so a 200-char Chinese prompt line edited by 5 chars does not
+// render as a full red wall and a full green wall.
+function flow7InlinePairSegs(oldS, newS) {
+  const a = String(oldS || ''), b = String(newS || '');
+  if (a.length + b.length > 20000) return null;
+  let p = 0;
+  const maxP = Math.min(a.length, b.length);
+  while (p < maxP && a.charCodeAt(p) === b.charCodeAt(p)) p++;
+  let s = 0;
+  while (s < (maxP - p) && a.charCodeAt(a.length - 1 - s) === b.charCodeAt(b.length - 1 - s)) s++;
+  const mk = function (pre, mid, post) {
+    const segs = [];
+    if (pre) segs.push({ s: pre, hi: false });
+    if (mid) segs.push({ s: mid, hi: true });
+    if (post) segs.push({ s: post, hi: false });
+    return segs;
+  };
+  return {
+    delSegs: mk(a.slice(0, p), a.slice(p, a.length - s), s ? a.slice(a.length - s) : ''),
+    addSegs: mk(b.slice(0, p), b.slice(p, b.length - s), s ? b.slice(b.length - s) : '')
+  };
+}
+
 function flow7DiffLines(oldText, newText) {
   const a = String(oldText == null ? '' : oldText).replace(/\r\n/g, '\n').split('\n');
   const b = String(newText == null ? '' : newText).replace(/\r\n/g, '\n').split('\n');
   if (a.length * b.length > 400000 || a.length > 1200 || b.length > 1200) {
-    return { rows: a.map(function (l) { return { t: 'same', s: l }; }), trunc: true, oldLines: a.length, newLines: b.length };
+    // Real fallback data: keep BOTH texts so the renderer can show an honest
+    // side-by-side full comparison instead of showing only old lines as 'same'.
+    return { rows: [], trunc: true, oldText: a.join('\n'), newText: b.join('\n'), oldLines: a.length, newLines: b.length, adds: 0, dels: 0, same: 0 };
   }
   const n = a.length, m = b.length;
   const dp = new Uint32Array((n + 1) * (m + 1));
@@ -259,21 +288,47 @@ function flow7DiffLines(oldText, newText) {
   }
   while (i < n) { rows.push({ t: 'del', s: a[i] }); i++; dels++; }
   while (j < m) { rows.push({ t: 'add', s: b[j] }); j++; adds++; }
+  let idx = 0;
+  while (idx < rows.length) {
+    if (rows[idx].t === 'same') { idx++; continue; }
+    const start = idx;
+    while (idx < rows.length && rows[idx].t !== 'same') idx++;
+    const delIdxs = [], addIdxs = [];
+    for (let k = start; k < idx; k++) { if (rows[k].t === 'del') delIdxs.push(k); else addIdxs.push(k); }
+    const pairs = Math.min(delIdxs.length, addIdxs.length);
+    for (let pIdx = 0; pIdx < pairs; pIdx++) {
+      const pair = flow7InlinePairSegs(rows[delIdxs[pIdx]].s, rows[addIdxs[pIdx]].s);
+      if (pair) { rows[delIdxs[pIdx]].segs = pair.delSegs; rows[addIdxs[pIdx]].segs = pair.addSegs; }
+    }
+  }
   return { rows: rows, trunc: false, adds: adds, dels: dels, same: rows.length - adds - dels, oldLines: n, newLines: m };
 }
 function flow7DiffHtml(diff) {
   if (!diff) return '';
+  if (diff.trunc) {
+    return '<div class="f7-diff-note">内容较长，已切换为左右整段对照（两边均可独立滚动查看完整内容，不做省略）。</div>' +
+      '<div class="f7-diff-split"><div class="f7-diff-pane"><div class="f7-diff-pane-title">历史版本（共 ' + diff.oldLines + ' 行）</div><pre>' + esc(diff.oldText || '') + '</pre></div>' +
+      '<div class="f7-diff-pane"><div class="f7-diff-pane-title">当前页面内容（共 ' + diff.newLines + ' 行）</div><pre>' + esc(diff.newText || '') + '</pre></div></div>';
+  }
   const shown = diff.rows.slice(0, 600);
   return shown.map(function (r) {
     const mark = r.t === 'add' ? '+' : (r.t === 'del' ? '−' : ' ');
-    return '<div class="f7-diff-row is-' + r.t + '"><span class="f7-diff-mark">' + mark + '</span><span class="f7-diff-text">' + (r.s === '' ? '&nbsp;' : esc(r.s)) + '</span></div>';
-  }).join('') + (diff.rows.length > shown.length ? '<div class="f7-diff-more">差异较长，仅显示前 ' + shown.length + ' 行。</div>' : '') +
-    (diff.trunc ? '<div class="f7-diff-more">内容过长，改为整段对照展示。</div>' : '');
+    let textHtml = '';
+    if (Array.isArray(r.segs) && r.segs.length) {
+      textHtml = r.segs.map(function (sg) { return sg.hi ? ('<span class="f7-diff-seg is-hi">' + esc(sg.s) + '</span>') : esc(sg.s); }).join('');
+    } else textHtml = esc(r.s);
+    if (!textHtml) textHtml = '&nbsp;';
+    return '<div class="f7-diff-row is-' + r.t + '"><span class="f7-diff-mark">' + mark + '</span><span class="f7-diff-text">' + textHtml + '</span></div>';
+  }).join('') + (diff.rows.length > shown.length ? '<div class="f7-diff-more">内容较长，以上仅显示前 ' + shown.length + ' 行（含未变化的相同行）；可在「全部版本」列表中逐版对比以缩小范围。</div>' : '');
 }
 function flow7DiffSummary(diff) {
   if (!diff) return '';
-  if (diff.trunc) return '共 ' + diff.oldLines + ' / ' + diff.newLines + ' 行';
+  if (diff.trunc) return '历史 ' + diff.oldLines + ' 行 · 当前 ' + diff.newLines + ' 行（左右对照）';
   return '+' + (diff.adds || 0) + ' 行 · −' + (diff.dels || 0) + ' 行 · 相同 ' + (diff.same || 0) + ' 行';
+}
+function flow7DiffNoteHtml(diff) {
+  if (!diff || diff.trunc) return '';
+  return '<div class="f7-diff-note">阅读提示：「− 删除」是历史版本里的内容，「+ 新增」是当前页面里的内容；行内深色底标出具体改动的字句。</div>';
 }
 function flow7OpenDiff(title, oldText, newText, actionsHtml) {
   const dlg = byId('dlg-diff');
@@ -281,7 +336,7 @@ function flow7OpenDiff(title, oldText, newText, actionsHtml) {
   const diff = flow7DiffLines(oldText, newText);
   const t = byId('dlg-diff-title'); if (t) t.textContent = title || '版本对比';
   const sum = byId('dlg-diff-summary'); if (sum) sum.textContent = flow7DiffSummary(diff);
-  const body = byId('dlg-diff-body'); if (body) body.innerHTML = flow7DiffHtml(diff);
+  const body = byId('dlg-diff-body'); if (body) body.innerHTML = flow7DiffNoteHtml(diff) + flow7DiffHtml(diff);
   // Keep the footer collapsed when a view supplies no actions (avoids an empty bordered bar).
   const foot = byId('dlg-diff-actions');
   if (foot) {
@@ -308,8 +363,8 @@ function flow7JobTickStart() {
   }, 1000);
 }
 function flow7JobSecondsText(job) {
-  const s = Math.max(0, Math.round((job.elapsed || 0) / 1000));
-  return s < 60 ? (s + 's') : (Math.floor(s / 60) + ' 分 ' + (s % 60) + ' 秒');
+  const s = Math.max(0, Math.floor((job.elapsed || 0) / 1000));
+  return '已等待 ' + (s < 60 ? (s + ' 秒') : (Math.floor(s / 60) + ' 分 ' + (s % 60) + ' 秒'));
 }
 function flow7JobBegin(f, o) {
   if (!f || flow7JobActive(f)) return null;
@@ -369,16 +424,34 @@ function flow7RunJob(o) {
   const id = job.id;
   f.__lastJobTitle = job.title;
   const rt = flow7JobRt[id];
+  const notifyFailure = function (rawMsg, prefix) {
+    const clean = friendlyErrorText(rawMsg);
+    const p = o.errPrefix || prefix || '模型生成失败：';
+    f.error = (clean.indexOf('模型') === 0 && p.indexOf('模型') === 0 ? clean : (p + clean));
+    f.errorStage = o.stage;
+    const meta = FLOW7_META[o.stage];
+    const onSamePage = !!(meta && state.view === meta.view);
+    const shortReason = clean.replace(/。+$/, '');
+    const actionWord = o.kind === 'item' ? '单条改写/重生成' : '生成';
+    const toastMsg = onSamePage
+      ? (clean + (clean.indexOf('原内容未改动') < 0 ? '（原内容未改动）' : ''))
+      : ('「' + (meta ? meta.name : (o.stage || '后台任务')) + '」' + actionWord + '失败：' + shortReason + '（原内容未改动）');
+    toast(toastMsg, {
+      type: 'warn', icon: 'warn',
+      actionLabel: onSamePage || !meta ? '' : '去查看',
+      onAction: onSamePage || !meta ? undefined : function () { state.view = meta.view; renderAll({ resetScroll: true }); }
+    });
+  };
   return flow7CallGenerate(o.stage, o.data, { signal: rt && rt.ctrl ? rt.ctrl.signal : undefined, jobId: id }).then(function (res) {
     if (!rt || rt.canceled) return { ok: false, canceled: true };
     if (flow7JobKeyOf(f) !== id) return { ok: false, canceled: true };
     flow7JobFinish(f);
     if (!res || !res.ok) {
       const msg = (res && res.error) || '未知错误';
-      f.error = (o.errPrefix || '模型生成失败：') + msg;
-      f.errorStage = o.stage;
-      if (rt.onFail) rt.onFail(msg);
-      else toast(f.error, 'warn');
+      if (!o.quietFail) {
+        notifyFailure(msg, '模型生成失败：');
+        if (rt.onFail) rt.onFail(msg);
+      }
       flow7QuietRenderAfterJob(f, o.stage);
       return { ok: false, error: msg };
     }
@@ -389,11 +462,16 @@ function flow7RunJob(o) {
     return res;
   }).catch(function (err) {
     if (!rt || rt.canceled) return { ok: false, canceled: true };
+    if (err && (err.name === 'AbortError' || err.code === 'ABORT_ERR')) {
+      flow7JobFinish(f);
+      return { ok: false, canceled: true };
+    }
     flow7JobFinish(f);
     const msg = String(err && err.message || err);
-    f.error = (o.errPrefix || '模型请求失败：') + msg;
-    f.errorStage = o.stage;
-    if (rt.onFail) rt.onFail(msg); else toast(f.error, 'warn');
+    if (!o.quietFail) {
+      notifyFailure(msg, '模型请求失败：');
+      if (rt.onFail) rt.onFail(msg);
+    }
     flow7QuietRenderAfterJob(f, o.stage);
     return { ok: false, error: msg };
   });
@@ -442,49 +520,63 @@ function flow7RefreshJobBar() {
 function flow7HistoryLabel(stage, itemKey) {
   const meta = FLOW7_META[stage];
   if (!itemKey) return meta ? meta.name : stage;
+  if (stage === 'keyframe') {
+    const parsed = flow7KeyframeSlotFromItemKey(itemKey);
+    if (parsed) return '镜头 ' + parsed.label + (parsed.slot === 'first' ? ' 首帧提示词' : ' 尾帧提示词');
+    return '镜头 ' + itemKey + ' 关键帧（旧混合快照）';
+  }
   if (stage === 'char') return '角色' + itemKey;
-  if (stage === 'storyboard' && itemKey === 'global') return '全局风格与画幅定调';
-  if (stage === 'sound') return itemKey === 'bgm' ? '整体背景音乐（BGM）' : ('镜头 ' + itemKey + ' 音效');
-  return '镜头 ' + itemKey;
+  if (stage === 'storyboard' && itemKey === 'global') return TERMS.product.globalStyle;
+  if (stage === 'storyboard') return '镜头 ' + itemKey + ' 脚本内容';
+  if (stage === 'shot') return '镜头 ' + itemKey + ' 分镜提示词';
+  if (stage === 'sound') return itemKey === 'bgm' ? '整体背景音乐（BGM）建议' : ('镜头 ' + itemKey + ' 音效建议');
+  return meta ? meta.name : stage;
 }
-function flow7HistoryChipHtml(f, stage, itemKey) {
-  const rec = flow7LatestHistory(f, stage, itemKey);
+function flow7HistoryChipHtml(f, stage, itemKey, slot) {
+  const hItem = (stage === 'keyframe' && slot) ? (String(itemKey) + ':' + slot) : itemKey;
+  const rec = flow7LatestHistory(f, stage, hItem);
   if (!rec) return '';
-  const n = flow7HistoryCount(f, stage, itemKey);
+  const n = flow7HistoryCount(f, stage, hItem);
   const when = flow7TimeAgo(rec.at);
-  return '<span class="f7-hist-chip" title="' + esc('已保留上一版（' + when + '，共 ' + n + ' 个历史版本）') + '">' + ic('clock') +
-    '<button type="button" class="f7-link-btn" data-act="f7-diff-history" data-f7-stage="' + esc(stage) + '" data-f7-item="' + esc(itemKey || '') + '">对比</button>' +
-    '<button type="button" class="f7-link-btn" data-act="f7-restore-history" data-f7-stage="' + esc(stage) + '" data-f7-item="' + esc(itemKey || '') + '">恢复上一版</button>' +
-    (n > 1 ? '<button type="button" class="f7-link-btn" data-act="f7-open-history" data-f7-stage="' + esc(stage) + '" data-f7-item="' + esc(itemKey || '') + '">全部 ' + n + ' 版</button>' : '') +
+  return '<span class="f7-hist-chip" title="' + esc('最近备份于 ' + flow7HistoryTimeText(rec.at) + '（' + when + '，共 ' + n + ' 个历史版本）') + '">' + ic('clock') +
+    '<button type="button" class="f7-link-btn" data-act="f7-diff-history" data-f7-stage="' + esc(stage) + '" data-f7-item="' + esc(hItem || '') + '">对比</button>' +
+    '<button type="button" class="f7-link-btn" data-act="f7-restore-history" data-f7-stage="' + esc(stage) + '" data-f7-item="' + esc(hItem || '') + '">恢复上一版</button>' +
+    (n > 1 ? '<button type="button" class="f7-link-btn" data-act="f7-open-history" data-f7-stage="' + esc(stage) + '" data-f7-item="' + esc(hItem || '') + '">全部 ' + n + ' 版</button>' : '') +
     '</span>';
 }
 function flow7TimeAgo(ts) {
-  const d = Date.now() - (Number(ts) || Date.now());
+  const d = Math.max(0, Date.now() - (Number(ts) || Date.now()));
   if (d < 60000) return '刚刚';
-  if (d < 3600000) return Math.floor(d / 60000) + ' 分钟前';
-  if (d < 86400000) return Math.floor(d / 3600000) + ' 小时前';
-  return Math.floor(d / 86400000) + ' 天前';
+  if (d < 3600000) return Math.floor(d / 60000) + '分钟前';
+  if (d < 86400000) return Math.floor(d / 3600000) + '小时前';
+  return Math.floor(d / 86400000) + '天前';
 }
 function flow7HistoryText(rec) {
   if (!rec) return '';
-  if (rec.itemKey) return rec.itemText || '';
+  if (rec.itemKey) {
+    if (rec.fields) return flow7ItemFieldsDisplayText(rec.stage, rec.itemKey, rec.fields);
+    return rec.itemText || '';
+  }
   return rec.text || '';
 }
 function flow7CurrentTextFor(f, stage, itemKey) {
   if (!itemKey) return flow7SerializeStage(stage, f);
+  if (stage === 'keyframe') {
+    const parsed = flow7KeyframeSlotFromItemKey(itemKey);
+    if (!parsed) return '';
+    const kf = (f.keyframes || []).find(function (k) { return String(k.label) === String(parsed.label); });
+    return kf ? (parsed.slot === 'first' ? String(kf.prompt || '') : String(kf.lastPrompt || '')) : '';
+  }
   if (stage === 'char') {
     const cp = (f.charPrompts || []).find(function (c) { return String(c.key) === String(itemKey); });
     return cp ? String(cp.prompt || '') : '';
-  }
-  if (stage === 'keyframe') {
-    const kf = (f.keyframes || []).find(function (k) { return String(k.label) === String(itemKey); });
-    return kf ? (String(kf.prompt || '') + (kf.lastPrompt ? ('\n尾帧：' + kf.lastPrompt) : '')) : '';
   }
   if (stage === 'shot') {
     const sp = (f.shotPrompts || []).find(function (s) { return String(s.label) === String(itemKey); });
     return sp ? String(sp.prompt || '') : '';
   }
   if (stage === 'storyboard') {
+    if (String(itemKey) === 'global') return String(f.globalStyle || '');
     const r = (f.storyboard || []).find(function (x) { return String(x.label) === String(itemKey); });
     return r ? String(r.combined || '') : '';
   }
@@ -498,41 +590,48 @@ function flow7CurrentTextFor(f, stage, itemKey) {
 function flow7DiffHistory(stage, itemKey) {
   const f = flow7State();
   if (!f) return;
-  const k = itemKey === 'global' ? '' : itemKey;
-  const s = itemKey === 'global' ? 'storyboard' : stage;
-  const rec = flow7LatestHistory(f, s, k);
+  itemKey = itemKey || '';
+  if (!itemKey) { flow7StageCompareCurrent(stage); return; }
+  const rec = flow7LatestHistory(f, stage, itemKey);
   if (!rec) { toast('还没有可对比的历史版本', 'info'); return; }
-  const title = '对比：' + flow7HistoryLabel(s, k) + '（上一版 → 当前）';
-  flow7OpenDiff(title, flow7HistoryText(rec), flow7CurrentTextFor(f, s, k),
-    '<button type="button" class="btn btn-sm" data-act="f7-restore-history" data-f7-stage="' + esc(s) + '" data-f7-item="' + esc(itemKey || '') + '">' + ic('refresh') + ' 恢复这一版</button>');
+  const n = flow7HistoryCount(f, stage, itemKey);
+  const title = '对比：' + flow7HistoryLabel(stage, itemKey) + '（最近历史版本 vs 当前内容）';
+  flow7OpenDiff(title, flow7HistoryText(rec), flow7CurrentTextFor(f, stage, itemKey),
+    (n > 1 ? '<button type="button" class="btn btn-sm" data-act="f7-open-history" data-f7-stage="' + esc(stage) + '" data-f7-item="' + esc(itemKey) + '">全部 ' + n + ' 版</button>' : '') +
+    '<button type="button" class="btn btn-sm btn-primary" data-act="f7-restore-history" data-f7-stage="' + esc(stage) + '" data-f7-item="' + esc(itemKey) + '" data-f7-hid="' + esc(rec.id) + '">' + ic('refresh') + ' 恢复此版本</button>');
 }
 function flow7HistoryTimeText(ts) {
   const d = new Date(Number(ts) || Date.now());
   const pad = function (n) { return String(n).padStart(2, '0'); };
-  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+}
+function flow7HistorySourceText(source) {
+  if (source === 'revision') return '按要求改写前';
+  if (source === 'restore' || source === 'manual') return '恢复前自动备份';
+  return '重新生成前';
 }
 function flow7OpenHistoryPanel(stage, itemKey) {
   const f = flow7State();
   if (!f) return;
-  const k = itemKey === 'global' ? '' : itemKey;
-  const s = itemKey === 'global' ? 'storyboard' : stage;
-  const list = flow7HistoryList(f, flow7HistoryKey(s, k));
+  const k = itemKey || '';
+  const list = flow7HistoryList(f, flow7HistoryKey(stage, k));
   if (!list.length) { toast('还没有历史版本', 'info'); return; }
   const dlg = byId('dlg-diff');
   if (!dlg) return;
-  const t = byId('dlg-diff-title'); if (t) t.textContent = '历史版本 · ' + flow7HistoryLabel(s, k);
-  const sum = byId('dlg-diff-summary'); if (sum) sum.textContent = '共 ' + list.length + ' 个历史版本，点「查看对比」可逐行核对';
+  const t = byId('dlg-diff-title'); if (t) t.textContent = '历史版本 · ' + flow7HistoryLabel(stage, k);
+  const sum = byId('dlg-diff-summary'); if (sum) sum.textContent = '共 ' + list.length + ' 个历史版本（按时间从新到旧排列）';
   const body = byId('dlg-diff-body');
   if (body) {
     body.innerHTML = '<div class="f7-hist-list">' + list.map(function (rec, i) {
       const timeText = flow7HistoryTimeText(rec.at);
-      return '<div class="f7-hist-row"><div class="f7-hist-info"><b>' + (i === 0 ? '首版' : ('第' + (i + 1) + '版')) + '</b></div>' +
-        '<div class="f7-hist-acts"><span class="f7-hist-time" title="' + esc('修改时间 ' + timeText + ' · ' + (rec.source === 'manual' ? '手动修改前' : '重新生成前')) + '">' + esc(timeText) + '</span>' +
-        '<button type="button" class="btn btn-sm" data-act="f7-diff-one" data-f7-hid="' + esc(rec.id) + '" data-f7-stage="' + esc(s) + '" data-f7-item="' + esc(k) + '">查看对比</button>' +
-        '<button type="button" class="btn btn-sm" data-act="f7-restore-one" data-f7-hid="' + esc(rec.id) + '" data-f7-stage="' + esc(s) + '" data-f7-item="' + esc(k) + '">恢复这版</button></div></div>';
+      return '<div class="f7-hist-row"><div class="f7-hist-info"><b>' + (i === 0 ? '最近一版' : ('历史备份 ' + (i + 1))) + '</b></div>' +
+        '<div class="f7-hist-acts"><span class="f7-hist-src">' + esc(flow7HistorySourceText(rec.source)) + '</span>' +
+        '<span class="f7-hist-time" title="备份时间 ' + esc(timeText) + '">' + esc(timeText) + '</span>' +
+        '<button type="button" class="btn btn-sm" data-act="f7-diff-one" data-f7-hid="' + esc(rec.id) + '" data-f7-stage="' + esc(stage) + '" data-f7-item="' + esc(k) + '">' + TERMS.history.compareThis + '</button>' +
+        '<button type="button" class="btn btn-sm" data-act="f7-restore-one" data-f7-hid="' + esc(rec.id) + '" data-f7-stage="' + esc(stage) + '" data-f7-item="' + esc(k) + '">恢复此版本</button></div></div>';
     }).join('') + '</div>';
   }
-  // No footer button here: the dialog head already has 「关闭 Esc」, and a second one only
+  // No footer button here: the dialog head already has 「关闭」, and a second one only
   // duplicated it (and left a mostly empty bar). Real actions live in the diff view footer.
   const foot = byId('dlg-diff-actions'); if (foot) { foot.innerHTML = ''; foot.classList.add('is-empty'); }
   openDialog('dlg-diff');
@@ -541,57 +640,38 @@ function flow7FindHistory(f, hid, stage, itemKey) {
   const list = flow7HistoryList(f, flow7HistoryKey(stage, itemKey));
   return list.find(function (r) { return String(r.id) === String(hid); }) || null;
 }
-function flow7RestoreHistory(stage, itemKey, hid) {
-  const f = flow7State(); const p = curP();
-  if (!f || !p) return;
-  if (flow7JobActive(f)) { toast('正在生成中，请先等待完成或点「取消生成」', 'info'); return; }
-  const key = flow7HistoryKey(stage, itemKey);
-  const rec = hid ? flow7FindHistory(f, hid, stage, itemKey) : flow7LatestHistory(f, stage, itemKey);
-  if (!rec) { toast('找不到要恢复的历史版本', 'warn'); return; }
-  const oldLabel = itemKey ? ('「' + flow7HistoryLabel(stage, itemKey) + '」') : ('「' + (FLOW7_META[stage] ? FLOW7_META[stage].name : stage) + '」整模块');
-  if (!window.confirm('把' + oldLabel + '恢复为 ' + flow7TimeAgo(rec.at) + ' 的那一版吗？\n当前内容会先存入历史，可再次切换回来。')) return;
-  if (!itemKey) {
-    flow7PushHistory(f, { stage, label: FLOW7_META[stage] ? FLOW7_META[stage].name : stage, source: 'manual', snapshot: flow7SnapshotStage(stage, f), text: flow7SerializeStage(stage, f) });
-    flow7ApplyStageSnapshot(stage, rec.snapshot, f);
-    f.done[stage] = false;
-    if (stage === 'shot') f.shotDone = {};
-    f.ver[stage] = (Number(f.ver[stage]) || 0) + 1;
-  } else {
-    const cur = flow7CurrentTextFor(f, stage, itemKey);
-    if (stage === 'keyframe') {
-      const kf = (f.keyframes || []).find(function (x) { return String(x.label) === String(itemKey); });
-      flow7PushHistory(f, { stage, itemKey, source: 'manual', itemText: cur, itemLast: kf ? String(kf.lastPrompt || '') : '' });
-      if (kf) {
-        kf.prompt = rec.itemText || '';
-        if (rec.itemLast != null) kf.lastPrompt = rec.itemLast;
-        kf.edited = true;
-      }
-    } else if (stage === 'char') {
-      const cp = (f.charPrompts || []).find(function (x) { return String(x.key) === String(itemKey); });
-      flow7PushHistory(f, { stage, itemKey, source: 'manual', itemText: cur });
-      if (cp) { cp.prompt = rec.itemText || ''; cp.edited = true; }
-    } else if (stage === 'shot') {
-      const sp = (f.shotPrompts || []).find(function (x) { return String(x.label) === String(itemKey); });
-      flow7PushHistory(f, { stage, itemKey, source: 'manual', itemText: cur });
-      if (sp) { sp.prompt = rec.itemText || ''; sp.edited = true; }
-      if (f.shotDone) delete f.shotDone[itemKey];
-    } else if (stage === 'storyboard') {
-      const row = (f.storyboard || []).find(function (x) { return String(x.label) === String(itemKey); });
-      flow7PushHistory(f, { stage, itemKey, source: 'manual', itemText: cur, itemLast: row ? String(row.jianyingTransition || '') : '' });
-      if (row) { row.combined = rec.itemText || ''; row.jianyingTransition = String(rec.itemLast || ''); row.edited = true; }
-    } else if (stage === 'sound') {
-      if (itemKey === 'bgm') {
-        flow7PushHistory(f, { stage, itemKey, source: 'manual', itemText: String(f.soundBgm || '') });
-        f.soundBgm = rec.itemText || '';
-      } else {
-        const cue = (f.soundCues || []).find(function (x) { return String(x.label) === String(itemKey); });
-        flow7PushHistory(f, { stage, itemKey, source: 'manual', itemText: cue ? String(cue.sfx || '') : '' });
-        if (cue) cue.sfx = rec.itemText || '';
-      }
-      f.done.sound = false;
-    }
-    if (stage !== 'shot') { f.done[stage] = false; f.ver[stage] = (Number(f.ver[stage]) || 0) + 1; }
+function flow7OpenSingleHistoryDiff(stage, itemKey, hid) {
+  const f = flow7State();
+  if (!f) return;
+  const rec = flow7FindHistory(f, hid, stage, itemKey || '');
+  if (!rec) { toast('找不到这条历史版本', 'warn'); return; }
+  const k = itemKey || '';
+  const timeText = flow7HistoryTimeText(rec.at);
+  const title = '对比：' + flow7HistoryLabel(stage, k) + ' · ' + timeText + ' 的版本';
+  flow7OpenDiff(title, flow7HistoryText(rec), flow7CurrentTextFor(f, stage, k),
+    '<button type="button" class="btn btn-sm" data-act="f7-open-history" data-f7-stage="' + esc(stage) + '" data-f7-item="' + esc(k) + '">返回列表</button>' +
+    '<button type="button" class="btn btn-sm btn-primary" data-act="f7-restore-history" data-f7-stage="' + esc(stage) + '" data-f7-item="' + esc(k) + '" data-f7-hid="' + esc(rec.id) + '">' + ic('refresh') + ' 恢复此版本</button>');
+}
+
+// Fields to apply from a history record. Legacy records lack `fields`; only known,
+// unambiguous fields are reconstructed so missing fields never clear current text.
+function flow7ExtractRestoreFields(stage, itemKey, rec) {
+  if (!rec) return null;
+  if (rec.fields && typeof rec.fields === 'object' && Object.keys(rec.fields).length) return rec.fields;
+  if (stage === 'keyframe') return null; // legacy keyframe|<label> mixed first/last text: never guess
+  if (stage === 'char' || stage === 'shot') return { prompt: String(rec.itemText || '') };
+  if (stage === 'storyboard') {
+    if (String(itemKey) === 'global') return { globalStyle: String(rec.itemText || '') };
+    const out = { combined: String(rec.itemText || '') };
+    if (rec.itemLast) out.jianyingTransition = String(rec.itemLast);
+    return out;
   }
+  if (stage === 'sound') return String(itemKey) === 'bgm' ? { bgm: String(rec.itemText || '') } : { sfx: String(rec.itemText || '') };
+  return null;
+}
+
+function flow7FinishRestoreWrite(stage, oldLabel, whenText) {
+  const f = flow7State();
   const dlg = byId('dlg-diff'); if (dlg && dlg.open) dlg.close();
   flow7WriteToDisk(stage, true).then(function (wr) {
     if (!wr.ok) {
@@ -599,9 +679,62 @@ function flow7RestoreHistory(stage, itemKey, hid) {
       f.errorStage = stage;
       toast('内容已恢复到页面，但写入项目文件夹失败', 'warn');
     } else {
-      toast(oldLabel + '已恢复为 ' + flow7TimeAgo(rec.at) + ' 的版本（当前内容已存入历史，可切回）', 'checkCircle');
+      if (f.errorStage === stage) { f.error = ''; f.errorStage = ''; }
+      toast(oldLabel + '已恢复为' + whenText + '的版本（当前内容已存入历史，可切回）', 'checkCircle');
     }
     renderAll();
+  });
+}
+
+function flow7RestoreHistory(stage, itemKey, hid) {
+  const f = flow7State(); const p = curP();
+  if (!f || !p) return;
+  if (flow7JobActive(f)) { toast('正在生成中，请先等待完成或点「取消生成」', 'info'); return; }
+  itemKey = itemKey || '';
+  hid = hid || '';
+  const rec = hid ? flow7FindHistory(f, hid, stage, itemKey) : flow7LatestHistory(f, stage, itemKey);
+  if (!rec) { toast('找不到要恢复的历史版本', 'warn'); return; }
+  const whenText = flow7TimeAgo(rec.at);
+  const exactTime = flow7HistoryTimeText(rec.at);
+
+  if (!itemKey) {
+    if (!rec.snapshot || typeof rec.snapshot !== 'object') { toast('这条历史缺少完整模块快照，无法安全整模块恢复（未做任何改动）', 'warn'); return; }
+    const name = FLOW7_META[stage] ? FLOW7_META[stage].name : stage;
+    let tip = '要把「' + name + '」整模块恢复为' + whenText + '（' + exactTime + '）的版本吗？\n当前模块内容会先自动存入历史，之后可再次切回。\n恢复后本模块将恢复为未定稿状态。';
+    if (stage === 'shot') tip += '\n注意：整模块恢复分镜会把所有镜头的分镜提示词替换为旧版，并把所有镜头恢复为未定稿。';
+    workbenchConfirm({ title: '恢复「' + name + '」历史版本', message: tip, confirmText: '恢复此版本' }).then(function (ok) {
+      if (!ok || root.__vsDestroyed) return;
+      flow7PushHistory(f, { stage: stage, label: name, source: 'restore', snapshot: flow7SnapshotStage(stage, f), text: flow7SerializeStage(stage, f) });
+      flow7ApplyStageSnapshot(stage, rec.snapshot, f);
+      f.done[stage] = false;
+      if (stage === 'shot') f.shotDone = {};
+      f.ver[stage] = (Number(f.ver[stage]) || 0) + 1;
+      flow7FinishRestoreWrite(stage, '「' + name + '」整模块', whenText);
+    });
+    return;
+  }
+
+  // Validate target item and snapshot fields BEFORE confirm / backup / state writes:
+  // never push history or show a success toast when nothing was restored.
+  const label = flow7HistoryLabel(stage, itemKey);
+  const nextFields = flow7ExtractRestoreFields(stage, itemKey, rec);
+  const curFields = flow7CaptureItemFields(stage, itemKey, f);
+  if (!curFields) { toast('未找到当前对应条目（可能已被删除），未做任何恢复改动', 'warn'); return; }
+  if (!nextFields) { toast('这条历史来自旧版首/尾帧混合记录，无法确定属于首帧还是尾帧；为避免写错位置不支持一键恢复（未改动内容）', 'warn'); return; }
+
+  let tip = '要把「' + label + '」恢复为' + whenText + '（' + exactTime + '）的版本吗？\n当前这条内容会先自动存入历史，之后可再次切回。';
+  if (!rec.fields && stage === 'storyboard') tip += '\n提示：这是早期格式的历史记录，只恢复画面脚本文字（秒数与音乐音效保留当前值）。';
+  workbenchConfirm({ title: '恢复「' + label + '」历史版本', message: tip, confirmText: '恢复此版本' }).then(function (ok) {
+    if (!ok || root.__vsDestroyed) return;
+    flow7PushHistory(f, { stage: stage, itemKey: itemKey, label: label, source: 'restore', fields: curFields, itemText: flow7ItemFieldsDisplayText(stage, itemKey, curFields) });
+    if (!flow7ApplyItemFields(stage, itemKey, nextFields, f)) { toast('恢复未能写入目标条目，已停止操作', 'warn'); renderAll(); return; }
+    if (stage === 'shot') {
+      if (f.shotDone) delete f.shotDone[itemKey]; // only the restored shot is unlocked
+    } else {
+      f.done[stage] = false;
+      f.ver[stage] = (Number(f.ver[stage]) || 0) + 1;
+    }
+    flow7FinishRestoreWrite(stage, '「' + label + '」', whenText);
   });
 }
 
@@ -678,13 +811,14 @@ function flow7RenderReview() {
   const meta = byId('dlg-review-meta');
   if (meta) {
     meta.innerHTML = '<div class="f7-rev-metas">' +
-      '<div class="f7-rev-kv"><span>建议秒数</span><b>' + esc(view.row ? String(view.row.dur || '') : '—') + '</b></div>' +
+      '<div class="f7-rev-kv"><span>建议时长</span><b>' + esc(view.row && view.row.dur ? (String(view.row.dur) + ' 秒') : '—') + '</b></div>' +
       '<div class="f7-rev-kv"><span>当前版本</span><b>' + (view.st.versions.length ? esc(vid && vid.name ? vid.name : '参考预览') : '无') + '</b></div>' +
-      '<div class="f7-rev-kv"><span>定稿状态</span><b>' + (view.done ? '已定稿' : '待审片') + '</b></div>' +
+      '<div class="f7-rev-kv"><span>定稿状态</span><b>' + (view.done ? TERMS.status.done : TERMS.status.todo) + '</b></div>' +
       (vid && vid.offDisk ? '<div class="f7-rev-kv"><span>素材来源</span><b>内置参考片段</b></div>' : '') +
       '</div>' +
       '<div class="f7-rev-prompt-head">' + ic('film') + ' 分镜提示词<button type="button" class="f7-link-btn" data-act="f7-copy" data-f7-copy="shot:' + esc(label) + '">复制提示词</button></div>' +
-      '<pre class="f7-rev-prompt">' + esc(view.sp ? view.sp.prompt : '（还没有分镜提示词）') + '</pre>';
+      '<pre class="f7-rev-prompt">' + esc(view.sp ? view.sp.prompt : '（还没有分镜提示词）') + '</pre>' +
+      '<div class="f7-rev-kbd-hint">快捷键：空格 播放/暂停 · ←/→ 上一镜/下一镜 · Esc 关闭</div>';
   }
   const bar = byId('dlg-review-bar');
   if (bar) {
@@ -695,12 +829,12 @@ function flow7RenderReview() {
       '</div>' +
       '<div class="f7-rev-tools">' +
         (view.st.versions.length >= 2 ? '<button type="button" class="btn btn-sm' + (flow7Review.ab ? ' is-active' : '') + '" data-act="f7-review-ab" aria-pressed="' + (flow7Review.ab ? 'true' : 'false') + '">' + ic('layers') + ' A/B 并排对比</button>' : '') +
-        '<button type="button" class="btn btn-sm' + (flow7Review.autoNext ? ' is-active' : '') + '" data-act="f7-review-autonext" aria-pressed="' + (flow7Review.autoNext ? 'true' : 'false') + '" title="一镜播完自动跳到下一镜">播完自动下一镜</button>' +
+        '<button type="button" class="btn btn-sm' + (flow7Review.autoNext ? ' is-active' : '') + '" data-act="f7-review-autonext" aria-pressed="' + (flow7Review.autoNext ? 'true' : 'false') + '" title="一镜播完自动跳到下一镜（当前：' + (flow7Review.autoNext ? '开启' : '关闭') + '）">播完自动下一镜：' + (flow7Review.autoNext ? '开' : '关') + '</button>' +
       '</div>' +
       '<div class="f7-rev-acts">' +
         (view.done
           ? '<button type="button" class="btn btn-sm" data-act="f7-unlock-shot" data-f7-label="' + esc(label) + '">解锁本镜</button>'
-          : '<button type="button" class="btn btn-sm btn-primary" data-act="f7-review-confirm" data-f7-label="' + esc(label) + '">' + ic('check') + ' 分镜定稿</button>') +
+          : '<button type="button" class="btn btn-sm btn-primary" data-act="f7-review-confirm" data-f7-label="' + esc(label) + '"' + (f.busy ? ' disabled' : '') + '>' + ic('check') + (f.busy ? ' 保存中…' : ' 分镜定稿') + '</button>') +
       '</div>';
   }
   const v = byId('dlg-review-video');
@@ -726,7 +860,7 @@ function flow7RenderReview() {
     if (pr && pr.catch) pr.catch(function () {});
   }
 }
-// After a shot is confirmed inside the review dialog, jump to the next 待审片 shot
+// After a shot is confirmed inside the review dialog, jump to the next 未定稿 shot
 // (wrapping once); when nothing is left, keep the dialog open on the last shot.
 function flow7ReviewAdvance(f, justDoneLabel) {
   const labels = flow7ReviewLabels(f);
@@ -744,7 +878,6 @@ function flow7ReviewAdvance(f, justDoneLabel) {
     }
   }
   flow7RenderReview();
-  toast('全部镜头已定稿，分镜模块已变绿', 'checkCircle');
 }
 function flow7CloseReview() {
   flow7Review.open = false;
@@ -767,7 +900,7 @@ function flow7ShotFilterHtml(f) {
   const done = f.shotPrompts.filter(function (it) { return !!(f.shotDone && f.shotDone[it.label]); }).length;
   const noticeCount = Object.keys(f.shotMediaNotice || {}).length;
   const cur = String(f.shotFilter || 'all');
-  const defs = [['all', '全部 ' + total], ['todo', '待审片 ' + (total - done)], ['done', '已定稿 ' + done], ['new', '新导入待审 ' + noticeCount]];
+  const defs = [['all', '全部 ' + total], ['todo', '未定稿 ' + (total - done)], ['done', '已定稿 ' + done], ['new', '新导入待审 ' + noticeCount]];
   const chips = defs.filter(function (d) { return d[0] === 'all' || Number(d[1].split(' ')[1]) > 0; }).map(function (d) {
     return '<button type="button" class="f7-filter-chip' + (cur === d[0] ? ' active' : '') + '" data-act="f7-shot-filter" data-filter="' + d[0] + '" aria-pressed="' + (cur === d[0] ? 'true' : 'false') + '">' + d[1] + '</button>';
   }).join('');
@@ -789,10 +922,10 @@ function flow7StageCompareCurrent(stage) {
   if (!f) return;
   const rec = flow7LatestHistory(f, stage, '');
   if (!rec) { toast('本模块还没有可对比的历史版本', 'info'); return; }
-  flow7OpenDiff('对比：' + (FLOW7_META[stage] ? FLOW7_META[stage].name : stage) + '（上一版 → 当前）',
+  flow7OpenDiff('对比：' + (FLOW7_META[stage] ? FLOW7_META[stage].name : stage) + '（整模块：最近历史版本 vs 当前内容）',
     rec.text || '', flow7SerializeStage(stage, f),
-    '<button type="button" class="btn btn-sm" data-act="f7-restore-history" data-f7-stage="' + esc(stage) + '">' + ic('refresh') + ' 恢复上一版</button>' +
-    '<button type="button" class="btn btn-sm" data-act="f7-open-history" data-f7-stage="' + esc(stage) + '">全部历史版本</button>');
+    '<button type="button" class="btn btn-sm" data-act="f7-open-history" data-f7-stage="' + esc(stage) + '">全部历史版本</button>' +
+    '<button type="button" class="btn btn-sm btn-primary" data-act="f7-restore-history" data-f7-stage="' + esc(stage) + '" data-f7-hid="' + esc(rec.id) + '">' + ic('refresh') + ' 恢复上一版</button>');
 }
 
 // ---------------- Task bar markup (rendered on every module page) ----------------
@@ -805,8 +938,8 @@ function flow7JobBarHtml(f) {
     '<span class="f7-spinner" aria-hidden="true"></span>' +
     '<span class="f7-job-text">' + esc(job.text) + '</span>' +
     '<span class="f7-job-where">' + esc(where) + '</span>' +
-    '<span class="f7-job-seconds" id="f7-job-seconds">已等待 ' + esc(flow7JobSecondsText(job)) + '</span>' +
+    '<span class="f7-job-seconds" id="f7-job-seconds">' + esc(flow7JobSecondsText(job)) + '</span>' +
     '<button type="button" class="btn btn-sm f7-job-goto" data-act="f7-job-goto" data-f7-stage="' + esc(job.stage) + '">去查看</button>' +
-    '<button type="button" class="btn btn-sm f7-job-cancel" data-act="f7-job-cancel">取消生成</button>' +
+    '<button type="button" class="btn btn-sm f7-job-cancel" data-act="f7-job-cancel">' + (job.kind === 'item' ? '取消改写' : '取消生成') + '</button>' +
     '</div>';
 }

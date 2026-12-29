@@ -68,7 +68,7 @@
 <dialog id="dlg-video" class="vs-video-dialog" aria-labelledby="dlg-video-title">
   <div class="dlg-head">
     <h3 id="dlg-video-title">镜头片段预览</h3>
-    <button type="button" class="btn btn-sm" data-close-dlg="dlg-video">关闭 Esc</button>
+    <button type="button" class="btn btn-sm" data-close-dlg="dlg-video" title="关闭（Esc）">关闭</button>
   </div>
   <div class="dlg-body vs-video-stage">
     <video class="dlg-video" id="dlg-video-el" controls playsinline preload="metadata"></video>
@@ -79,7 +79,7 @@
 <dialog id="dlg-image" class="vs-lightbox" aria-labelledby="dlg-image-title">
   <div class="dlg-head">
     <h3 id="dlg-image-title">图片预览</h3>
-    <button type="button" class="btn btn-sm" data-close-dlg="dlg-image">关闭 Esc</button>
+    <button type="button" class="btn btn-sm" data-close-dlg="dlg-image" title="关闭（Esc）">关闭</button>
   </div>
   <div class="vs-lightbox-stage" id="dlg-image-stage">
     <img id="dlg-image-el" alt="" draggable="false">
@@ -100,7 +100,7 @@
   <form id="dream-create-form" class="vd-dream-form" novalidate>
     <div class="dlg-head">
       <h3 id="dlg-dream-title">开始造梦 · 新建 AI 视频项目</h3>
-      <button type="button" class="btn btn-ghost btn-sm" data-close-dlg="dlg-dream" data-dream-lock aria-label="关闭开始造梦对话框">关闭 Esc</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-close-dlg="dlg-dream" data-dream-lock aria-label="关闭开始造梦对话框" title="关闭（Esc）">关闭</button>
     </div>
     <div class="vf-body vd-dream-body">
       <div class="vd-dream-root-box">
@@ -143,11 +143,11 @@
       </span>
       <div class="f7-reset-heading">
         <p class="f7-reset-kicker">重置进度</p>
-        <h3 id="f7-reset-title">要重置当前项目的进度吗？</h3>
+        <h3 id="f7-reset-title">要重置当前项目的定稿进度吗？</h3>
       </div>
     </div>
     <div class="f7-reset-body">
-      <p class="f7-reset-desc" id="f7-reset-desc">将重置插件里保存的 7 模块文本与定稿进度。<span>未定稿的改动会丢失。</span></p>
+      <p class="f7-reset-desc" id="f7-reset-desc">将清除 7 个模块的定稿状态与上游更新标记，并清空「想生成的视频描述」输入框和时长设置；随后从项目文件夹的固定 Markdown 文件重新读取各模块文本。</p>
       <div class="f7-reset-project">
         <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
         <span class="f7-reset-project-k">当前项目</span>
@@ -157,7 +157,7 @@
         <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
         <div class="f7-reset-safe-copy">
           <b>不会删除项目文件夹里的任何文件</b>
-          <span>素材、成片和 Markdown 文件都会保留。</span>
+          <span>已写入固定 Markdown 的剧本与提示词文本会保留并重新载入；素材、成片文件都不动。</span>
         </div>
       </div>
     </div>
@@ -168,9 +168,30 @@
   </form>
 </dialog>
 
+<dialog id="dlg-f7-confirm" class="vf-dialog f7-reset-dialog f7-confirm-dialog" aria-labelledby="f7-confirm-title" aria-describedby="f7-confirm-body">
+  <form method="dialog" class="f7-reset-form f7-confirm-form">
+    <div class="f7-reset-head">
+      <span class="f7-reset-icon f7-confirm-icon" id="f7-confirm-icon" aria-hidden="true">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>
+      </span>
+      <div class="f7-reset-heading">
+        <p class="f7-reset-kicker">操作确认</p>
+        <h3 id="f7-confirm-title">确认操作</h3>
+      </div>
+    </div>
+    <div class="f7-reset-body">
+      <p class="f7-reset-desc f7-confirm-body" id="f7-confirm-body"></p>
+    </div>
+    <div class="f7-reset-foot">
+      <button type="submit" value="cancel" class="btn f7-reset-cancel f7-confirm-cancel" id="f7-confirm-cancel" autofocus>取消</button>
+      <button type="submit" value="confirm" class="btn btn-primary f7-confirm-ok" id="f7-confirm-ok">确认</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="dlg-f7-revise" class="vf-dialog f7-revise-dialog" aria-labelledby="f7-revise-heading" aria-describedby="f7-revise-desc">
   <form method="dialog" id="f7-revise-form" class="f7-revise-form">
-    <div class="dlg-head"><div><span class="f7-revise-kicker">单条编辑</span><h3 id="f7-revise-heading">按要求改写</h3></div><button type="submit" value="cancel" class="btn btn-ghost btn-sm" aria-label="取消改写">取消 Esc</button></div>
+    <div class="dlg-head"><div><span class="f7-revise-kicker">单条编辑</span><h3 id="f7-revise-heading">按要求改写</h3></div><button type="submit" value="cancel" class="btn btn-ghost btn-sm" aria-label="取消改写" title="取消（Esc）">取消</button></div>
     <div class="f7-revise-body">
       <p id="f7-revise-desc" class="f7-revise-desc">基于当前内容修改，其他条目不变；旧版自动存入历史。</p>
       <div class="f7-revise-target"><b id="f7-revise-title"></b><span id="f7-revise-basis"></span></div>
@@ -191,44 +212,6 @@
   </form>
 </dialog>
 
-<dialog id="dlg-host" aria-labelledby="dlg-host-title">
-  <div class="dlg-head">
-    <h3 id="dlg-host-title">它在 DSH 里挂在哪？和已有工具怎么分工？</h3>
-    <button type="button" class="btn btn-ghost btn-sm" data-close-dlg="dlg-host">关闭 Esc</button>
-  </div>
-  <div class="dlg-body" style="max-width:780px;">
-    <div class="panel" style="margin-bottom:12px;">
-      <div class="panel-h"><h3>1. 挂在一级侧边栏 + 整页主面板（不是浮层）</h3></div>
-      <p class="small muted" style="line-height:1.75;">
-        插件在 <code>sidebar.panellist</code> 注册侧边栏「造梦工厂」入口，在 <code>main</code> 这个 keyed 插槽用同一个 id <code>video-workbench</code> 注册整页看板；点击侧边栏切换面板。它有整页宽度铺开分镜卡片、素材浏览与只读时间线。<br>
-        三款皮肤只改变外观：<b>晨光纸白</b>（暖白纸感）、<b>手作手帐</b>（旧纸手帐）、<b>暗场剪辑台</b>（暗色剪辑台）。可在 DSH 插件管理 → 造梦工厂 → 设置 里切换。
-      </p>
-    </div>
-    <div class="panel" style="margin-bottom:12px;">
-      <div class="panel-h"><h3>2. 与生成 / 剪辑工具的分工（Agnes Studio、即梦、剪映）</h3></div>
-      <p class="small muted" style="line-height:1.75;">
-        你本机已经装了 <b>dsh-agnes-studio</b>（17 个页签的生成工具箱：生图、生视频、短剧导入、口播、画布等），外加即梦、剪映。它们负责<b>「图片/视频生成与剪辑」</b>。<br>
-        本插件<b>不做图片生成、视频生成、剪辑</b>，但可以在工作台内<b>制作剧本、角色定妆提示词、分镜脚本、首帧/尾帧关键帧提示词、视频生成提示词与声音提示词</b>（纯文本，调用 DSH 模型 + 后台自动注入的高分技能规则包 + 你的确认定稿门禁）。无需选择目标模型或生成方式，后台自动按模块和参考图实况写好。<br>
-        提示词定稿后，把生图 / 生视频任务交给即梦、Agnes 等工具执行；产出素材落回项目目录后，本插件再把它可视化呈现出来。
-      </p>
-    </div>
-    <div class="panel" style="margin-bottom:12px;">
-      <div class="panel-h"><h3>3. 与 Oh Story 短剧技能、AiToEarn 分发的分工</h3></div>
-      <p class="small muted" style="line-height:1.75;">
-        · <b>内置高分技能规则包</b>：插件自带提炼自即梦官方技能（剧本/分镜/资产/voice-gen）、Seedance 官方指南、dexhunter Seedance 提示词（MIT）、MiniMax Music 编配结构与 Oh Story（MIT）的精简规则文件（见插件 <code>prompt-packs/</code>）。Host 调 <code>ctx.llm.stream</code> 时按当前模块自动注入对应规则；视频提示词还会自动读取首/尾帧槽位是否有真实图片来决定写图生、首尾帧还是文生。<br>
-        · <b>AiToEarn</b>（你已安装）：负责抖音、快手、小红书、B站等一键分发，与本工作台无耦合——看板只展示 05.成品 里已有的成片文件。
-      </p>
-    </div>
-    <div class="panel" style="margin-bottom:0;">
-      <div class="panel-h"><h3>4. 数据放在哪里？</h3></div>
-      <p class="small muted" style="line-height:1.75;">
-        项目文件夹本身就是工程：<code>01.剧本脚本</code>～<code>05.成品</code>（或老项目的 <code>角色资产/关键帧/视频素材</code>）继续放人和剪映都能直接看的素材。图片/视频素材由外部工具产出后被看板<b>只读扫描</b>呈现（不迁移、不改名、不生成素材文件）；<br>
-        本插件只保存<b>文本与外观偏好</b>：剧本、分镜脚本、提示词草稿、定稿状态与当前皮肤，写入 DSH 配置目录下的 <code>video-workbench/state.json</code>；不会改写你的原始项目素材文件。
-      </p>
-    </div>
-  </div>
-</dialog>
-
 <div class="toast-wrap" id="toast-wrap" role="status" aria-live="polite"></div>
 
 <dialog id="dlg-diff" class="vf-dialog f7-diff-dialog" aria-labelledby="dlg-diff-title">
@@ -236,7 +219,7 @@
     <h3 id="dlg-diff-title">版本对比</h3>
     <div class="f7-diff-head-right">
       <span class="f7-diff-summary" id="dlg-diff-summary"></span>
-      <button type="button" class="btn btn-ghost btn-sm" data-close-dlg="dlg-diff" aria-label="关闭版本对比对话框">关闭 Esc</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-close-dlg="dlg-diff" aria-label="关闭版本对比对话框" title="关闭（Esc）">关闭</button>
     </div>
   </div>
   <div class="dlg-body f7-diff-body" id="dlg-diff-body" tabindex="0"></div>
@@ -248,7 +231,7 @@
     <h3 id="dlg-review-title">连续审片</h3>
     <div class="f7-review-head-right">
       <span class="f7-review-progress" id="dlg-review-progress"></span>
-      <button type="button" class="btn btn-sm" data-close-dlg="dlg-review">完成 Esc</button>
+      <button type="button" class="btn btn-sm" data-close-dlg="dlg-review" title="关闭审片窗口（Esc）">完成</button>
     </div>
   </div>
   <div class="dlg-body vs-video-stage f7-review-stage" id="dlg-review-stage"></div>

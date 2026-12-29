@@ -14,6 +14,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { launchChromium } from './browser-runtime.mjs';
+import { acceptWorkbenchConfirm, acceptIfWorkbenchConfirm } from './ui-confirm.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pluginDir = path.resolve(here, '..');
@@ -168,6 +169,7 @@ try {
   streamDelayMs = 2600;
   const callsBefore = llmCalls.length;
   await page.locator('[data-act="f7-regen"][data-f7-stage="shot"]').click();
+  await acceptWorkbenchConfirm(page);
   await page.waitForSelector('.f7-jobbar', { timeout: 6000 });
   const jobBar = await page.evaluate(`(() => {
     const sr = ${SR};
@@ -211,6 +213,9 @@ try {
 
   const cancelAt = Date.now();
   await page.locator('#f7-jobbar-host [data-act="f7-job-cancel"]').click();
+  const cancelDlgInfo = await acceptWorkbenchConfirm(page);
+  check('取消有内容的生成任务使用工作台内确认框（明确「停止生成 / 继续生成」，无原生 confirm）',
+    cancelDlgInfo.ok === '停止生成' && cancelDlgInfo.cancel === '继续生成' && cancelDlgInfo.title.includes('要停止正在生成的'), JSON.stringify(cancelDlgInfo));
   await page.waitForFunction(`!${SR}.querySelector('#f7-jobbar-host .f7-jobbar')`, null, { timeout: 6000 });
   const cancelState = await page.evaluate(`(() => {
     const sr = ${SR};
@@ -236,6 +241,7 @@ try {
   // ---------------- 2. generation history: line diff + one-click restore ----------------
   await nav('fs-shot');
   await page.locator('[data-act="f7-regen"][data-f7-stage="shot"]').click();
+  await acceptWorkbenchConfirm(page);
   await page.waitForFunction(`(() => { const sr = ${SR}; const cards = Array.from(sr.querySelectorAll('.f7-shot-card')); return cards.length === 3 && cards.every((c) => c.querySelector('textarea').value.includes('重生成新版')) && !sr.querySelector('#f7-jobbar-host .f7-jobbar'); })()`, null, { timeout: 15000 });
   const afterRegen = await page.evaluate(`(() => {
     const sr = ${SR};
@@ -262,6 +268,7 @@ try {
   check('整模块对比弹窗逐行标出三镜差异并提供恢复入口',
     moduleDiff.adds > 0 && moduleDiff.dels > 0 && moduleDiff.hasRestore && /分镜/.test(moduleDiff.title), JSON.stringify(moduleDiff));
   await page.locator('#dlg-diff-actions [data-act="f7-restore-history"]').click();
+  await acceptWorkbenchConfirm(page);
   await page.waitForFunction(`(() => {
     const sr = ${SR};
     const cards = Array.from(sr.querySelectorAll('.f7-shot-card textarea'));
@@ -306,6 +313,7 @@ try {
   await page.waitForTimeout(150);
 
   await page.locator('.f7-shot-card[data-f7-label="1"] [data-act="f7-restore-history"]').click();
+  await acceptWorkbenchConfirm(page);
   await page.waitForFunction(`(() => { const sr = ${SR}; const ta = sr.querySelector('.f7-shot-card[data-f7-label="1"] textarea'); return ta && ta.value === ${JSON.stringify(SHOT_OLD_1)}; })()`, null, { timeout: 10000 });
   const restored = await page.evaluate(`(() => {
     const sr = ${SR};
@@ -336,6 +344,7 @@ try {
   // ---------------- 2b. script-module history entry (regression: no buttons at all) ----
   await nav('fs-script');
   await page.locator('[data-act="f7-generate"][data-f7-stage="script"]').click();
+  await acceptWorkbenchConfirm(page);
   await page.waitForFunction(`(() => { const sr = ${SR}; return !sr.querySelector('#f7-jobbar-host .f7-jobbar') && sr.querySelector('#f7-script-text').value.includes('新版剧本'); })()`, null, { timeout: 15000 });
   const scriptHist = await page.evaluate(`(() => {
     const sr = ${SR};
@@ -369,6 +378,7 @@ try {
   await page.waitForTimeout(120);
   // restore the old script back so later sections keep their expected baseline
   await page.locator('.f7-page-script .f7-hist-bar [data-act="f7-restore-history"]').click();
+  await acceptWorkbenchConfirm(page);
   await page.waitForFunction(`(() => { const sr = ${SR}; const ta = sr.querySelector('#f7-script-text'); return ta && ta.value === ${JSON.stringify(SCRIPT_OLD)}; })()`, null, { timeout: 10000 });
   const scriptRestored = await page.evaluate(`(() => {
     const sr = ${SR};
@@ -398,10 +408,10 @@ try {
   })()`);
   check('历史版本面板：底部不再有重复的「关闭 Esc」，无按钮时底栏整条收起，头部关闭按钮仍在',
     histPanel.rows >= 1 && histPanel.footButtons === 0 && histPanel.footVisible === false && histPanel.headClose === 1, JSON.stringify(histPanel));
-  check('历史版本行改为「首版 / 第2版…」、右侧显示修改时间、下方小字说明行已去掉',
-    histPanel.names[0] === '首版' && (histPanel.names.length < 2 || histPanel.names[1] === '第2版') &&
+  check('历史版本行按新到旧显示「最近一版 / 历史备份 N」、右侧显示精确到秒的修改时间、下方小字说明行已去掉',
+    histPanel.names[0] === '最近一版' && (histPanel.names.length < 2 || histPanel.names[1] === '历史备份 2') &&
     histPanel.subLines === 0 && histPanel.times.length === histPanel.rows &&
-    histPanel.times.every((t) => /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(t)), JSON.stringify({ names: histPanel.names, subLines: histPanel.subLines, times: histPanel.times }));
+    histPanel.times.every((t) => /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(t)), JSON.stringify({ names: histPanel.names, subLines: histPanel.subLines, times: histPanel.times }));
   await page.evaluate(`(() => { const sr = ${SR}; const d = sr.querySelector('#dlg-diff'); if (d && d.open) d.close(); })()`);
   await page.waitForTimeout(120);
   await nav('fs-shot');
@@ -646,8 +656,8 @@ try {
     const chips = Array.from(sr.querySelectorAll('.f7-shot-filter .f7-filter-chip')).map((b) => ({ text: b.textContent.trim(), act: b.getAttribute('data-act'), filter: b.getAttribute('data-filter') || '' }));
     return { chips, cards: sr.querySelectorAll('.f7-shot-card').length };
   })()`);
-  check('分镜页新增镜头筛选条：全部 / 待审片 / 已定稿 / 连续审片入口',
-    filterRow.chips.some((c) => c.text.startsWith('全部 3')) && filterRow.chips.some((c) => c.text.startsWith('待审片 2')) && filterRow.chips.some((c) => c.text.startsWith('已定稿 1')) && filterRow.chips.some((c) => c.act === 'f7-review-open'),
+  check('分镜页新增镜头筛选条：全部 / 未定稿 / 已定稿 / 连续审片入口',
+    filterRow.chips.some((c) => c.text.startsWith('全部 3')) && filterRow.chips.some((c) => c.text.startsWith('未定稿 2')) && filterRow.chips.some((c) => c.text.startsWith('已定稿 1')) && filterRow.chips.some((c) => c.act === 'f7-review-open'),
     JSON.stringify(filterRow));
   await page.locator('.f7-shot-filter [data-filter="done"]').click();
   await page.waitForFunction(`(() => { return ${SR}.querySelectorAll('.f7-shot-card').length === 1; })()`, null, { timeout: 8000 });
@@ -674,6 +684,7 @@ try {
   streamDelayMs = 2600;
   await nav('fs-script');
   await page.locator('[data-act="f7-generate"][data-f7-stage="script"]').click();
+  await acceptWorkbenchConfirm(page);
   await page.waitForSelector('#f7-jobbar-host .f7-jobbar', { timeout: 6000 });
   const scriptJobIsolation = await page.evaluate(`(() => {
     const sr = ${SR};
@@ -693,6 +704,7 @@ try {
   check('剧本生成中，关键帧模块仍可编辑与单条重生成（不被全局锁死）',
     kfEditable.readOnly === false && kfEditable.regenDisabled === false, JSON.stringify(kfEditable));
   await page.evaluate(`(() => { const sr = ${SR}; sr.querySelector('#f7-jobbar-host [data-act="f7-job-cancel"]') && sr.querySelector('#f7-jobbar-host [data-act="f7-job-cancel"]').click(); })()`);
+  await acceptIfWorkbenchConfirm(page);
   await page.waitForFunction(`(() => { return !${SR}.querySelector('#f7-jobbar-host .f7-jobbar'); })()`, null, { timeout: 6000 });
   streamDelayMs = 0;
 

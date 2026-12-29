@@ -225,7 +225,7 @@ function flow7RenderInboxBadge() {
   const btn = root.querySelector('#project-pills .f7-inbox-top-btn');
   if (!btn) return;
   const n = flow7Inbox.items.length;
-  btn.textContent = n ? ('素材收件箱 (' + n + ')') : '素材收件箱';
+  btn.textContent = n ? ('素材收件箱（' + n + '）') : '素材收件箱';
   btn.setAttribute('aria-expanded', flow7Inbox.open ? 'true' : 'false');
 }
 function flow7SyncInboxProject() {
@@ -276,7 +276,7 @@ function flow7InboxTargetOptions(item, f) {
     const nice = flow7TargetLabelText(item);
     groups.push({ title: '当前指定', opts: [{ v: curVal, label: nice || ('镜头 ' + item.targetKey) }] });
   }
-  let html = '<option value="">待认领（选择归属…）</option>';
+  let html = '<option value="">请选择归属…</option>';
   groups.forEach(function (g) {
     html += '<optgroup label="' + esc(g.title) + '">' + g.opts.map(function (o) {
       return '<option value="' + esc(o.v) + '"' + (o.v === curVal ? ' selected' : '') + '>' + esc(o.label) + '</option>';
@@ -419,7 +419,7 @@ function flow7RenderInbox() {
       const metaHtml = esc(metaBits.join(' · ') || '待识别') + (it.onDisk ? ' · <span class="f7-inbox-loc">已存于 素材收件箱/</span>' : ' · 写入中');
       const canDrag = it.onDisk;
       const thumb = (it.kind === 'image' && it.previewUrl)
-        ? '<button type="button" class="f7-inbox-thumb is-img" data-act="f7-inbox-preview" data-inbox-id="' + esc(it.id) + '"' + (canDrag ? ' draggable="true" data-inbox-drag="' + esc(it.id) + '"' : '') + ' title="点击预览' + (canDrag ? '；也可拖到卡片上直接移动归档' : '') + '"><img src="' + esc(it.previewUrl) + '" alt=""></button>'
+        ? '<button type="button" class="f7-inbox-thumb is-img" data-act="f7-inbox-preview" data-inbox-id="' + esc(it.id) + '"' + (canDrag ? ' draggable="true" data-inbox-drag="' + esc(it.id) + '"' : '') + ' title="点击预览' + (canDrag ? '；也可拖到卡片上直接归档到该位置' : '') + '"><img src="' + esc(it.previewUrl) + '" alt=""></button>'
         : (it.kind === 'video' && it.previewUrl
           ? '<button type="button" class="f7-inbox-thumb is-video" data-act="f7-inbox-preview" data-inbox-id="' + esc(it.id) + '"' + (canDrag ? ' draggable="true" data-inbox-drag="' + esc(it.id) + '"' : '') + ' title="点击预览视频">' +
             '<video class="f7-first-frame-video" src="' + esc(it.previewUrl) + '" preload="metadata" muted playsinline disablepictureinpicture tabindex="-1" aria-hidden="true"></video>' +
@@ -427,12 +427,12 @@ function flow7RenderInbox() {
           : '<div class="f7-inbox-thumb is-icon">' + ic(it.kind === 'audio' ? 'audio' : (it.kind === 'other' ? 'warn' : 'image')) + '</div>');
       const confTag = !it.onDisk && it.status === 'staging'
         ? '<span class="f7-inbox-conf is-mid">正在存入素材收件箱文件夹…</span>'
-        : (it.targetType ? '<span class="f7-inbox-conf ' + (it.confidence === 'high' ? 'is-high' : 'is-mid') + '">' + esc(it.reason || '已建议') + '</span>' : '<span class="f7-inbox-conf is-low">待认领（仍在 素材收件箱/）</span>');
+        : (it.targetType ? '<span class="f7-inbox-conf ' + (it.confidence === 'high' ? 'is-high' : 'is-mid') + '">' + esc(it.reason || '已建议') + '</span>' : '<span class="f7-inbox-conf is-low">待选归属（暂存收件箱）</span>');
       let progressHtml = '';
       if (it.status === 'staging') {
         progressHtml = '<div class="f7-inbox-progress"><progress max="100" value="' + esc(it.progress || 0) + '" data-progress-for="' + esc(it.id) + '" aria-label="' + esc(it.name + ' 写入收件箱进度') + '"></progress><span data-progress-label="' + esc(it.id) + '">' + esc(it.progress || 0) + '%</span></div>';
       } else if (it.status === 'moving') {
-        progressHtml = '<div class="f7-inbox-progress"><progress max="100" aria-label="' + esc(it.name + ' 移动归档中') + '"></progress><span>移动中…</span></div>';
+        progressHtml = '<div class="f7-inbox-progress"><progress max="100" aria-label="' + esc(it.name + ' 归档中') + '"></progress><span>归档中…</span></div>';
       }
       const canRemove = !flow7Inbox.busy && it.status !== 'staging' && it.status !== 'moving';
       return '<article class="f7-inbox-item' + (it.status === 'error' ? ' is-error' : '') + '" data-inbox-item="' + esc(it.id) + '">' +
@@ -449,7 +449,7 @@ function flow7RenderInbox() {
           progressHtml +
           (it.error ? '<div class="f7-inbox-error" role="alert">' + esc(it.error) + '</div>' : '') +
         '</div>' +
-        '<button type="button" class="f7-inbox-remove" data-act="f7-inbox-remove" data-inbox-id="' + esc(it.id) + '" data-fk="rm:' + esc(it.id) + '" aria-label="从素材收件箱移除 ' + esc(it.name) + '" title="' + (it.onDisk ? '从 素材收件箱/ 删除这份暂存副本（外部原文件不动）' : '移除未写入的暂存项') + '"' + (canRemove ? '' : ' disabled') + '>×</button>' +
+        '<button type="button" class="f7-inbox-remove" data-act="f7-inbox-remove" data-inbox-id="' + esc(it.id) + '" data-fk="rm:' + esc(it.id) + '" aria-label="从素材收件箱删除 ' + esc(it.name) + '" title="' + (it.onDisk ? '删除收件箱里的这份副本（外部原文件不动）' : '移除尚未写入文件夹的暂存项') + '"' + (canRemove ? '' : ' disabled') + '>×</button>' +
       '</article>';
     }).join('');
   }
@@ -467,10 +467,10 @@ function flow7RenderInbox() {
     '</div>' +
     '<div class="f7-inbox-actions-top">' +
       '<button type="button" class="btn btn-sm" data-act="f7-inbox-pick" data-fk="pick"' + (flow7Inbox.busy ? ' disabled' : '') + '>选择文件…</button>' +
-      '<button type="button" class="btn btn-sm btn-ghost" data-act="f7-inbox-fill-empty" data-fk="fill"' + (flow7Inbox.busy || !unmatched.length ? ' disabled' : '') + ' title="把待认领素材按顺序预填到空缺镜头（仍需确认归档）">按顺序填空缺</button>' +
+      '<button type="button" class="btn btn-sm btn-ghost" data-act="f7-inbox-fill-empty" data-fk="fill"' + (flow7Inbox.busy || !unmatched.length ? ' disabled' : '') + ' title="把待选归属的素材按顺序预填到空缺镜头（仍需确认归档）">按顺序填空缺</button>' +
     '</div>' +
     '<div class="f7-inbox-tabs" role="group" aria-label="筛选收件箱素材">' +
-      [['all', '全部 ' + pendingItems.length], ['matched', '已匹配 ' + withTarget.length], ['unmatched', '待认领 ' + unmatched.length]].map(function (d) {
+      [['all', '全部 ' + pendingItems.length], ['matched', '已匹配 ' + withTarget.length], ['unmatched', '待选归属 ' + unmatched.length]].map(function (d) {
         return '<button type="button" class="f7-inbox-tab' + (flow7Inbox.filter === d[0] ? ' active' : '') + '" data-act="f7-inbox-filter" data-filter="' + d[0] + '" data-fk="tab:' + d[0] + '" aria-pressed="' + (flow7Inbox.filter === d[0] ? 'true' : 'false') + '">' + d[1] + '</button>';
       }).join('') +
     '</div>' +
@@ -479,7 +479,7 @@ function flow7RenderInbox() {
       (flow7Inbox.notice ? '<div class="f7-inbox-notice" role="status" aria-live="polite">' + esc(flow7Inbox.notice) + '</div>' : '') +
       '<button type="button" class="btn btn-primary f7-inbox-archive" data-act="f7-inbox-archive" data-fk="archive"' + (flow7Inbox.busy || !readyCount ? ' disabled' : '') + '>' +
         (flow7Inbox.busy ? '正在归档…' : '确认归档' + (readyCount ? '（' + readyCount + '）' : '')) + '</button>' +
-      '<span class="f7-inbox-foot-hint">' + (unmatched.length ? ('剩余 ' + unmatched.length + ' 个未匹配素材继续保留在 素材收件箱/ 文件夹') : '确认后从 素材收件箱/ 移动到对应模块目录；撤销会移回收件箱') + '</span>' +
+      '<span class="f7-inbox-foot-hint">' + (unmatched.length ? ('剩余 ' + unmatched.length + ' 个待选归属素材继续保留在 素材收件箱/ 文件夹') : '确认后从 素材收件箱/ 移动到对应模块目录；撤销会移回收件箱') + '</span>' +
     '</div>' +
   '</aside>';
 
@@ -514,7 +514,7 @@ async function flow7ArchiveInbox() {
   const targets = flow7Inbox.items.filter(function (it) { return it.onDisk && it.targetType && it.slot && it.kind !== 'other'; });
   if (!targets.length) {
     const stillStaging = flow7Inbox.items.some(function (it) { return it.status === 'staging'; });
-    toast(stillStaging ? '素材正在写入「素材收件箱」文件夹，请稍候再确认归档' : '没有已填写归属的待归档素材（未匹配项会先留在 素材收件箱/ 文件夹）', 'info');
+    toast(stillStaging ? '素材正在写入「素材收件箱」文件夹，请稍候再确认归档' : '没有已选好归属的待归档素材（待选归属的素材会继续留在 素材收件箱/ 文件夹）', 'info');
     return;
   }
   flow7Inbox.busy = true; flow7Inbox.notice = '';
@@ -541,7 +541,7 @@ async function flow7ArchiveInbox() {
         }
       } else {
         it.status = 'error'; failCount++;
-        it.error = (r && r.error) || '移动归档失败';
+        it.error = (r && r.error) || '归档移动失败';
         if (it.error.indexOf('接口未加载') >= 0) apiMissingCount++;
       }
     });
@@ -560,13 +560,13 @@ async function flow7ArchiveInbox() {
   flow7Inbox.items = flow7Inbox.items.filter(function (it) { return it.status !== 'done'; });
   flow7Inbox.busy = false;
   flow7Inbox.notice = (apiMissingCount && !okCount)
-    ? '归档接口未加载：当前 DSH 仍在运行旧后端。请完全退出并重开 DSH 桌面 App（只按 Ctrl+R 不够）——素材已保存在项目「素材收件箱」文件夹里不会丢，重启后会自动出现在这里。'
-    : '本次归档成功 ' + okCount + ' 个（已从 素材收件箱 移动文件到目标目录）' + (failCount ? ('，失败 ' + failCount + ' 个（文件仍保留在 素材收件箱/ 文件夹，可改后重试）') : '');
+    ? ('归档接口未加载：' + (TERMS.backendOutdated || '插件后端版本过旧或未完全加载，请完全退出并重新启动 DSH（仅刷新页面无效）') + ' 素材已保存在「素材收件箱」文件夹里不会丢，重启后会自动出现在这里。')
+    : '本次归档成功 ' + okCount + ' 个（已从素材收件箱移动到对应模块目录）' + (failCount ? ('，失败 ' + failCount + ' 个（文件仍保留在素材收件箱文件夹中，可修改归属后重试）') : '');
   if (flow7State().rootDir === rootDir) renderAll();
   flow7RenderInbox();
   flow7RenderInboxBadge();
-  if (okIds.length) flow7ShowUndoToast('已移动归档 ' + okIds.length + ' 个素材（点击撤销可移回素材收件箱）' + (failCount ? ('，' + failCount + ' 个未成功') : ''), okIds);
-  if (apiMissingCount && !okIds.length) toast('归档接口未加载：请完全退出并重开 DSH；素材已保存在 素材收件箱/ 文件夹不会丢', 'warn');
+  if (okIds.length) flow7ShowUndoToast('已归档 ' + okIds.length + ' 个素材到对应模块目录（点「撤销」可移回素材收件箱）' + (failCount ? ('，' + failCount + ' 个未成功') : ''), okIds);
+  if (apiMissingCount && !okIds.length) toast('归档接口未加载：' + TERMS.backendOutdated + ' 素材已保留在素材收件箱文件夹中', 'warn');
   else if (!okIds.length) toast('本次没有文件成功归档，请查看列表里的错误原因', 'warn');
 }
 
@@ -594,14 +594,19 @@ function flow7FillInboxEmptyTargets() {
     }
   });
   if (!pairs.length) { toast('没有可对应的空缺镜头了，请用下拉框手动指定目标', 'info'); return; }
-  if (!window.confirm('将按当前列表顺序为 ' + pairs.length + ' 个素材填入空缺镜头目标（例如第 1 个填到镜头 ' + pairs[0].targetKey + '）。这里只预填归属下拉框、不会移动文件（文件仍在 素材收件箱/ 文件夹），确认后再点「确认归档」移动，是否继续？')) return;
-  const tmap = {};
-  pairs.forEach(function (p) {
-    p.it.targetType = p.targetType; p.it.targetKey = p.targetKey; p.it.slot = p.slot;
-    p.it.confidence = 'manual'; p.it.reason = '按顺序填入空缺位'; p.it.manual = true; p.it.error = '';
-    if (p.it.onDisk) tmap[p.it.name] = { targetType: p.targetType, targetKey: p.targetKey, slot: p.slot };
+  workbenchConfirm({
+    title: '按顺序填入空缺镜头归属？',
+    message: '将按当前列表顺序为 ' + pairs.length + ' 个素材填入空缺镜头目标（第 1 个填到镜头 ' + pairs[0].targetKey + '）。\n只预填归属下拉框、不移动文件（文件仍在素材收件箱中），之后可再点「确认归档」移动。',
+    confirmText: '填入下拉框'
+  }).then(function (ok) {
+    if (!ok || root.__vsDestroyed) return;
+    const tmap = {};
+    pairs.forEach(function (p) {
+      p.it.targetType = p.targetType; p.it.targetKey = p.targetKey; p.it.slot = p.slot;
+      p.it.confidence = 'manual'; p.it.reason = '按顺序填入空缺位'; p.it.manual = true; p.it.error = '';
+      if (p.it.onDisk) tmap[p.it.name] = { targetType: p.targetType, targetKey: p.targetKey, slot: p.slot };
+    });
+    if (Object.keys(tmap).length) flow7InboxApi({ action: 'targets', targets: tmap }).catch(function () {});
+    flow7RenderInbox();
   });
-  if (Object.keys(tmap).length) flow7InboxApi({ action: 'targets', targets: tmap }).catch(function () {});
-  flow7RenderInbox();
 }
-

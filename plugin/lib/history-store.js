@@ -39,7 +39,8 @@ function cleanSnapshot(stage, snap) {
       aspect: str(snap.aspect, 20),
       shots: cleanListItems(snap.shots, (r) => ({
         label: str(r.label, 40), dur: str(r.dur, 20),
-        combined: str(r.combined, HISTORY_ITEM_TEXT_LIMIT), sound: str(r.sound, 2000)
+        combined: str(r.combined, HISTORY_ITEM_TEXT_LIMIT), sound: str(r.sound, 2000),
+        jianyingTransition: str(r.jianyingTransition, 2000)
       }), 300)
     };
   }
@@ -73,6 +74,30 @@ function cleanSnapshot(stage, snap) {
   return undefined;
 }
 
+const FIELD_LIMITS = {
+  prompt: HISTORY_ITEM_TEXT_LIMIT,
+  lastPrompt: HISTORY_ITEM_TEXT_LIMIT,
+  globalStyle: HISTORY_ITEM_TEXT_LIMIT,
+  combined: HISTORY_ITEM_TEXT_LIMIT,
+  bgm: HISTORY_ITEM_TEXT_LIMIT,
+  sfx: HISTORY_ITEM_TEXT_LIMIT,
+  sound: 4000,
+  jianyingTransition: 4000,
+  dur: 20
+};
+
+// Structured per-item field snapshot: only the fields belonging to the item's
+// current kind are written/applied, so e.g. a keyframe-last snapshot never
+// touches kf.prompt and missing legacy fields never clear existing text.
+function cleanFields(raw) {
+  if (!isPlainObject(raw)) return undefined;
+  const out = {};
+  for (const k of Object.keys(FIELD_LIMITS)) {
+    if (raw[k] !== undefined && raw[k] !== null) out[k] = str(raw[k], FIELD_LIMITS[k]);
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 function cleanRecord(raw) {
   if (!isPlainObject(raw)) return null;
   const stage = str(raw.stage, 30);
@@ -92,11 +117,13 @@ function cleanRecord(raw) {
     itemKey,
     label: str(raw.label || stage, 120),
     at,
-    source: raw.source === 'manual' ? 'manual' : 'generate',
+    source: raw.source === 'manual' || raw.source === 'restore' ? 'restore' : (raw.source === 'revision' ? 'revision' : 'generate'),
     text,
     itemText,
     itemLast
   };
+  const fields = cleanFields(raw.fields);
+  if (fields) rec.fields = fields;
   const snap = cleanSnapshot(stage, raw.snapshot);
   if (snap) rec.snapshot = snap;
   else rec.snapshot = null;

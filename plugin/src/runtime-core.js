@@ -214,15 +214,6 @@
     }
   }
 
-  function modeMeta(m) {
-    switch (m) {
-      case 'first': return { text: '首帧生视频', short: '首帧', cls: 'tag-blue' };
-      case 'fl': return { text: '首尾帧生视频', short: '首尾帧', cls: 'tag-purple' };
-      case 'omni': return { text: '全能参考', short: '全能参考', cls: 'tag-accent' };
-      default: return { text: '图生视频', short: '图生视频', cls: '' };
-    }
-  }
-
   function findRole(pid, roleId) {
     const p = state.projects[pid];
     if (!p) return { name: roleId, short: roleId, img: '', id: roleId };
@@ -252,40 +243,170 @@
     }
   }
 
-  function initShotRefs(shot) {
-    const p = curP();
-    const refs = shot.roles.slice(0, 3).map(function (rid, i) {
-      const c = findRole(p.id, rid);
-      return { key: rid, kind: 'role', label: c.name, short: shot.roles.length > 1 && (c.name === '角色B' || c.name === '角色C' || c.name === '角色D' || c.name === '角色A') ? '女孩' : '角色', img: mediaUrl(c.img), idx: i };
-    });
-    state.shotRefs = refs;
-    state.shotRefsForLabel = shot.label + ':' + shot.roles.join(',');
-  }
-
-  function ensureShotRefs(shot) {
-    if (state.shotRefsForLabel !== shot.label + ':' + shot.roles.join(',')) initShotRefs(shot);
-  }
-
-  function totalPlanSec(shots) {
-    return shots.reduce(function (s, x) { return s + (Number(x.dur) || 0); }, 0);
-  }
-  function totalActualSec(shots) {
-    return shots.reduce(function (s, x) { return s + (Number(x.actualDur) || 0); }, 0);
-  }
-
   // ---------- Toast & 对话框工具 ----------
   const toastWrap = byId('toast-wrap');
-  function toast(msg, iconName) {
+  // Safe toast: dynamic text ALWAYS goes through textContent (never innerHTML).
+  // Second arg accepts legacy icon name ('warn', 'info', 'check', 'spark'…) or an
+  // options object { type: 'ok'|'info'|'warn', icon, durationMs, actionLabel, onAction, closable }.
+  function toast(msg, iconOrOpts) {
+    const opts = (iconOrOpts && typeof iconOrOpts === 'object') ? iconOrOpts : { icon: iconOrOpts };
+    const rawIcon = String(opts.icon || opts.type || 'checkCircle');
+    const type = opts.type || (rawIcon === 'warn' || rawIcon === 'warning' || rawIcon === 'error' ? 'warn' : (rawIcon === 'info' ? 'info' : 'ok'));
+    const iconName = ({ warn: 'warn', warning: 'warn', error: 'warn', danger: 'warn', info: 'info', check: 'check' })[rawIcon] || rawIcon || 'checkCircle';
     while (toastWrap.children.length >= 2) toastWrap.firstElementChild.remove();
     const el = document.createElement('div');
-    el.className = 'toast';
-    el.innerHTML = '<span class="toast-ic">' + ic(iconName || 'checkCircle') + '</span><div>' + msg + '</div>';
-    toastWrap.appendChild(el);
-    setTimeout(function () {
+    el.className = 'toast' + (type === 'warn' ? ' toast-warn' : type === 'info' ? ' toast-info' : '');
+    el.setAttribute('role', type === 'warn' ? 'alert' : 'status');
+    const icSpan = document.createElement('span');
+    icSpan.className = 'toast-ic';
+    icSpan.innerHTML = ic(iconName);
+    const body = document.createElement('div');
+    body.className = 'toast-msg';
+    body.textContent = String(msg == null ? '' : msg);
+    el.appendChild(icSpan);
+    el.appendChild(body);
+    let timer = null;
+    const dismiss = function () {
+      if (!el.parentNode) return;
+      if (timer) clearTimeout(timer);
       el.style.opacity = '0';
       el.style.transition = 'opacity .2s';
       setTimeout(function () { el.remove(); }, 220);
-    }, 3800);
+    };
+    if (opts.actionLabel && typeof opts.onAction === 'function') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'f7-toast-action-btn';
+      btn.textContent = String(opts.actionLabel);
+      btn.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        dismiss();
+        try { opts.onAction(); } catch (err) {}
+      });
+      body.appendChild(document.createTextNode(' '));
+      body.appendChild(btn);
+    }
+    if (type === 'warn' || opts.closable) {
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'f7-toast-close';
+      closeBtn.setAttribute('aria-label', '关闭提示');
+      closeBtn.textContent = '×';
+      closeBtn.addEventListener('click', function (e) { e.preventDefault(); dismiss(); });
+      el.appendChild(closeBtn);
+    }
+    toastWrap.appendChild(el);
+    const duration = typeof opts.durationMs === 'number' ? opts.durationMs : (type === 'warn' ? 8000 : 4200);
+    if (duration > 0) timer = setTimeout(dismiss, duration);
+  }
+
+  // Unified in-workbench confirmation dialog (replaces native window.confirm in flow7).
+  // Returns Promise<boolean>; resolves true only on the explicit confirm button.
+  let workbenchConfirmActive = null;
+  function workbenchConfirm(opts) {
+    const o = (opts && typeof opts === 'object') ? opts : { message: String(opts == null ? '' : opts) };
+    const msg = String(o.message || '');
+    const dlg = byId('dlg-f7-confirm');
+    if (!dlg || typeof dlg.showModal !== 'function') return Promise.resolve(window.confirm(msg));
+    if (workbenchConfirmActive) {
+      const prev = workbenchConfirmActive;
+      workbenchConfirmActive = null;
+      prev(false);
+    }
+    if (dlg.open) { try { dlg.close('cancel'); } catch (e) {} }
+    byId('f7-confirm-title').textContent = o.title || '确认操作';
+    byId('f7-confirm-body').textContent = msg;
+    const iconWrap = byId('f7-confirm-icon');
+    if (iconWrap) iconWrap.classList.toggle('is-danger', !!o.danger);
+    const cancelBtn = byId('f7-confirm-cancel');
+    const okBtn = byId('f7-confirm-ok');
+    cancelBtn.textContent = o.cancelText || '取消';
+    okBtn.textContent = o.confirmText || '确认';
+    okBtn.className = o.danger ? 'btn f7-reset-confirm f7-confirm-ok' : 'btn btn-primary f7-confirm-ok';
+    return new Promise(function (resolve) {
+      const form = dlg.querySelector('form');
+      let settled = false;
+      const done = function (val) {
+        if (settled) return;
+        settled = true;
+        dlg.removeEventListener('close', onClose);
+        if (form) form.removeEventListener('submit', onSubmit);
+        if (workbenchConfirmActive === cancelActive) workbenchConfirmActive = null;
+        resolve(val);
+      };
+      const onClose = function () { done(dlg.returnValue === 'confirm'); };
+      const onSubmit = function (e) {
+        if (!e.submitter) return;
+        e.preventDefault();
+        const ok = e.submitter.value === 'confirm';
+        try { dlg.close(ok ? 'confirm' : 'cancel'); } catch (err) {}
+        done(ok);
+      };
+      const cancelActive = function (val) {
+        done(val);
+        if (dlg.open) { try { dlg.close('cancel'); } catch (e) {} }
+      };
+      workbenchConfirmActive = cancelActive;
+      dlg.addEventListener('close', onClose);
+      if (form) form.addEventListener('submit', onSubmit);
+      dlg.returnValue = '';
+      try {
+        dlg.showModal();
+        cancelBtn.focus();
+      } catch (e) {
+        done(window.confirm(msg));
+      }
+    });
+  }
+
+  // Friendly error translation layer (A-17 / S-09 / S-10): translate network & HTTP
+  // status strings, strip internal identifiers (ctx.llm) and never expose model-format
+  // prompt feedback (cutPlan/scriptText instructions) to creators.
+  function friendlyErrorText(raw) {
+    let s = String(raw == null ? '' : (raw && raw.message ? raw.message : raw)).trim();
+    if (!s) return '操作未完成，请稍后重试';
+    if (/failed to fetch|fetch failed|networkerror|network request failed|load failed/i.test(s)) {
+      return '网络连接中断，未能连上模型服务，请检查网络或稍后重试';
+    }
+    if (/模型两次输出均未通过格式校验|缺少切镜判断 cutPlan/.test(s)) {
+      return '模型连续两次生成的格式都不符合要求，原有内容已保留。请直接重试一次，或在插件设置中更换模型。';
+    }
+    const known = {
+      'rootDir / fileKey 必填': '缺少项目目录或目标文件参数，请刷新页面后重试',
+      'content 或 payload 必填': '缺少要保存的文件内容，请重试',
+      'payload too large': '提交内容过大，请精简后重试',
+      'invalid JSON body': '请求数据格式无效，请重试',
+      'method not allowed': '该接口不支持当前请求方式，请刷新页面后重试'
+    };
+    if (known[s]) return known[s];
+    if (s === 'not found') return '未找到对应的文件或资源（可能已被移动或删除）';
+    s = s.replace(/DSH 模型服务（ctx\.llm）不可用，请确认已在 DSH 中配置模型。?/g, '模型服务暂不可用，请确认已在 DSH 中配置可用模型。').replace(/DSH 模型服务（ctx\.llm）不可用/g, '模型服务暂不可用').replace(/（ctx\.llm）/g, '');
+    if (/<\/?(html|head|body|pre)[\s>]/i.test(s)) {
+      const st = s.match(/HTTP\s*(\d{3})/i);
+      s = st ? ('HTTP ' + st[1]) : '模型服务返回了无法识别的响应';
+    }
+    const httpMap = {
+      '400': '请求参数有误，请检查输入内容',
+      '401': '模型服务鉴权未通过，请检查模型密钥配置',
+      '403': '模型服务拒绝访问，请检查模型权限或额度',
+      '404': '请求的模型或资源不存在，请检查模型配置',
+      '413': '提交内容过大，请精简后重试',
+      '429': '模型请求过于频繁，请稍等片刻再重试',
+      '500': '模型服务内部错误，请稍后重试或检查模型配置',
+      '502': '模型服务网关异常，请稍后重试或检查模型配置',
+      '503': '模型服务暂不可用，请稍后重试或确认模型服务已启动',
+      '504': '模型服务响应超时，请稍后重试或精简输入'
+    };
+    s = s.replace(/HTTP\s*(\d{3})(?:\s+[A-Za-z ]{2,30})?/gi, function (full, code) {
+      return httpMap[code] || ('请求未完成（状态码 ' + code + '）');
+    });
+    // Avoid awkward double colons like "失败：模型服务不可用：fetch failed"
+    s = s.replace(/(失败|错误)：([^：。；\n]{2,18})：/g, function (m, p1, mid) {
+      return /[一-龥]/.test(mid) ? (p1 + '（' + mid + '）：') : m;
+    });
+    s = s.replace(/：{2,}/g, '：').replace(/。{2,}/g, '。');
+    return s;
   }
 
   function openDialog(id) {
@@ -312,14 +433,14 @@
 
   // ---------- 顶部骨架 & 流水线 & 子导航 ----------
   const VIEWS = [
-    { id: 'fs-home', name: '继续创作', desc: '查看项目进度、待处理事项与上游更新，直接继续下一步', icon: 'home' },
-    { id: 'fs-script', name: '剧本', desc: '输入描述生成剧本，定稿后自动生成角色提示词', icon: 'script' },
-    { id: 'fs-char', name: '角色', desc: '角色生图提示词与角色图，定稿后自动生成脚本', icon: 'users' },
-    { id: 'fs-storyboard', name: '脚本', desc: '景别运镜 / 画面动作 / 转场综合脚本，定稿后自动生成关键帧提示词', icon: 'board' },
-    { id: 'fs-keyframe', name: '关键帧', desc: '每镜关键帧提示词与关键帧图，定稿后自动生成分镜提示词', icon: 'image' },
-    { id: 'fs-shot', name: '分镜', desc: '每镜分镜提示词与镜视频，逐镜分镜定稿', icon: 'film' },
-    { id: 'fs-sound', name: '声音', desc: '对应位置特效音与整体背景音乐建议', icon: 'audio' },
-    { id: 'fs-final', name: '成品', desc: '最终成片视频，点击带声播放验收', icon: 'clapper' }
+    { id: 'fs-home', name: '继续创作', icon: 'home' },
+    { id: 'fs-script', name: '剧本', icon: 'script' },
+    { id: 'fs-char', name: '角色', icon: 'users' },
+    { id: 'fs-storyboard', name: '脚本', icon: 'board' },
+    { id: 'fs-keyframe', name: '关键帧', icon: 'image' },
+    { id: 'fs-shot', name: '分镜', icon: 'film' },
+    { id: 'fs-sound', name: '声音', icon: 'audio' },
+    { id: 'fs-final', name: '成品', icon: 'clapper' }
   ];
 
   function renderChrome() {
@@ -332,63 +453,6 @@
     // Outer workspace active (not a project option): show its explicit placeholder.
     if (__vsProjSel.value !== state.projectId) __vsProjSel.value = '';
 
-    const mismatch = p.targetAspect !== p.actualAspect;
-    const shots = p.shots;
-    const okCount = shots.filter(function (s) { return s.status === 'approved'; }).length;
-    const spent = shots.reduce(function (s, x) { return s + (x.credits || 0); }, 0);
-
-    byId('project-pills').innerHTML =
-      '<span class="tag ' + (mismatch ? 'tag-amber' : 'tag-green') + '" title="' + (mismatch ? '脚本设定 16:9，但磁盘实测全部为 720×1280 竖屏' : '画幅方向一致（部分分辨率尺寸略有差异）') + '">' +
-      ic(mismatch ? 'warn' : 'check') + (mismatch ? '设定 ' + p.targetAspect + ' · 实测 ' + p.actualAspect : '画幅 ' + p.actualAspect + ' 一致') + '</span>' +
-      '<span class="tag">通过 ' + okCount + '/' + shots.length + ' 镜</span>' +
-      '<span class="tag tag-blue" title="演示估算值：按已有镜头版本累计的历史消耗（只读统计）">' + ic('coins') + '累计约 ' + spent + ' 积分（估算）</span>';
-
-    // 流水线状态摘要（只读汇总）
-    const scriptStatus = { name: '剧本', sub: '已落盘 · 可查看', st: 'ok', view: 'script', focus: 'sec-script' };
-    const charStatus = { name: '角色资产', sub: p.chars.length + ' 个角色定妆照已落盘', st: 'ok', view: 'assets', focus: '' };
-    const sbStatus = { name: '分镜脚本', sub: shots.length + ' 镜 · 计划 ' + totalPlanSec(shots) + 's', st: 'ok', view: 'script', focus: 'sec-storyboard' };
-    const kfStatus = p.id === 'xmas'
-      ? { name: '关键帧', sub: '已归档 2 张 · 8 镜缺首帧', st: 'warn', view: 'studio', focus: 'kf' }
-      : { name: '关键帧', sub: '14 张已归档 · 含 3 组首尾帧', st: 'ok', view: 'studio', focus: 'kf' };
-    const vidStatus = { name: '动态镜头', sub: '实测合计 ' + totalActualSec(shots).toFixed(1) + 's', st: vidStatusState(shots), view: 'studio', focus: 'video' };
-    const audioStatus = { name: '声音', sub: p.id === 'xmas' ? '无人声 · 04.音乐 为空' : '5 段台词 · 04.音乐 为空', st: 'warn', view: 'compose', focus: 'sec-audio' };
-    const hasOutput = !!(p.outputs && p.outputs.length);
-    const expStatus = { name: '合成导出', sub: hasOutput ? '已有 ' + p.outputs[0].name : '05.成品 暂无导出', st: hasOutput ? 'ok' : 'warn', view: 'compose', focus: 'sec-timeline' };
-    const steps = [scriptStatus, charStatus, sbStatus, kfStatus, vidStatus, audioStatus, expStatus];
-
-    byId('pipeline-bar').innerHTML = steps.map(function (s, i) {
-      const active = isStepActive(s);
-      const arrow = i < steps.length - 1 ? '<span class="pipe-arrow">' + ic('arrowR') + '</span>' : '';
-      return '<button type="button" class="pipe-step st-' + s.st + (active ? ' current' : '') + '" data-act="pipe-go" data-i="' + i + '" title="点击前往：' + s.name + ' · ' + s.sub + '">' +
-        '<span class="pipe-num">' + (i + 1) + '</span>' +
-        '<span class="pipe-text"><span class="pipe-name">' + s.name + '</span><span class="pipe-sub">' + s.sub + '</span></span>' +
-      '</button>' + arrow;
-    }).join('');
-
-    const __subnavEl = byId('subnav');
-    if (__subnavEl) __subnavEl.innerHTML = VIEWS.map(function (v) {
-      return '<button type="button" class="nav-item ' + (state.view === v.id ? 'active' : '') + '" data-act="nav-view" data-view="' + v.id + '"' + (state.view === v.id ? ' aria-current="page"' : '') + ' title="' + esc(v.desc) + '">' +
-        '<span class="nav-ic">' + ic(v.icon) + '</span><span><span class="nav-title">' + v.name + '</span><span class="nav-desc">' + v.desc + '</span></span></button>';
-    }).join('') +
-      '<div class="subnav-foot">' +
-      '<button type="button" class="btn btn-ghost btn-sm" data-act="open-host" style="justify-content:flex-start;">' + ic('info') + '挂载位置与插件分工</button>' +
-      '<button type="button" class="btn btn-ghost btn-sm" data-act="reset-demo" style="justify-content:flex-start;">' + ic('refresh') + '重置当前项目文本</button>' +
-      '<div class="small muted" style="font-size:13px;line-height:1.5;padding:4px 8px 0;">目录即工程：<br><span class="mono" style="font-size:12.5px;">' + esc(p.scriptFile) + '</span></div>' +
-      '</div>';
-  }
-
-  function vidStatusState(shots) {
-    if (shots.some(function (s) { return s.status === 'missing'; })) return 'warn';
-    if (shots.every(function (s) { return s.status === 'approved'; })) return 'ok';
-    return 'warn';
-  }
-
-  function isStepActive(s) {
-    if (state.view === 'board') return s.view === 'script' && s.focus === 'sec-storyboard';
-    if (s.view !== state.view) return false;
-    if (s.view === 'script') return state.scriptFocus === (s.focus || '') || (!state.scriptFocus && s.focus === 'sec-script');
-    if (s.view === 'studio') return (s.focus === 'kf' && state.studioTab === 'keyframe') || (s.focus === 'video' && state.studioTab === 'video');
-    return true;
   }
 
   // ---------- 渲染分发 ----------
@@ -401,12 +465,7 @@
     state.view = flow7NormalizeView(state.view);
     if (!curP()) { renderWorkspaceEmpty(); return; }
     renderChrome();
-    if (state.view === 'board') el.innerHTML = renderBoard();
-    else if (state.view === 'script') el.innerHTML = renderScript();
-    else if (state.view === 'assets') el.innerHTML = renderAssets();
-    else if (state.view === 'studio') el.innerHTML = renderStudio();
-    else if (state.view === 'compose') el.innerHTML = renderCompose();
-    else el.innerHTML = renderFlow7View(state.view);
+    el.innerHTML = renderFlow7View(state.view);
     pauseInlineVideos();
     enhanceClickableMedia();
     if (state.focusAfterRender) {
@@ -430,167 +489,6 @@
   }
 
   // ---------- 视图 1：分镜总看板 ----------
-  function renderBoard() {
-    const p = curP();
-    const shots = p.shots;
-    const planTotal = totalPlanSec(shots);
-    const realTotal = totalActualSec(shots);
-
-    if (state.selectedShotIdx >= shots.length) state.selectedShotIdx = shots.length - 1;
-    if (state.selectedShotIdx < 0) state.selectedShotIdx = 0;
-    const featIdx = state.selectedShotIdx;
-    const feat = shots[featIdx];
-    const featSm = statusMeta(feat.status);
-    const featMm = modeMeta(feat.mode);
-
-    const counts = { approved: 0, review: 0, trim: 0, missing: 0 };
-    shots.forEach(function (s) { counts[s.status] = (counts[s.status] || 0) + 1; });
-    const approved = counts.approved;
-
-    const statusDefs = [
-      { key: 'approved', label: '已通过', dot: 'ok' },
-      { key: 'review', label: '待审片', dot: 'warn' },
-      { key: 'trim', label: '需裁剪对轴', dot: 'err' },
-      { key: 'missing', label: '待生成', dot: '' }
-    ];
-    const presentDefs = statusDefs.filter(function (d) { return counts[d.key] > 0; });
-    const filter = (state.boardFilter === 'all' || counts[state.boardFilter]) ? state.boardFilter : 'all';
-    state.boardFilter = filter;
-    const visible = shots.map(function (s, i) { return { s: s, i: i }; }).filter(function (x) {
-      return filter === 'all' || x.s.status === filter;
-    });
-
-    let banners = '<div class="alert-grid">';
-    if (p.id === 'xmas') {
-      banners += '<div class="banner banner-warn" style="margin-bottom:0;"><div class="banner-main"><div class="banner-icon">' + ic('warn') + '</div><div>' +
-        '<div class="banner-title">真实规格核对：脚本写 16:9，实测全是 9:16 竖屏 <span class="tag tag-amber">720×1280</span></div>' +
-        '<div class="banner-desc" style="font-size:14px;">脚本第 1 行写「横屏 16:9」，但 <code>镜头1~10.mp4</code> 全是 <code>720×1280</code>——等生成完 10 条才发现就晚了。<b>看板对策：</b>把脚本设定的画幅与磁盘实测分辨率并排核对，偏差直接标黄。</div>' +
-        '<div class="btn-row mt8"><button type="button" class="btn btn-sm" data-act="goto-assets-aspect">看画幅核对</button><button type="button" class="btn btn-sm btn-ghost" data-act="goto-compose">看已有素材时长</button></div>' +
-        '</div></div></div>';
-    } else {
-      banners += '<div class="banner banner-err" style="margin-bottom:0;"><div class="banner-main"><div class="banner-icon">' + ic('shield') + '</div><div>' +
-        '<div class="banner-title">真实踩坑档案：镜 9 曾遇版权拦截（20110）</div>' +
-        '<div class="banner-desc" style="font-size:14px;">你的 <code>video-gen.log</code> 记录镜 9 报 <code>Input image copyright verification failed</code>，换 <code>9-三人躺坑-v2.png</code> 才过。<b>看板把这条历史失败记录归档在镜 9 的档案里，和换图后的成功结果一起呈现。</b></div>' +
-        '<div class="btn-row mt8"><button type="button" class="btn btn-sm" data-act="open-shot" data-idx="8">看镜 9 档案</button></div>' +
-        '</div></div></div>';
-      banners += '<div class="banner banner-warn" style="margin-bottom:0;"><div class="banner-main"><div class="banner-icon">' + ic('clock') + '</div><div>' +
-        '<div class="banner-title">真实时长核对：计划 ' + planTotal + 's，实测素材合计 ' + realTotal.toFixed(2) + 's</div>' +
-        '<div class="banner-desc" style="font-size:14px;">例如镜 2 计划 3s 实测 4.1s（要念完台词）、镜 3 计划 3s 实测 5.02s（且分辨率变成 704×1248）。「计划 vs 实测」并排展示，时长差在卡片上直接标黄。</div>' +
-        '<div class="btn-row mt8"><button type="button" class="btn btn-sm" data-act="goto-compose">看时长明细</button></div>' +
-        '</div></div></div>';
-    }
-    banners += '</div>';
-
-    // 精选镜头（当前选中镜头）：大图 + 右侧只读摘要面板
-    const featMedia = feat.poster
-      ? '<img class="media-blur" src="' + mediaUrl(feat.poster) + '" alt="" aria-hidden="true"><img class="media-main" src="' + mediaUrl(feat.poster) + '" alt="镜头' + esc(feat.label) + '封面">'
-      : '<div class="hero-empty">' + ic('image') + '<span class="small">暂无封面素材</span></div>';
-    const featVid = feat.video ? '<video class="media-video" src="' + mediaUrl(feat.video) + '" muted loop playsinline preload="none"></video>' : '';
-    const heroHtml =
-      '<section class="hero" id="sec-feature" aria-label="当前精选镜头">' +
-        '<div class="hero-media" data-act="play-shot-media" data-idx="' + featIdx + '" title="点击播放镜头 ' + esc(feat.label) + ' 原速预览">' +
-          featMedia + featVid +
-          '<div class="play-center">' + ic('play') + '</div>' +
-          '<div class="hero-caption"><span class="dur-chip">' + esc(feat.res || '待定') + '</span><span class="dur-chip">' + (feat.actualDur ? feat.actualDur.toFixed(2) + 's' : '无素材') + '</span></div>' +
-        '</div>' +
-        '<aside class="hero-panel">' +
-          '<div class="hero-meta-row">' +
-            '<span class="hero-meta-chip">镜头 ' + esc(feat.label) + ' · ' + (feat.actualDur ? feat.actualDur.toFixed(2) + 's' : '待定') + ' · ' + esc(feat.res || '待定') + '</span>' +
-            '<span class="tag ' + featSm.cls + '"><i class="dot ' + featSm.dot + '"></i>' + featSm.text + '</span>' +
-          '</div>' +
-          '<h3 class="hero-title">' + esc(feat.shotSize) + ' · ' + esc(feat.camera) + '</h3>' +
-          '<div class="hero-desc">' + esc(feat.desc) + '</div>' +
-          '<div class="hero-facts">' +
-            '<span>计划 <b>' + feat.dur + 's</b></span>' +
-            '<span>实测 <b>' + (feat.actualDur ? feat.actualDur.toFixed(2) + 's' : '—') + '</b></span>' +
-            '<span>生成方式 <b>' + esc(featMm.text) + '</b></span>' +
-            '<span>候选 <b>×' + feat.versions + '</b></span>' +
-          '</div>' +
-          '<div class="hero-actions">' +
-            '<button type="button" class="btn btn-primary" data-act="open-shot" data-idx="' + featIdx + '">' + ic('film') + '看本镜素材</button>' +
-            '<button type="button" class="btn" data-act="goto-script">' + ic('script') + '去分镜表</button>' +
-          '</div>' +
-          '<div class="hero-legend">' +
-            '<div class="hero-legend-title">镜头状态（只读）</div>' +
-            '<div class="legend-list">' +
-              presentDefs.map(function (d) {
-                return '<span class="legend-item"><i class="dot ' + d.dot + '"></i>' + d.label + '<b>' + counts[d.key] + '</b></span>';
-              }).join('') +
-            '</div>' +
-          '</div>' +
-        '</aside>' +
-      '</section>';
-
-    // 筛选胶囊（只读筛选）
-    const filterHtml =
-      '<label class="filter-pill" title="按镜头状态筛选（只读）">' + ic('filter') +
-        '<select id="board-filter" aria-label="按镜头状态筛选">' +
-          '<option value="all"' + (filter === 'all' ? ' selected' : '') + '>全部状态</option>' +
-          presentDefs.map(function (d) {
-            return '<option value="' + d.key + '"' + (filter === d.key ? ' selected' : '') + '>' + d.label + '（' + counts[d.key] + '）</option>';
-          }).join('') +
-        '</select>' +
-      '</label>';
-
-    // 全部镜头卡片
-    const cardsHtml = visible.map(function (x) {
-      const s = x.s, idx = x.i;
-      const sm = statusMeta(s.status);
-      const mm = modeMeta(s.mode);
-      const mediaHtml = s.poster
-        ? '<img class="media-blur" src="' + mediaUrl(s.poster) + '" alt="" aria-hidden="true"><img class="media-main" src="' + mediaUrl(s.poster) + '" alt="镜头' + esc(s.label) + '封面">'
-        : '<div class="hero-empty" style="color:#b8b2a7;">' + ic('image') + '<span class="small">暂无封面素材</span></div>';
-      const vidHtml = s.video ? '<video class="media-video" src="' + mediaUrl(s.video) + '" muted loop playsinline preload="none"></video>' : '';
-      return '<article class="shot-card' + (idx === featIdx ? ' is-featured' : '') + '" data-act="select-shot" data-idx="' + idx + '" title="点击设为上方精选镜头">' +
-        '<div class="shot-card-head">' +
-          '<span class="shot-head-left"><i class="dot ' + sm.dot + '"></i><span class="shot-no">镜头 ' + esc(s.label) + '</span><span class="shot-dur">' + (s.actualDur ? s.actualDur.toFixed(2) + 's' : '无素材') + '</span></span>' +
-          '<span class="tag ' + sm.cls + '">' + sm.text + '</span>' +
-        '</div>' +
-        '<div class="shot-media" data-act="play-shot-media" data-idx="' + idx + '" title="点击打开播放器看原速片段">' + mediaHtml + vidHtml + '<div class="play-center">' + ic('play') + '</div></div>' +
-        '<div class="shot-body">' +
-          '<div class="shot-desc two-line">' + esc(s.desc) + '</div>' +
-          '<div class="shot-roles"><span class="chip">' + esc(s.shotSize) + '</span>' + s.roles.map(function (r) { return '<span class="chip chip-role">@' + esc(findRole(p.id, r).name) + '</span>'; }).join('') + '</div>' +
-          '<div class="shot-meta">' +
-            '<span class="chip">' + esc(mm.short) + '</span>' +
-            '<span>计划 <b>' + s.dur + 's</b></span>' +
-            '<span>候选 <b>×' + s.versions + '</b></span>' +
-            '<span>' + esc(s.transition) + '</span>' +
-          '</div>' +
-        '</div>' +
-      '</article>';
-    }).join('');
-
-    const gates = p.id === 'xmas'
-      ? [
-          { done: true, t: '卡点 1 · 角色定妆与风格确认', d: p.chars.length + ' 张定妆照已落盘（全身白底无阴影），但注意「二维手绘」文字设定与「3D 质感」成片的偏差需拍板。' },
-          { done: false, t: '卡点 2 · 逐镜关键帧归档（10 镜目前只归档 2 张图）', d: '02.图片 里只有「镜头1-1、1-2」两张图，其余 8 镜的首帧/参考图还没有归档回项目文件夹——看板会把这项缺口标出来。' },
-          { done: false, t: '卡点 3 · 逐镜视频审片进度（当前通过 ' + approved + '/' + shots.length + '）', d: '10 条视频都已落盘：3 条标记「需裁剪对轴」（镜 3、4、9）、2 条待审（镜 2、5）。' },
-          { done: false, t: '卡点 4 · BGM / 拟音铺轨与成片导出', d: '04.音乐 目录目前为空；05.成品 里已有剪映导出的 12月21日.mp4。' }
-        ]
-      : [
-          { done: true, t: '卡点 1 · 6 人定妆照确认', d: '玄鲸、灵环O 沿用，新增豆包、千问、陶绅、双曜，定妆照已全部就位。' },
-          { done: true, t: '卡点 2 · 逐镜关键帧与首尾帧归档', d: '关键帧/第1集 下 14 张图已编号归档（含 5-1/5-2、7-1/7-2、8-1/8-2 三组首尾帧，及镜 9 的 v2 替换版）。' },
-          { done: true, t: '卡点 3 · 10 镜视频全部落盘', d: 'jimeng-job.json 记录了每镜 submitId / resourceId / 本地路径；看板可逐镜查看已有视频、实测时长与审片状态。' },
-          { done: false, t: '卡点 4 · 剪映粗剪 + 字幕弹幕 + 人工精剪导出', d: '01-剧本与脚本.md 里这项还没勾；成片/ 目录暂无导出成片。' }
-        ];
-
-    return '<div class="view-head"><div class="vh-main">' +
-      '<div class="vh-title-row"><h2>分镜看板</h2><span class="vh-meta">《' + esc(p.name) + '》· ' + shots.length + ' 个镜头 · 计划 ' + planTotal + 's · 实测 ' + realTotal.toFixed(2) + 's</span></div>' +
-      '<div class="sub">每张卡 = 一个镜头的磁盘档案：计划 vs 实测、首/尾帧、候选版本与当前状态；点击任意镜头卡可切换到上方精选镜头。素材数据来自你项目文件夹里的真实内容；剧本 / 分镜 / 提示词的制作在「剧本与分镜」完成。</div></div>' +
-      '<div class="btn-row"><button type="button" class="btn btn-primary" data-act="goto-compose">' + ic('film') + '看已有成片与时间线</button></div></div>' +
-
-      banners +
-      heroHtml +
-
-      '<div class="shots-head"><h3 class="shots-title">全部镜头（' + shots.length + '）</h3>' + filterHtml + '</div>' +
-      (visible.length ? '<div class="shots-grid">' + cardsHtml + '</div>' : '<div class="panel"><div class="small muted">当前筛选条件下没有镜头，可切回「全部状态」。</div></div>') +
-
-      '<div class="panel mt16" id="sec-gates" style="margin-top:20px;"><div class="panel-h"><h3>' + ic('shield') + '阶段进度与卡点核对（按项目里的 checklist 自动汇总）</h3><span class="hint">只读汇总：每个卡点标注是否已通过</span></div>' +
-      '<div class="gate-list">' + gates.map(function (g) {
-        return '<div class="gate-item"><span class="gate-check ' + (g.done ? 'done' : 'todo') + '">' + ic(g.done ? 'check' : 'clock') + '</span><div><div style="font-weight:600;font-size:14.5px;">' + esc(g.t) + '</div><div class="small muted" style="margin-top:3px;">' + esc(g.d) + '</div></div></div>';
-      }).join('') + '</div></div>';
-  }
-
   // ---------- 视图 2：剧本与分镜 ----------
   function buildImagePrompt(p, s) {
     if (p.external) {
@@ -653,33 +551,6 @@
     t = t.replace(/\s*(?=\d+\s*[—\-–~]\s*\d+\s*秒[：:])/g, '\n\n');
     t = t.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
     return t;
-  }
-
-  function charPromptBlock(p, c) {
-    const f = flowOf(p);
-    if (f.charPrompts === 'todo') {
-      return '<div class="small muted" style="font-size:13.5px;border-top:1px dashed var(--border);padding-top:7px;">角色提示词：尚未生成</div>';
-    }
-    const val = (p.charPrompts && p.charPrompts[c.id]) || '';
-    if (f.charPrompts === 'draft') {
-      return '<div class="small" style="font-weight:650;font-size:13.5px;">角色提示词 <span class="tag tag-amber">草稿 · 可编辑</span></div>' +
-        '<textarea class="textarea" data-char-prompt="' + esc(c.id) + '" rows="4" style="width:100%;font-size:13.5px;line-height:1.55;" aria-label="' + esc(c.name) + '角色提示词">' + esc(val) + '</textarea>';
-    }
-    return '<div class="small" style="font-weight:650;font-size:13.5px;">角色提示词 <span class="tag tag-green">已定稿</span></div>' +
-      '<div class="prompt-text" style="background:var(--panel-2);border-radius:7px;padding:7px 8px;font-size:13.5px;">' + esc(val) + '</div>';
-  }
-
-  function studioPromptsHtml(p, shot) {
-    const f = flowOf(p);
-    if (f.shotPrompts === 'todo') {
-      return '<div class="banner banner-warn" style="margin-bottom:0;padding:8px 10px;"><div class="banner-main"><div class="banner-icon" style="width:22px;height:22px;flex-basis:22px;">' + ic('clock') + '</div><div class="banner-desc" style="font-size:14px;">分镜提示词尚未生成：到「剧本与分镜」上方文本创作流程点「一键生成分镜提示词」。</div></div></div>';
-    }
-    const sp = (p.shotPrompts && p.shotPrompts[shot.label]) || { img: buildImagePrompt(p, shot), vid: buildMotionPrompt(shot) };
-    const stTag = f.shotPrompts === 'confirmed' ? '已定稿' : '草稿';
-    const stCls = f.shotPrompts === 'confirmed' ? 'tag-green' : 'tag-amber';
-    return '<div class="prompt-box"><div class="pb-t"><span>关键帧生图提示词</span><span class="tag tag-accent">静态构图</span><span class="tag ' + stCls + '">' + stTag + '</span></div><div class="prompt-text">' + esc(sp.img) + '</div></div>' +
-      '<div class="prompt-box mt8"><div class="pb-t"><span>图生视频动态提示词</span><span class="tag tag-blue">只写运动 + 运镜</span><span class="tag ' + stCls + '">' + stTag + '</span></div><div class="prompt-text">' + esc(sp.vid) + '</div></div>' +
-      '<div class="small muted mt8" style="font-size:13px;">提示词的生成 / 编辑 / 确认定稿在「剧本与分镜」的分镜脚本表里进行；本页只读展示。</div>';
   }
 
   function simGenerate(kind) {
@@ -775,574 +646,9 @@
     renderAll();
   }
 
-  function renderFlowBar(p) {
-    const f = flowOf(p);
-    const fm1 = flowMeta(f.script), fm2c = flowMeta(f.charPrompts), fm2s = flowMeta(f.storyboard), fm3 = flowMeta(f.shotPrompts);
-    const gen2Busy = state.generating === 'step2';
-    const gen3Busy = state.generating === 'step3';
-    const gen2Disabled = f.script !== 'confirmed' || !!state.generating;
-    const gen3Disabled = f.storyboard !== 'confirmed' || !!state.generating;
-    return '<div class="panel" id="sec-flow">' +
-      '<div class="panel-h"><h3>' + ic('spark') + '文本创作流程（确认定稿 → 一键生成下一步）</h3><span class="tag">纯文本产出 · 不生成图片/视频、不做剪辑</span></div>' +
-      '<div class="flow-grid">' +
-        '<div class="flow-step">' +
-          '<div class="flow-k"><span class="pipe-num" style="width:20px;height:20px;font-size:13px;">1</span> 剧本</div>' +
-          '<div class="flow-tags"><span class="tag ' + fm1.cls + '">' + fm1.text + '</span></div>' +
-          '<div class="small muted">在下方左栏「故事剧本」编辑，或用「润色」整理段落与标点（本地模板），确认定稿后解锁第 2 步。</div>' +
-        '</div>' +
-        '<div class="flow-step">' +
-          '<div class="flow-k"><span class="pipe-num" style="width:20px;height:20px;font-size:13px;">2</span> 角色提示词 + 分镜脚本</div>' +
-          '<div class="flow-tags"><span class="tag ' + fm2c.cls + '">角色提示词 · ' + fm2c.text + '</span><span class="tag ' + fm2s.cls + '">分镜脚本 · ' + fm2s.text + '</span></div>' +
-          '<button type="button" class="btn btn-primary btn-sm" data-act="gen-cast-storyboard"' + (gen2Disabled ? ' disabled' : '') + '>' + ic('spark') + (gen2Busy ? '正在生成草稿…' : '一键生成：角色提示词 + 分镜脚本') + '</button>' +
-          '<div class="small muted">' + (f.script === 'confirmed' ? '基于已定稿的剧本生成两份草稿（本地模板生成，不调用模型）。' : '需先完成第 1 步：确认剧本定稿。') + '</div>' +
-        '</div>' +
-        '<div class="flow-step">' +
-          '<div class="flow-k"><span class="pipe-num" style="width:20px;height:20px;font-size:13px;">3</span> 分镜提示词</div>' +
-          '<div class="flow-tags"><span class="tag ' + fm3.cls + '">分镜提示词 · ' + fm3.text + '</span></div>' +
-          '<button type="button" class="btn btn-primary btn-sm" data-act="gen-shot-prompts"' + (gen3Disabled ? ' disabled' : '') + '>' + ic('spark') + (gen3Busy ? '正在生成草稿…' : '一键生成分镜提示词（' + p.shots.length + ' 镜）') + '</button>' +
-          '<div class="small muted">' + (f.storyboard === 'confirmed' ? '为每镜生成「生图提示词 + 视频提示词」草稿，确认后锁定。' : '需先完成第 2 步：确认分镜脚本定稿。') + '</div>' +
-        '</div>' +
-      '</div>' +
-      '<div class="small muted mt8">门禁：每一步确认定稿后锁定只读并解锁下一步；已定稿项可点「解锁修改」。文本生成由插件内置的本地模板完成（约 1 秒延迟反馈），不调用模型 API，也不会生成图片或视频。</div>' +
-    '</div>';
-  }
-
-  function renderShotEditRow(p, idx, colSpan) {
-    const s = p.shots[idx];
-    const field = function (label, name, val, type) {
-      const input = type === 'textarea'
-        ? '<textarea class="textarea" data-edit-shot="' + idx + '" data-edit-field="' + name + '" rows="3" style="width:100%;font-size:14px;line-height:1.6;" aria-label="' + label + '">' + esc(val) + '</textarea>'
-        : '<input class="input" type="' + (type === 'number' ? 'number' : 'text') + '" data-edit-shot="' + idx + '" data-edit-field="' + name + '" value="' + esc(val) + '" style="width:100%;font-size:14px;' + (type === 'number' ? 'max-width:110px;' : '') + '" aria-label="' + label + '">';
-      return '<div><div class="small muted" style="margin-bottom:4px;">' + label + '</div>' + input + '</div>';
-    };
-    return '<tr class="prompt-row"><td colspan="' + colSpan + '">' +
-      '<div class="banner banner-info" style="margin-bottom:10px;padding:8px 12px;"><div class="banner-main"><div class="banner-icon" style="width:22px;height:22px;flex-basis:22px;">' + ic('info') + '</div><div class="banner-desc" style="font-size:14px;"><b>编辑镜头 ' + esc(s.label) + '（分镜脚本草稿）：</b>修改后失焦即保存；改完到表格上方点「确认分镜脚本定稿」。</div></div></div>' +
-      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;">' +
-        field('景别', 'shotSize', s.shotSize || '') +
-        field('运镜', 'camera', s.camera || '') +
-        field('计划秒数', 'dur', s.dur, 'number') +
-        field('转场', 'transition', s.transition || '') +
-        field('台词', 'line', s.line || '') +
-        field('声音设计', 'sound', s.sound || '') +
-      '</div>' +
-      '<div class="mt12">' + field('画面内容与角色动作', 'desc', s.desc || '', 'textarea') + '</div>' +
-      '<div class="btn-row mt12"><button type="button" class="btn btn-sm" data-act="edit-shot" data-label="' + esc(s.label) + '">收起编辑</button>' +
-      '<span class="small muted">改完记得在表格上方点「确认分镜脚本定稿」锁定</span></div>' +
-    '</td></tr>';
-  }
-
-  function renderScriptPromptRow(p, s, colSpan) {
-    const f = flowOf(p);
-    if (f.shotPrompts === 'todo') {
-      return '<tr class="prompt-row"><td colspan="' + colSpan + '">' +
-        '<div class="banner banner-warn" style="margin-bottom:0;"><div class="banner-main"><div class="banner-icon">' + ic('clock') + '</div><div class="banner-desc">这一镜的分镜提示词尚未生成：分镜脚本确认定稿后，在页面上方「文本创作流程」点 <b>一键生成分镜提示词</b>。</div></div></div>' +
-        '</td></tr>';
-    }
-    const editable = f.shotPrompts === 'draft';
-    const sp = (p.shotPrompts && p.shotPrompts[s.label]) || { img: buildImagePrompt(p, s), vid: buildMotionPrompt(s) };
-    const box = function (kind, title, sub, tagCls) {
-      const val = sp[kind] || '';
-      const body = editable
-        ? '<textarea class="textarea" data-shot-prompt="' + esc(s.label) + '" data-kind="' + kind + '" rows="4" style="width:100%;font-size:14px;line-height:1.65;" aria-label="' + title + '">' + esc(val) + '</textarea>'
-        : '<div class="prompt-text">' + esc(val) + '</div>';
-      return '<div class="prompt-box"><div class="pb-t"><span>' + title + '</span><span class="tag ' + tagCls + '">' + sub + '</span></div>' + body + '</div>';
-    };
-    return '<tr class="prompt-row"><td colspan="' + colSpan + '">' +
-      '<div class="banner ' + (editable ? 'banner-info' : 'banner-ok') + '" style="margin-bottom:10px;padding:8px 12px;"><div class="banner-main"><div class="banner-icon" style="width:22px;height:22px;flex-basis:22px;">' + ic(editable ? 'info' : 'check') + '</div><div class="banner-desc" style="font-size:14px;">' +
-      '<b>为什么不直接拿脚本原文去生图？</b>（笔记第 18 集核心提醒）脚本一句话常塞了好几个景别和动态，直接喂给生图模型容易崩。' +
-      (editable ? '<b>分镜提示词草稿可编辑：</b>改好后到表格上方点「确认分镜提示词定稿」锁定。' : '<b>分镜提示词已定稿：</b>已锁定只读，可点表格上方「解锁修改分镜提示词」重新编辑。') +
-      '</div></div></div>' +
-      '<div class="prompt-pair">' +
-        box('img', '关键帧生图提示词（六维公式拼装）', '静态构图 · 不写运动', 'tag-accent') +
-        box('vid', '图生视频动态提示词', '只写运动变化 + 运镜', 'tag-blue') +
-      '</div></td></tr>';
-  }
-
-  function renderScript() {
-    const p = curP();
-    const f = flowOf(p);
-    const scriptText = p.scriptText;
-    const charCount = scriptText.replace(/\s/g, '').length;
-    const isXmasCols = state.scriptColsOverride ? state.scriptColsOverride === 'xmas' : p.scriptCols === 'xmas';
-    const fmS = flowMeta(f.script);
-    const scriptDraft = f.script === 'draft';
-    const sbDraft = f.storyboard === 'draft';
-    const fmSt = flowMeta(f.storyboard);
-    const fmSp = flowMeta(f.shotPrompts);
-
-    // 台词保留统计（从 shots.line 中提取「」内台词）
-    const lines = p.shots.map(function (s) { return s.line; }).filter(function (l) { return l && l.indexOf('无') !== 0; });
-
-    let scriptBodyHtml = esc(scriptText);
-    if (state.showMetaphorDemo) {
-      // 客观演示：不篡改原文，另外插入一段「常见踩坑例句」高亮展示
-      scriptBodyHtml += '\n\n<span class="tag tag-amber">追加演示句（非你原剧本内容，用来展示检测器）</span>\n' +
-        '她<span class="hl-bad">心如刀绞，觉得天都塌了</span>，远处的长城<span class="hl-bad">宛如一条巨龙</span>盘踞在山上，鲤鱼跃出水面<span class="hl-bad">像长出了一对翅膀</span>。';
-    }
-
-    const colCount = isXmasCols ? 6 : 9;
-    const tblRows = p.shots.map(function (s, idx) {
-      const mm = modeMeta(s.mode);
-      const durWarn = s.actualDur && Math.abs(s.actualDur - s.dur) >= 1.5;
-      const isOpen = state.expandPromptIdx === s.label;
-      const isEditing = sbDraft && state.editShotLabel === s.label;
-
-      const modeCell = sbDraft
-        ? '<td style="white-space:nowrap;"><select class="select inline-sel" data-change="shot-mode" data-idx="' + idx + '" title="选择该镜生成方式" aria-label="镜头 ' + esc(s.label) + ' 生成方式">' +
-            [['first', '首帧'], ['fl', '首尾帧'], ['omni', '全能参考']].map(function (o) { return '<option value="' + o[0] + '"' + (s.mode === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') +
-          '</select></td>'
-        : '<td style="white-space:nowrap;"><span class="tag ' + mm.cls + '">' + mm.short + '</span><div class="small muted mt8" style="font-size:13px;">' + mm.text + '</div></td>';
-
-      const commonRow = '<tr class="' + ((isOpen || isEditing) ? 'row-expanded' : '') + '" data-shot-row="' + esc(s.label) + '">' +
-        '<td style="white-space:nowrap;"><b style="color:var(--text);font-size:15.5px;">' + esc(s.label) + '</b></td>' +
-        (isXmasCols
-          ? '<td style="white-space:nowrap;"><b style="color:var(--text);">' + s.dur + 's</b><div class="small muted" style="font-size:13px;color:' + (durWarn ? 'var(--warn)' : 'var(--muted)') + ';">素材 ' + (s.actualDur ? s.actualDur.toFixed(2) + 's' : '—') + '</div></td>' +
-            '<td class="desc-cell"><div><b style="color:var(--muted);font-weight:600;">景别与运镜：</b>' + esc(s.shotSize) + '，' + esc(s.camera) + '</div><div class="mt8"><b style="color:var(--muted);font-weight:600;">画面与动作：</b>' + esc(s.desc) + '</div><div class="mt8"><b style="color:var(--muted);font-weight:600;">转场：</b>' + esc(s.transition) + '</div></td>' +
-            '<td style="min-width:170px;">' + esc(s.sound) + '<div class="small muted mt8">' + esc(s.line) + '</div></td>'
-          : '<td style="min-width:88px;">' + esc(s.shotSize) + '</td><td style="min-width:96px;">' + esc(s.camera) + '</td>' +
-            '<td style="white-space:nowrap;"><b style="color:var(--text);">' + s.dur + 's</b><div class="small muted" style="font-size:13px;color:' + (durWarn ? 'var(--warn)' : 'var(--muted)') + ';">素材 ' + (s.actualDur ? s.actualDur.toFixed(2) + 's' : '—') + '</div></td>' +
-            '<td class="desc-cell">' + esc(s.desc) + '</td><td style="min-width:150px;">' + esc(s.line) + '</td><td style="min-width:150px;">' + esc(s.sound) + '</td>') +
-        modeCell +
-        '<td style="min-width:158px;"><button type="button" class="btn btn-sm" style="width:100%;margin-bottom:6px;" data-act="toggle-prompt" data-label="' + esc(s.label) + '">' + (isOpen ? '收起提示词' : '查看生图/视频提示词') + '</button>' +
-          (sbDraft
-            ? '<div class="btn-row" style="flex-wrap:wrap;gap:4px;margin-bottom:6px;">' +
-                '<button type="button" class="btn btn-sm ' + (isEditing ? 'btn-soft' : 'btn-ghost') + '" style="padding:0 7px;" data-act="edit-shot" data-label="' + esc(s.label) + '">' + (isEditing ? '收起编辑' : '编辑本镜') + '</button>' +
-                '<button type="button" class="btn btn-sm btn-ghost" style="padding:0 7px;" data-act="split-shot" data-idx="' + idx + '" title="把信息过载的一镜拆成两镜">拆镜</button>' +
-                '<button type="button" class="btn btn-sm btn-ghost" style="padding:0 7px;" data-act="del-shot" data-idx="' + idx + '"' + (p.shots.length <= 1 ? ' disabled' : '') + '>删除</button>' +
-              '</div>'
-            : '') +
-          '<button type="button" class="btn btn-sm btn-ghost" style="width:100%;" data-act="open-shot" data-idx="' + idx + '">看本镜已有素材</button>' +
-        '</td></tr>';
-
-      let extraRows = '';
-      if (isEditing) extraRows += renderShotEditRow(p, idx, colCount);
-      if (isOpen) extraRows += renderScriptPromptRow(p, s, colCount);
-      return commonRow + extraRows;
-    }).join('');
-
-    const headHtml = isXmasCols
-      ? '<tr><th>镜号</th><th>建议秒数</th><th>景别与运镜：画面与角色动作：转场</th><th>音乐与音效</th><th>生成方式</th><th>提示词与素材</th></tr>'
-      : '<tr><th>镜号</th><th>景别</th><th>运镜</th><th>时长</th><th>画面内容</th><th>台词</th><th>声音设计</th><th>生成方式</th><th>提示词与素材</th></tr>';
-
-    const kvInfoHtml = '<div class="kv-grid mt12"><div class="kv-box"><div class="kv-k">字数 → 参考片长（笔记经验）</div><div class="kv-v">约 400 字 ≈ 2 分钟（纯旁白）</div></div><div class="kv-box"><div class="kv-k">台词/配音完整性</div><div class="kv-v">' + (lines.length ? lines.length + ' 段台词 · 逐字保留不改写' : '无台词设定 · 纯动作+音乐叙事') + '</div></div></div>';
-
-    const scriptPanel = scriptDraft
-      ? '<div class="panel" id="sec-script" style="margin-bottom:0;"><div class="panel-h"><h3>' + ic('script') + '故事剧本（草稿 · 可编辑）</h3><div class="btn-row"><span class="tag ' + fmS.cls + '">' + fmS.text + '</span><span class="tag">' + charCount + ' 字</span></div></div>' +
-          '<div class="btn-row mb12"><button type="button" class="btn btn-sm" data-act="polish-script">' + ic('spark') + '本地润色：整理段落与标点</button>' +
-            '<button type="button" class="btn btn-sm btn-primary" data-act="confirm-script">' + ic('check') + '确认剧本定稿</button>' +
-            '<span class="small muted">定稿后锁定只读，并解锁第 2 步一键生成</span></div>' +
-          '<textarea class="textarea" id="script-editor" rows="18" style="width:100%;line-height:1.85;font-size:15px;" aria-label="剧本编辑器">' + esc(scriptText) + '</textarea>' +
-          kvInfoHtml +
-        '</div>'
-      : '<div class="panel" id="sec-script" style="margin-bottom:0;"><div class="panel-h"><h3>' + ic('script') + '故事剧本（已定稿）</h3><div class="btn-row"><span class="tag ' + fmS.cls + '">' + fmS.text + '</span><span class="tag">' + charCount + ' 字</span></div></div>' +
-          '<div class="btn-row mb12"><button type="button" class="btn btn-sm" data-act="metaphor-demo">' + ic('spark') + (state.showMetaphorDemo ? '收起比喻踩坑演示' : '试跑「去比喻·可拍性」检查') + '</button>' +
-            '<button type="button" class="btn btn-sm btn-ghost" data-act="unlock-script">解锁修改剧本</button></div>' +
-          '<div class="script-body" style="white-space:normal;">' + scriptBodyHtml.split('\n').map(function (para) { return para.trim() ? '<p style="margin-bottom:10px;">' + para + '</p>' : ''; }).join('') + '</div>' +
-          (state.showMetaphorDemo
-            ? '<div class="banner banner-err mt12" style="margin-bottom:0;"><div class="banner-main"><div class="banner-icon">' + ic('warn') + '</div><div><div class="banner-title">AI 画面可拍性检查：抓到 3 处高危写法（红色下划线）</div><div class="banner-desc">' +
-              '1.「心如刀绞/天都塌了」是抽象心理 → 改为「手指攥紧衣角发抖、眼泪掉在桌面上」<br>2.「宛如一条巨龙」（笔记真实案例）→ AI 可能真画一条龙！改为「俯拍全景，砖石城墙沿起伏山脊延伸」<br>3.「像长出了翅膀」→ 模型可能给鱼加翅膀！改为「鲤鱼跃出水面，身体在空中弯成弓形」</div></div></div></div>'
-            : '') +
-          kvInfoHtml +
-        '</div>';
-
-    const storyboardPanel = '<div id="sec-storyboard">' +
-      '<div class="panel" style="padding:12px 14px;margin-bottom:12px;">' +
-        '<div class="panel-h" style="margin-bottom:8px;"><h3 style="font-size:15.5px;">分镜脚本表（' + p.shots.length + ' 镜 · 计划 ' + totalPlanSec(p.shots) + 's）<span class="tag ' + fmSt.cls + '">分镜脚本 · ' + fmSt.text + '</span></h3>' +
-          '<div class="btn-row">' +
-            (sbDraft
-              ? '<button type="button" class="btn btn-sm" data-act="add-shot">＋ 新增镜头</button><button type="button" class="btn btn-sm btn-primary" data-act="confirm-storyboard">' + ic('check') + '确认分镜脚本定稿</button>'
-              : '<button type="button" class="btn btn-sm btn-ghost" data-act="unlock-storyboard">解锁修改分镜脚本</button>') +
-          '</div></div>' +
-        '<div class="btn-row" style="margin-bottom:8px;">' +
-          '<span class="small muted">分镜提示词：</span><span class="tag ' + fmSp.cls + '">' + fmSp.text + '</span>' +
-          (f.shotPrompts === 'draft'
-            ? '<button type="button" class="btn btn-sm btn-primary" data-act="confirm-shot-prompts">' + ic('check') + '确认分镜提示词定稿</button>'
-            : (f.shotPrompts === 'confirmed'
-              ? '<button type="button" class="btn btn-sm btn-ghost" data-act="unlock-shot-prompts">解锁修改分镜提示词</button>'
-              : '<span class="small muted">尚未生成（在上方文本创作流程一键生成）</span>')) +
-        '</div>' +
-        '<div class="small muted">' + (sbDraft
-          ? '草稿可编辑：改内容、增删镜头、拆镜、改生成方式；确认定稿后锁定只读并解锁「一键生成分镜提示词」。'
-          : '只读视图 · 行尾可展开提示词 / 素材；要改分镜请先点「解锁修改分镜脚本」。') +
-          '<br>AI 友好原则（笔记第 07 集）：单镜尽量 ≤5 秒、同框人越多脸越容易崩（建议同框 ≤2 人近中景，群像用背影/剪影）、对白短促有力、避免抽象心理描写。</div>' +
-      '</div>' +
-      '<div class="tbl-wrap"><table class="tbl"><thead>' + headHtml + '</thead><tbody>' + tblRows + '</tbody></table></div>' +
-      '<div class="banner banner-info mt12" style="margin-bottom:0;"><div class="banner-main"><div class="banner-icon">' + ic('link') + '</div><div class="banner-desc"><b>多集短剧还支持「分布式命令法」（笔记第 27 集）：</b>先生成整部故事梗概 + 各集简要剧本（避免一次生成几十集超上下文后逻辑崩坏），你确认总纲后，再按「第 1 集 → 第 2 集…」逐集拆这张分镜表，集与集共享同一套角色资产库。</div></div></div>' +
-    '</div>';
-
-    return '<div class="view-head"><div><h2>剧本与分镜 · 剧本 → 分镜脚本 → 分镜提示词</h2>' +
-      '<div class="sub">剧本、分镜脚本、提示词都在本页制作：编辑 / 润色剧本 → 确认定稿 → 一键生成角色提示词 + 分镜脚本 → 分镜脚本定稿 → 一键生成分镜提示词。确认定稿后锁定只读，可随时解锁修改。</div></div>' +
-      '<div class="btn-row"><div class="seg"><button type="button" class="' + (isXmasCols ? 'active' : '') + '" data-act="tbl-cols" data-cols="xmas">圣诞四列表格</button><button type="button" class="' + (!isXmasCols ? 'active' : '') + '" data-act="tbl-cols" data-cols="su">通用七列表格</button></div>' +
-      '<button type="button" class="btn btn-primary" data-act="export-md">' + ic('download') + '导出分镜脚本.md</button></div></div>' +
-
-      renderFlowBar(p) +
-
-      '<div class="script-layout">' + scriptPanel + storyboardPanel + '</div>';
-  }
-
   // ---------- 视图 3：角色与资产库 ----------
-  function renderAssets() {
-    const p = curP();
-    const f = flowOf(p);
-    const fmC = flowMeta(f.charPrompts);
-    const slotsHtml = state.mapSlots.map(function (s, i) {
-      const cn = ['图一', '图二', '图三', '图四'][i] || ('参考' + (i + 1));
-      const refDesc = cn + '的' + s.short;
-      return { slot: s, cn: cn, refDesc: refDesc, index: i };
-    });
-    const hlWithBind = function (x) {
-      return '<span class="map-hl">' + esc(x.refDesc) + '</span><span class="bind-tag" title="界面预览标注：告诉你是哪张参考图，不发给模型">⇐ ' + esc(x.slot.label) + '</span>';
-    };
-
-    // 映射演示句：用槽位占位符拼装
-    let mappedSentence = '';
-    const parts = slotsHtml.map(hlWithBind);
-    if (p.id === 'xmas') {
-      mappedSentence = parts.length >= 3
-        ? parts[0] + '抱着大礼盒跑向' + parts[1] + '，两人撞个满怀，背景是' + parts[2] + '。'
-        : parts.join('和') + '出现在画面中央，阳光洒落。';
-    } else {
-      mappedSentence = parts.length >= 2
-        ? parts[0] + '挥拳冲向' + parts[1] + (parts[2] ? '，在' + parts[2] + '的聚光灯下交错而过。' : '。')
-        : parts.join('和') + '在竞技场中央对峙。';
-    }
-
-    return '<div class="view-head"><div><h2>角色与资产库 · 角色定妆资产与提示词</h2>' +
-      '<div class="sub">浏览已落盘的角色定妆照、场景参考与全局风格词；角色提示词可在此查看、编辑并确认定稿。</div></div></div>' +
-
-      // 全局风格与画幅
-      '<div class="panel" id="sec-style"><div class="panel-h"><h3>' + ic('layers') + '全局风格与画幅定调（Style Preset）</h3><span class="tag tag-accent">全片统一锚点 · 只读展示</span></div>' +
-        '<div class="small" style="color:var(--text-2);line-height:1.65;margin-bottom:10px;">当前风格词（美术质感层，不含具体人物和动作）：</div>' +
-        '<div class="chips mb12">' + p.styleTags.map(function (t) { return '<span class="chip chip-role" style="font-size:14px;padding:3px 10px;">' + esc(t) + '</span>'; }).join('') + '</div>' +
-        '<div class="banner ' + (p.id === 'xmas' ? 'banner-warn' : 'banner-info') + '" style="margin-bottom:12px;"><div class="banner-main"><div class="banner-icon">' + ic(p.id === 'xmas' ? 'warn' : 'info') + '</div><div class="banner-desc"><b>风格一致性体检：</b>' + esc(p.styleTextMismatch) + '</div></div></div>' +
-        '<div class="kv-grid">' +
-          '<div class="kv-box"><div class="kv-k">脚本设定画幅</div><div class="kv-v">' + p.targetAspect + '</div><div class="small muted" style="margin-top:4px;">' + (p.targetAspect !== p.actualAspect ? '磁盘实测全部为 ' + p.actualAspect + '，方向不一致。' : '与磁盘实测方向一致。') + '</div></div>' +
-          '<div class="kv-box"><div class="kv-k">磁盘实测画幅</div><div class="kv-v">' + p.actualAspect + '</div><div class="small muted" style="margin-top:4px;">取自已有视频与关键帧的实测分辨率。</div></div>' +
-          '<div class="kv-box"><div class="kv-k">角色定妆资产</div><div class="kv-v">' + p.chars.length + ' 个角色 · ' + p.chars.length + ' 张定妆照</div><div class="small muted" style="margin-top:4px;">内置样片使用打包快照图片；本地文件夹项目直接显示所选目录里的图片。</div></div>' +
-        '</div>' +
-      '</div>' +
-
-      // 角色卡网格
-      '<div class="panel-h" style="margin:18px 0 6px;"><h3>' + ic('users') + '角色定妆资产（' + p.chars.length + ' 个角色 · 展示的都是真实项目文件夹里的图片）</h3>' +
-      '<div class="btn-row"><span class="small muted">角色提示词：</span><span class="tag ' + fmC.cls + '">' + fmC.text + '</span>' +
-        (f.charPrompts === 'draft'
-          ? '<button type="button" class="btn btn-sm btn-primary" data-act="confirm-char-prompts">' + ic('check') + '确认角色提示词定稿</button>'
-          : (f.charPrompts === 'confirmed'
-            ? '<button type="button" class="btn btn-sm btn-ghost" data-act="unlock-char-prompts">解锁修改角色提示词</button>'
-            : '<span class="small muted">尚未生成（在「剧本与分镜」的文本创作流程一键生成）</span>')) +
-      '</div></div>' +
-      '<div class="small muted" style="margin:0 0 10px;">定妆照四词：全身照 + 纯白色背景 + 正面站立 + 无阴影 · 角色提示词确认定稿后锁定只读</div>' +
-      '<div class="char-grid">' + p.chars.map(function (c) {
-        const usedBy = p.shots.filter(function (s) { return s.roles.indexOf(c.id) !== -1; }).map(function (s) { return s.label; });
-        return '<article class="char-card">' +
-          '<div class="char-img-wrap"><img src="' + mediaUrl(c.img) + '" alt="' + esc(c.name) + '定妆照" loading="lazy"><div class="char-badge"><span class="tag tag-green">' + ic('check') + '标准定妆照</span></div></div>' +
-          '<div class="char-body">' +
-            '<div><b style="font-size:16px;">' + esc(c.name) + '</b><div class="small muted">' + esc(c.title) + '</div></div>' +
-            '<div class="chips">' + c.tags.map(function (t) { return '<span class="chip">' + esc(t) + '</span>'; }).join('') + '</div>' +
-            '<div class="small muted" style="font-size:13.5px;">音色：' + esc(c.voice) + '<br>剧情担当：' + esc(c.role) + '</div>' +
-            charPromptBlock(p, c) +
-            '<div class="small" style="font-size:13px;color:var(--muted);">被引用镜头：' + (usedBy.length ? usedBy.join('、') : '暂无') + '</div>' +
-          '</div></article>';
-      }).join('') + '</div>' +
-
-      '<div class="small muted mb16" style="margin-top:-4px;">三视图作用（笔记第 19 集）：只有正面全身照时，角色一转身就换脸。「全能参考」模式下给足正面/侧面/背面三视图，才能 360° 无死角锁死人物一致性。</div>' +
-
-      // 图一/图二映射（只读展示）
-      '<div class="panel"><div class="panel-h"><h3>' + ic('link') + '招牌防翻车设计：「@角色名 → 图一/图二」自动映射（只读展示）</h3><span class="tag tag-accent">只读示意</span></div>' +
-        '<div class="mapping-lab">' +
-          '<div><div class="small muted mb8">实际上传给模型的参考图顺序：</div><div class="slot-stack">' +
-            state.mapSlots.map(function (s, i) {
-              const cn = ['图一', '图二', '图三', '图四'][i];
-              return '<div class="ref-slot-row">' +
-                '<span class="ref-slot-tag">' + cn + '</span>' +
-                '<img class="ref-thumb" src="' + (s.img.indexOf('data:') === 0 ? s.img : mediaUrl(s.img)) + '" alt="' + esc(s.label) + '">' +
-                '<div style="flex:1;min-width:0;"><div style="font-weight:600;font-size:14.5px;">' + esc(s.label) + '</div><div class="small muted">提示词中写作：<b>图' + ['一', '二', '三', '四'][i] + '的' + esc(s.short) + '</b></div></div>' +
-              '</div>';
-            }).join('') +
-          '</div></div>' +
-          '<div><div class="small muted mb8">对应到提示词里的指代（彩色高亮为真实指代词，虚线「⇐」标签只是界面给你看的绑定来源、<b>不发给模型</b>）：</div>' +
-            '<div class="map-preview">' + mappedSentence + '<div class="small muted mt12" style="border-top:1px solid var(--border);padding-top:8px;">再叠上全局风格词：' + esc(p.styleTags.join('、')) + '</div></div>' +
-            '<div class="banner banner-info mt12" style="margin-bottom:0;"><div class="banner-main"><div class="banner-icon">' + ic('info') + '</div><div class="banner-desc"><b>为什么这个细节值大钱：</b>笔记第 10、14 集反复踩坑——AI 不认识角色名，只认「图一/图二」；一旦你先传了场景图再传人物图，手写“图一的女孩”就张冠李戴。生成时你只管写 <code>@豆包</code>、<code>@陶绅</code>，生成工具按最终上传顺序换算；看板只读展示这层映射关系。</div></div></div>' +
-          '</div>' +
-        '</div>' +
-      '</div>';
-  }
-
   // ---------- 视图 4：关键帧与片段（只读素材浏览） ----------
-  function candidateDataFor(shot) {
-    const p = curP();
-    if (p.external) {
-      const kfCands = []; const seenImg = {};
-      const pushC = function (img, tag, note) { if (img && !seenImg[img]) { seenImg[img] = true; kfCands.push({ id: 'kf-' + kfCands.length, img: img, tag: tag, note: note }); } };
-      (shot.extraKfs || []).forEach(function (k) { pushC(k.img, '关键帧 · ' + k.label, '来自项目文件夹的真实关键帧'); });
-      pushC(shot.poster || shot.kfFirst, '当前镜头封面帧', '本镜选用封面 / 首帧图片');
-      if (!kfCands.length && p.sceneAsset && p.sceneAsset.img) pushC(p.sceneAsset.img, '项目场景参考图', '文件夹内的参考图（非本镜专属关键帧）');
-      if (p.chars && p.chars[0]) pushC(p.chars[0].img, '角色参考底图', '定妆照：负责人物外貌锚点');
-      return { kfCands: kfCands };
-    }
-    let kfCands = [];
-    if (shot.kfFirst && shot.kfLast) {
-      kfCands = [
-        { id: 'kf-first', img: shot.kfFirst, tag: '首帧定稿（真实）', note: '首帧：' + shot.desc.split('，')[0] },
-        { id: 'kf-last', img: shot.kfLast, tag: '尾帧定稿（真实）', note: '尾帧：终点动作已锁死' }
-      ];
-    } else {
-      const baseImg = shot.poster || p.chars[0].img;
-      kfCands = [
-        { id: 'kf-main', img: baseImg, tag: '当前选用关键帧', note: '与成片同构图的首帧/参考帧（海报帧提取）' }
-      ];
-      kfCands.push({ id: 'kf-other-a', img: p.id === 'xmas' ? 'xmas-kf-1-1.jpg' : 'su-kf-5-1.jpg', tag: '项目内其他关键帧（参考）', note: '来自项目图片目录的真实关键帧素材' });
-      kfCands.push({ id: 'kf-other-b', img: p.id === 'xmas' ? 'xmas-kf-1-2.jpg' : (shot.num === 7 ? 'su-kf-7-2.jpg' : 'su-kf-8-2.jpg'), tag: '项目内其他关键帧（参考）', note: '来自项目图片目录的真实关键帧素材' });
-    }
-    kfCands.push({ id: 'kf-ref', img: p.chars[0].img, tag: '角色参考底图', note: '纯白底定妆照：只负责人物外貌，不直接当首帧' });
-    return { kfCands: kfCands };
-  }
-
-  function renderStudio() {
-    const p = curP();
-    const shots = p.shots;
-    if (state.selectedShotIdx >= shots.length) state.selectedShotIdx = shots.length - 1;
-    if (state.selectedShotIdx < 0) state.selectedShotIdx = 0;
-    const shot = shots[state.selectedShotIdx];
-    ensureShotRefs(shot);
-    const cands = candidateDataFor(shot);
-    const mm = modeMeta(shot.mode);
-    const vidCount = shot.video ? 1 : 0;
-
-    // 生成方式说明与参考槽（只读展示）
-    let modeExplain = '';
-    let slotsVisual = '';
-    const refsToShow = state.shotRefs;
-
-    if (shot.mode === 'first') {
-      modeExplain = '<b>首帧生视频</b>：给 1 张首帧图，让模型顺着往下动。成片宽高比跟随首帧图。';
-      slotsVisual = '<div class="mode-flow"><div class="ff-frame"><div class="ff-t"><span>首帧图</span><span class="tag tag-blue">主控构图</span></div>' +
-        '<img src="' + mediaUrl((shot.kfFirst || shot.poster || (p.chars[0] && p.chars[0].img) || (p.sceneAsset && p.sceneAsset.img) || '')) + '" alt="首帧"></div><div style="flex:2 1 180px;" class="small muted">宽高比自动跟随这张首帧图——首帧是竖屏，出来的视频就是竖屏。</div></div>';
-    } else if (shot.mode === 'fl') {
-      const firstImg = shot.kfFirst || shot.poster || (p.chars[0] && p.chars[0].img) || (p.sceneAsset && p.sceneAsset.img) || '';
-      const lastImg = shot.kfLast || (p.external ? firstImg : (p.id === 'xmas' ? 'xmas-kf-1-2.jpg' : 'su-kf-5-2.jpg'));
-      modeExplain = '<b>首尾帧生视频</b>：给开始和结束两张图，模型补中间运动。适合终点明确的镜头（如冲拳→点额头、开盒→灯亮）。';
-      slotsVisual = '<div class="mode-flow">' +
-        '<div class="ff-frame"><div class="ff-t"><span>首帧（起点）</span></div><img src="' + mediaUrl(firstImg) + '" alt="首帧"></div>' +
-        '<div class="ff-arrow"><span>→ 补间</span></div>' +
-        '<div class="ff-frame"><div class="ff-t"><span>尾帧（终点）</span></div><img src="' + mediaUrl(lastImg) + '" alt="尾帧"></div>' +
-        '</div>';
-    } else {
-      modeExplain = '<b>全能参考（多模态参考）</b>：同时喂「提示词 + 多张参考图（人物/场景/道具/构图）」，一次能出带镜头切换和对白的连贯长片段，适合复杂动作、打斗、舞蹈。';
-      slotsVisual = '<div class="small muted mb8">多参考槽（人物/场景参考图，右侧角标就是自动指代号）：</div>' +
-        '<div class="chips" style="display:flex;flex-direction:column;gap:7px;align-items:stretch;">' +
-        refsToShow.map(function (r, i) {
-          const cn = ['图一', '图二', '图三', '图四'][i] || ('参考' + (i + 1));
-          return '<div class="ref-slot-row"><span class="ref-slot-tag">' + cn + '</span><img class="ref-thumb" src="' + r.img + '" alt="' + esc(r.label) + '">' +
-            '<div style="flex:1;min-width:0;"><b class="small">' + esc(r.label) + '</b><div class="small muted" style="font-size:13px;">在提示词里指代为「' + cn + '的' + esc(r.short || '角色') + '」</div></div></div>';
-        }).join('') + '</div>';
-    }
-
-    // 历史错误卡（镜9 20110 等）
-    const errBanner = shot.historyErr
-      ? '<div class="banner banner-err mb12"><div class="banner-main"><div class="banner-icon">' + ic('shield') + '</div><div>' +
-        '<div class="banner-title">历史失败档案 · 错误码 20110</div>' +
-        '<div class="banner-desc mono" style="font-size:13.5px;word-break:break-all;">{"state":"failed","serviceCode":20110,"message":"Input image copyright verification failed."}</div>' +
-        '<div class="banner-desc" style="margin-top:6px;">这条记录已归档在本镜档案里：当时第一版被版权校验拦下，后来换 <code>9-三人躺坑-v2.png</code> 后已成功出片。</div>' +
-        '</div></div></div>'
-      : '';
-
-    const isKfTab = state.studioTab === 'keyframe';
-    const vidMeta = (shot.actualDur ? shot.actualDur.toFixed(2) + 's' : '时长未知') + ' · ' + shot.res + ' · ' + mm.text + ' · 候选 ×' + shot.versions;
-    let cardsHtml = '';
-    if (isKfTab) {
-      cardsHtml = cands.kfCands.map(function (c, i) {
-        const isMain = c.id === 'kf-main' || c.id === 'kf-first';
-        return '<div class="cand-item' + (isMain ? ' chosen' : '') + '">' +
-          '<div class="cand-media" data-act="preview-img" data-src="' + mediaUrl(c.img) + '" data-title="' + esc('镜头' + shot.label + ' · ' + c.tag) + '" title="点击放大查看">' +
-            '<img src="' + mediaUrl(c.img) + '" alt="' + esc(c.tag) + '" loading="lazy">' +
-            '<div class="media-top">' + (isMain ? '<span class="tag tag-accent">' + ic('check') + '当前选用</span>' : '<span class="tag">素材 ' + (i + 1) + '</span>') + '</div>' +
-          '</div>' +
-          '<div class="cand-info"><div style="font-weight:600;font-size:14.5px;">' + esc(c.tag) + '</div><div class="small muted" style="font-size:13.5px;">' + esc(c.note) + '</div></div></div>';
-      }).join('');
-    } else if (shot.video) {
-      cardsHtml = '<div class="cand-item chosen">' +
-        '<div class="cand-media" role="button" tabindex="0" aria-label="播放本镜视频（点击打开带声播放器）" data-act="play-shot-video" data-idx="' + state.selectedShotIdx + '" title="点击打开大播放器（默认不自动播放，带声音）">' +
-          '<img src="' + mediaUrl(shot.poster) + '" alt="镜头' + esc(shot.label) + '视频封面">' +
-          '<video src="' + mediaUrl(shot.video) + '" muted loop playsinline preload="metadata"></video>' +
-          '<div class="media-top"><span class="tag tag-accent">' + ic('check') + '已有成片片段</span><span class="dur-chip">' + (shot.actualDur ? shot.actualDur.toFixed(1) + 's' : '—') + '</span></div>' +
-          '<div class="play-center">' + ic('play') + '</div>' +
-           +
-        '</div>' +
-        '<div class="cand-info">' +
-          '<div class="small" style="color:var(--text-2);font-size:13.5px;">' + esc(vidMeta) + '</div>' +
-          '<div class="btn-row"><button type="button" class="btn btn-sm btn-ghost" data-act="open-shot-modal" data-idx="' + state.selectedShotIdx + '">放大看原速</button></div>' +
-        '</div></div>';
-    } else {
-      cardsHtml = '<div class="small muted">这一镜磁盘上还没有落盘的视频片段。</div>';
-    }
-
-    return '<div class="studio-shot-bar">' +
-      '<div class="btn-row">' +
-        '<button type="button" class="btn btn-sm" data-act="prev-shot"' + (state.selectedShotIdx === 0 ? ' disabled' : '') + '>‹ 上一镜</button>' +
-        '<div><b style="font-size:17px;">镜头 ' + esc(shot.label) + '</b> <span class="muted small">' + esc(shot.shotSize) + ' · ' + esc(shot.camera) + '</span></div>' +
-        '<button type="button" class="btn btn-sm" data-act="next-shot"' + (state.selectedShotIdx === shots.length - 1 ? ' disabled' : '') + '>下一镜 ›</button>' +
-        '<span class="tag ' + statusMeta(shot.status).cls + '">' + statusMeta(shot.status).text + '</span>' +
-      '</div>' +
-      '<div class="btn-row"><span class="tag">' + ic('info') + '只读浏览 · 不修改素材</span>' +
-        '<select class="select" id="studio-shot-jump" aria-label="快速切换镜头" style="height:30px;font-size:14px;font-weight:500;">' +
-          shots.map(function (s, i) { return '<option value="' + i + '"' + (i === state.selectedShotIdx ? ' selected' : '') + '>切到镜头 ' + s.label + '</option>'; }).join('') +
-        '</select>' +
-      '</div></div>' +
-
-      '<div class="shot-studio-grid">' +
-        // 左栏：本镜档案（只读）
-        '<div class="panel" style="margin-bottom:0;">' +
-          '<div class="field-label">生成方式记录 <span class="tag ' + mm.cls + '">' + mm.text + '</span></div>' +
-          '<div class="small" style="background:var(--panel-2);border-radius:8px;padding:9px 10px;margin-top:8px;line-height:1.6;color:var(--text-2);">' + modeExplain + '</div>' +
-
-          '<div class="field-label">参考图槽位 <span class="tag">图一/图二 自动编号</span></div>' +
-          slotsVisual +
-
-          '<div class="field-label">画面描述（来自分镜脚本）</div>' +
-          '<div class="prompt-text" style="background:var(--panel-2);border-radius:8px;padding:9px 10px;">' + esc(shot.desc) + '</div>' +
-          '<div class="small muted mt8" style="line-height:1.6;">台词：' + esc(shot.line) + '<br>声音：' + esc(shot.sound) + '</div>' +
-
-          '<div class="field-label">分镜提示词 <span class="tag ' + flowMeta(flowOf(p).shotPrompts).cls + '">' + flowMeta(flowOf(p).shotPrompts).text + '</span></div>' +
-          studioPromptsHtml(p, shot) +
-          '<div class="six-dim" title="提示词六维公式（笔记第02集）"><span title="特写/近景/中景/全景/远景">1 景别</span><span title="画面里具体有什么人物事物，客观写">2 主体</span><span title="写清光的方向：正面光/侧逆光/顶光">3 时间光线</span><span title="暖黄青调/冷调/具体电影影调">4 色调</span><span title="对称/S型/水平延伸构图">5 构图</span><span title="胶片颗粒/电影光效/材质细节">6 质量词</span></div>' +
-
-          '<div class="field-label">本镜已落盘数据</div>' +
-          '<div class="kv-grid">' +
-            '<div class="kv-box"><div class="kv-k">计划时长</div><div class="kv-v">' + shot.dur + 's</div></div>' +
-            '<div class="kv-box"><div class="kv-k">实测时长</div><div class="kv-v" style="color:' + (shot.actualDur && Math.abs(shot.actualDur - shot.dur) >= 1.5 ? 'var(--warn)' : 'var(--text)') + ';">' + (shot.actualDur ? shot.actualDur.toFixed(2) + 's' : '—') + '</div></div>' +
-            '<div class="kv-box"><div class="kv-k">实测分辨率</div><div class="kv-v">' + esc(shot.res || '待定') + '</div></div>' +
-            '<div class="kv-box"><div class="kv-k">候选版本 / 历史估算</div><div class="kv-v">×' + shot.versions + ' · ~' + shot.credits + ' 分</div></div>' +
-          '</div>' +
-        '</div>' +
-
-        // 右栏：已有素材（只读）
-        '<div>' +
-          '<div class="panel" style="margin-bottom:0;">' +
-            '<div class="panel-h"><div class="seg">' +
-              '<button type="button" class="' + (isKfTab ? 'active' : '') + '" data-act="studio-tab" data-tab="keyframe">' + ic('image') + ' 关键帧素材（' + cands.kfCands.length + '）</button>' +
-              '<button type="button" class="' + (!isKfTab ? 'active' : '') + '" data-act="studio-tab" data-tab="video">' + ic('film') + ' 视频片段（' + vidCount + '）</button>' +
-            '</div><span class="hint">' + (isKfTab ? '点击图片放大查看；全部来自当前项目的已有素材' : '点击画面打开带声大播放器（页面内默认不自动播放）') + '</span></div>' +
-            errBanner +
-            (shot.note ? '<div class="banner banner-info" style="padding:9px 12px;"><div class="banner-main"><div class="banner-icon" style="width:22px;height:22px;flex-basis:22px;">' + ic('info') + '</div><div class="banner-desc" style="font-size:14px;"><b>制作提示：</b>' + esc(shot.note) + '</div></div></div>' : '') +
-            '<div class="cand-grid">' + cardsHtml + '</div>' +
-          '</div>' +
-        '</div>' +
-      '</div>';
-  }
-
   // ---------- 视图 5：声音与成片（只读） ----------
-  function renderCompose() {
-    const p = curP();
-    const clips = p.shots.map(function (s) {
-      return {
-        label: s.label,
-        dur: s.actualDur || s.dur,
-        planDur: s.dur,
-        poster: s.poster,
-        trans: s.transition || '硬切'
-      };
-    });
-    const totalEff = clips.reduce(function (s, c) { return s + c.dur; }, 0);
-    const planSum = totalPlanSec(p.shots);
-    const diff = totalEff - planSum;
-    const rulerMax = Math.max(Math.ceil(totalEff / 10) * 10, planSum);
-    const ticks = [];
-    for (let t = 0; t <= rulerMax; t += 10) {
-      ticks.push('<span style="left:' + (t / rulerMax * 100) + '%;">' + t + 's</span>');
-    }
-
-    let cursor = 0;
-    const clipNodes = clips.map(function (c, i) {
-      const left = cursor / rulerMax * 100;
-      const width = Math.max(1.2, c.dur / rulerMax * 100);
-      cursor += c.dur;
-      const shortTrans = (c.trans || '硬切').slice(0, 6);
-      const gapLabel = (i < clips.length - 1)
-        ? '<div class="tl-trans" style="position:absolute;top:-4px;width:32px;transform:translateX(-50%);left:' + (cursor / rulerMax * 100) + '%;z-index:4;" title="镜间转场设计：' + esc(c.trans) + '">' + esc(shortTrans) + '</div>'
-        : '';
-      return '<div class="tl-clip" style="left:' + left.toFixed(3) + '%;width:' + width.toFixed(3) + '%;' + (c.poster ? 'background-image:url(\'' + mediaUrl(c.poster) + '\');' : '') + '" title="镜头 ' + esc(c.label) + ' · 实测 ' + c.dur.toFixed(2) + 's（计划 ' + c.planDur + 's）">' +
-        '<strong>镜' + esc(c.label) + '</strong><small>' + c.dur.toFixed(1) + 's</small></div>' + gapLabel;
-    }).join('');
-
-    // 台词与配音信息（只读）
-    const dialogueShots = p.shots.filter(function (s) { return s.line && s.line.indexOf('无') !== 0; });
-    let voiceRows = '';
-    if (p.id === 'xmas') {
-      voiceRows = '<div class="banner banner-info" style="margin-bottom:0;"><div class="banner-main"><div class="banner-icon">' + ic('info') + '</div><div class="banner-desc">你的剧本明确规定<b>「全片无对白、无口播、无人声」</b>，所以没有配音文件，声音部分聚焦<b>拟音与 BGM</b>。（如果是带对白的片子，这里会展示台词表、角色音色与配音状态。）</div></div></div>';
-    } else {
-      voiceRows = '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>镜头</th><th>台词（逐字保留）</th><th>绑定音色</th><th>配音状态</th></tr></thead><tbody>' +
-        dialogueShots.map(function (s) {
-          return '<tr><td><b>镜' + s.label + '</b></td><td style="color:var(--text);">' + esc(s.line) + '</td>' +
-            '<td><span class="tag tag-blue">' + esc(s.line.split('：')[0]) + '</span><div class="small muted mt8" style="font-size:13px;">' + (p.external ? '音色与时长待配音确认' : '声线克隆 · 模板 4.5s 已降噪') + '</div></td>' +
-            '<td><span class="tag tag-amber">待配音</span><div class="small muted mt8" style="font-size:13px;">' + esc(p.external ? '未在文件夹匹配到该镜配音文件' : '04.音乐 暂无对应 wav') + '</div></td></tr>';
-        }).join('') + '</tbody></table></div>' +
-        '<div class="small muted mt8">音色克隆规则（笔记第 22 集）：模板音频 ≥3 秒（最好 4–5 秒）、先降噪去 BGM；「audio 模式」连模板情绪一起克隆，「emo 模式」用情绪滑块（日常 0.4，太夸张会假）。</div>';
-    }
-
-    const outputs = p.outputs || [];
-    const outputsHtml = outputs.length
-      ? '<div class="slot-stack">' + outputs.map(function (o) {
-          return '<div class="ref-slot-row" style="padding:8px 10px;"><span class="tag tag-green">' + ic('check') + '已导出</span><div style="flex:1;min-width:0;"><b class="small">' + esc(o.name) + '</b><div class="small muted">' + esc(o.note) + '</div></div>' + (o.video ? '<button type="button" class="btn btn-sm btn-soft" data-act="play-output" data-src="' + esc(o.video) + '" data-title="' + esc(o.name) + '">播放原片</button>' : '') + '</div>';
-        }).join('') + '</div>'
-      : '<div class="banner banner-warn" style="margin-bottom:0;"><div class="banner-main"><div class="banner-icon">' + ic('clock') + '</div><div class="banner-desc">05.成品 / 成片 目录暂无导出成片。配音、粗剪与剪映精修仍在外部工具进行，完成后重新打开看板即可看到。</div></div></div>';
-
-    return '<div class="view-head"><div><h2>声音与成片 · 已有声音资产、成片与只读时间线</h2>' +
-      '<div class="sub">只读查看项目里的台词与音色设定、BGM/音效规划、按镜号排布的时长时间线与已有成片文件。</div></div></div>' +
-
-      // 台词与音乐信息
-      '<div class="audio-grid" id="sec-audio">' +
-        '<div class="panel" style="margin-bottom:0;"><div class="panel-h"><h3>' + ic('mic') + '台词与配音信息</h3><span class="tag">声音阶段</span></div>' +
-          voiceRows +
-          '<div class="small muted mt12">' + esc(p.soundLock) + '</div>' +
-          '<div class="small muted mt8">声音资产现状：' + esc(p.audioStatusText) + '</div>' +
-        '</div>' +
-        '<div class="panel" style="margin-bottom:0;"><div class="panel-h"><h3>' + ic('audio') + 'BGM 方向与音效对点</h3></div>' +
-          '<div class="kv-box mb12"><div class="kv-k">本片音乐方向（来自脚本/配乐提示）</div><div class="kv-v" style="font-weight:500;font-size:14.5px;line-height:1.6;">' + esc(p.musicBrief) + '</div></div>' +
-          '<div class="small" style="font-weight:600;margin-bottom:6px;">拟音/音效对点（从分镜表「音乐与音效」列自动带出）</div>' +
-          '<div class="slot-stack">' +
-            p.shots.slice(0, 4).map(function (s) {
-              return '<div class="ref-slot-row" style="padding:7px 10px;"><span class="tag">镜' + s.label + '</span><div class="small" style="color:var(--text-2);flex:1;">' + esc(s.sound) + '</div><span class="tag tag-green">对点 0.0s</span></div>';
-            }).join('') +
-          '</div>' +
-          '<hr class="divider">' +
-          '<div class="small" style="line-height:1.8;color:var(--text-2);">' +
-            '<b>三条混音规范（来自你的制作笔记）：</b><br>' +
-            '1. <b>声桥先行</b>：下一场的关键音效（如摩托声、脚步）提前 0.5–1s 从上一镜尾部淡入，转场不突兀。<br>' +
-            '2. <b>渐入渐出 + 人声闪避（ducking）</b>：BGM 片段两端自动做 0.5s 缓入缓出（不硬断）；有人声说话时 BGM 自动压低 ~10dB 不盖词。<br>' +
-            '3. <b>分离原片杂音</b>：AI 视频自带的声音先分离原声，对白段做人声分离只留人声（对应剪映 Ctrl+Shift+S）。' +
-          '</div>' +
-        '</div>' +
-      '</div>' +
-
-      // 时间线（只读）
-      '<div class="panel mt16" id="sec-timeline">' +
-        '<div class="panel-h"><h3>' + ic('film') + '只读时间线（按镜号排列已有素材的实测时长）</h3><span class="tag">只读 · 转场标签来自分镜脚本设计</span></div>' +
-
-        '<div class="kv-grid mb12">' +
-          '<div class="kv-box"><div class="kv-k">脚本计划总时长</div><div class="kv-v">' + planSum.toFixed(1) + 's</div></div>' +
-          '<div class="kv-box"><div class="kv-k">已有素材实测合计</div><div class="kv-v">' + totalEff.toFixed(2) + 's</div></div>' +
-          '<div class="kv-box"><div class="kv-k">与计划的差值</div><div class="kv-v" style="color:var(--accent-strong);font-size:18px;">' + (diff >= 0 ? '+' : '') + diff.toFixed(2) + 's</div><div class="small muted">' + (Math.abs(diff) < 0.05 ? '与脚本计划完全一致' : (diff > 0 ? '素材比计划多 ' + diff.toFixed(2) + 's，剪辑时按各镜实测取舍' : '素材比计划少 ' + Math.abs(diff).toFixed(2) + 's，需补镜或调整')) + '</div></div>' +
-          '<div class="kv-box"><div class="kv-k">画幅尺寸核对（合成前检查）</div><div class="kv-v">' + (p.id === 'su' ? '720×1280 / 704×1248 两种并存' : '设定 ' + p.targetAspect + ' / 实测 ' + p.actualAspect) + '</div><div class="small muted">' + (p.id === 'su' ? '尺寸不统一，合成前需统一画幅避免跳边' : '脚本写 16:9，磁盘实测全部 9:16') + '</div></div>' +
-        '</div>' +
-
-        '<div style="overflow-x:auto;border:1px solid var(--border);border-radius:8px;padding:12px 14px 14px;background:var(--panel-2);">' +
-          '<div style="min-width:660px;">' +
-            '<div class="tl-ruler">' + ticks.join('') + '</div>' +
-            '<div class="tl-track" style="border-bottom:0;"><div class="tl-label">V1 主视频</div><div class="tl-lane" style="height:52px;">' + clipNodes + '</div></div>' +
-          '</div>' +
-        '</div>' +
-        '<div class="small muted mt8">片段时长取自各镜实测素材（无实测则用计划秒数），用于快速判断整体节奏与时长差；具体裁剪与合成请在剪映等剪辑工具里进行。</div>' +
-      '</div>' +
-
-      // 已有成片
-      '<div class="panel" id="sec-outputs">' +
-        '<div class="panel-h"><h3>' + ic('folder') + '已有成片文件（05.成品 / 成片）</h3><span class="tag tag-accent">只读清单</span></div>' +
-        outputsHtml +
-        '<div class="small muted mt12">发布环节可衔接你已装的 AiToEarn 等分发工具（本看板不参与分发）。</div>' +
-      '</div>';
-  }
-
   function bindContentHoverPlay() {}
 
   // ---------- 全局事件委托 ----------
@@ -1370,25 +676,6 @@
         renderAll({ resetScroll: true });
         break;
       }
-      case 'pipe-go': {
-        const idx = Number(btn.getAttribute('data-i'));
-        const map = [
-          { view: 'script', focus: 'sec-script', scriptFocus: 'sec-script' },
-          { view: 'assets', focus: 'sec-style' },
-          { view: 'script', focus: 'sec-storyboard', scriptFocus: 'sec-storyboard' },
-          { view: 'studio', studioTab: 'keyframe' },
-          { view: 'studio', studioTab: 'video' },
-          { view: 'compose', focus: 'sec-audio' },
-          { view: 'compose', focus: 'sec-timeline' }
-        ];
-        const m = map[idx];
-        state.view = m.view;
-        state.scriptFocus = m.scriptFocus || '';
-        if (m.studioTab) state.studioTab = m.studioTab;
-        state.focusAfterRender = m.focus || null;
-        renderAll({ resetScroll: true });
-        break;
-      }
       case 'open-shot': {
         state.selectedShotIdx = Number(btn.getAttribute('data-idx')) || 0;
         state.view = 'studio';
@@ -1412,7 +699,6 @@
       case 'studio-tab': state.studioTab = btn.getAttribute('data-tab'); renderAll(); break;
       case 'goto-assets-aspect': state.view = 'assets'; state.focusAfterRender = 'sec-style'; renderAll(); break;
       case 'goto-compose': state.view = 'compose'; state.focusAfterRender = 'sec-timeline'; renderAll(); break;
-      case 'open-host': openDialog('dlg-host'); break;
       case 'play-shot-media': {
         const idx = Number(btn.getAttribute('data-idx'));
         const s = p.shots[idx];
@@ -1579,7 +865,7 @@
       state.scriptColsOverride = null;
       state.view = 'fs-home';
       renderAll({ resetScroll: true });
-      toast((curP().external ? '已切换到本地项目《' + curP().name + '》（素材来自 ' + curP().dir + '，只读）' : '已切换到《' + curP().name + '》——内置自真实项目目录的只读快照'), 'folder');
+      toast((curP().external ? '已切换到本地项目「' + curP().name + '」（素材来自 ' + curP().dir + '，只读）' : '已切换到「' + curP().name + '」——内置自真实项目目录的只读快照'), 'folder');
       return;
     }
     if (t.id === 'board-filter') {
@@ -1877,103 +1163,6 @@
   ];
 
   // ---------- DSH plugin: handmade journal / dark studio skins (structure + extras) ----------
-  function vsTc(sec) {
-    const fr = Math.round((Number(sec) || 0) * 24);
-    const f = fr % 24, s = Math.floor(fr / 24) % 60, m = Math.floor(fr / 1440) % 60, h = Math.floor(fr / 86400);
-    return [h, m, s, f].map(function (n) { return String(n).padStart(2, '0'); }).join(':');
-  }
-
-  function skinCounts(p) {
-    const c = { approved: 0, review: 0, trim: 0, missing: 0 };
-    p.shots.forEach(function (s) { c[s.status] = (c[s.status] || 0) + 1; });
-    return c;
-  }
-
-  function skinFilterHtml(p) {
-    const defs = [
-      { key: 'all', label: '全部' },
-      { key: 'approved', label: '已通过' },
-      { key: 'review', label: '待审片' },
-      { key: 'trim', label: '需裁剪对轴' },
-      { key: 'missing', label: '待生成' }
-    ];
-    const c = skinCounts(p); c.all = p.shots.length;
-    const cur = state.boardFilter || 'all';
-    return '<div class="vs-sk-filter" role="group" aria-label="按镜头状态筛选">' + defs.filter(function (d) { return d.key === 'all' || c[d.key]; }).map(function (d) {
-      return '<button type="button" class="vs-sk-chip' + (cur === d.key ? ' active' : '') + '" data-act="set-filter" data-filter="' + d.key + '" aria-pressed="' + (cur === d.key ? 'true' : 'false') + '">' +
-        (d.key === 'all' ? '' : '<i class="vs-sk-dot"></i>') + d.label + '<b>' + (c[d.key] || 0) + '</b></button>';
-    }).join('') + '</div>';
-  }
-
-  function buildHandmadeNotes(p) {
-    const c0 = p.chars[0] || null;
-    const tags = (p.styleTags || []).slice(0, 3).join(' / ');
-    const c = skinCounts(p);
-    let h = '<div class="hw-note"><span class="hw-tape"></span><div class="hw-note-k">主题</div>' +
-      '<div class="hw-theme">《' + esc(p.name) + '》</div>' +
-      '<div class="hw-kw">关键词：' + esc(tags) + '</div>' +
-      '<div class="hw-dir">' + esc(p.dir) + '</div>' +
-      '<button type="button" class="hw-mood-btn" data-act="nav-view" data-view="assets">moodboard</button></div>';
-    h += '<div class="hw-note"><span class="hw-tape"></span><div class="hw-note-k">镜头概览</div>' +
-      '<ul class="hw-check-list">' +
-      '<li><span>✓ 已通过</span><b>' + c.approved + '</b></li>' +
-      '<li><span>○ 待审片</span><b>' + c.review + '</b></li>' +
-      '<li><span>△ 需裁剪对轴</span><b>' + c.trim + '</b></li>' +
-      '<li><span>· 待生成</span><b>' + c.missing + '</b></li>' +
-      '</ul></div>';
-    h += '<div class="hw-note hw-note-art"><span class="hw-tape"></span><div class="hw-note-k">画风备注</div><p>' + esc(p.styleTextMismatch || '文字风格词与真实参考图并列核对。') + '</p></div>';
-    if (c0 && c0.img) h += '<div class="hw-polaroid"><span class="hw-tape"></span><img src="' + esc(mediaUrl(c0.img)) + '" alt="' + esc(c0.name) + ' 定妆参考"><div class="hw-pola-cap">' + esc(c0.name) + ' · 定妆参考</div></div>';
-    return h;
-  }
-
-  function buildHandmadeDock(p) {
-    const clips = p.shots.map(function (s, i) {
-      const dur = s.actualDur || s.dur || 4;
-      const sm = statusMeta(s.status);
-      return '<button type="button" class="hd-clip' + (i === state.selectedShotIdx ? ' is-current' : '') + '" data-act="select-shot" data-idx="' + i + '" style="flex-grow:' + dur + '" title="镜头 ' + esc(s.label) + ' · ' + dur + 's">' +
-        (s.poster ? '<img src="' + esc(mediaUrl(s.poster)) + '" alt="">' : '') +
-        '<span class="hd-clip-label">' + esc(s.label) + ' · ' + (s.actualDur ? Number(s.actualDur).toFixed(2) : s.dur) + 's</span>' +
-        '<i class="hd-clip-dot ' + sm.dot + '"></i></button>';
-    }).join('');
-    return '<div class="vs-hdock"><div class="hd-film"><div class="hd-clips">' + clips + '</div></div>' +
-      '<div class="hd-acts"><span class="hd-act hd-act-left">开场（场景建立）</span><span class="hd-act hd-act-right">结尾（情感释放）</span></div></div>';
-  }
-
-  function buildStudioDock(p) {
-    const total = Math.max(0.01, p.shots.reduce(function (a, s) { return a + (s.actualDur || s.dur || 4); }, 0));
-    let acc = 0, ruler = '', clips = '';
-    for (let t = 0; t < total; t += 5) {
-      ruler += '<span class="sd-tick" style="left:' + ((t / total) * 100).toFixed(2) + '%">' + vsTc(t) + '</span>';
-    }
-    p.shots.forEach(function (s, i) {
-      const dur = s.actualDur || s.dur || 4;
-      acc += dur;
-      clips += '<button type="button" class="sd-clip' + (i === state.selectedShotIdx ? ' is-current' : '') + '" data-act="select-shot" data-idx="' + i + '" style="flex-grow:' + dur + '" title="镜头 ' + esc(s.label) + ' · ' + vsTc(acc) + '">' +
-        (s.poster ? '<img src="' + esc(mediaUrl(s.poster)) + '" alt="">' : '') +
-        '<span class="sd-clip-label">镜头 ' + esc(s.label) + '</span>' +
-        '<span class="sd-clip-tc">' + vsTc(acc) + '</span></button>';
-    });
-    let selStart = 0;
-    for (let i = 0; i < state.selectedShotIdx && i < p.shots.length; i++) selStart += p.shots[i].actualDur || p.shots[i].dur || 4;
-    const sel = p.shots[state.selectedShotIdx] || p.shots[0] || {};
-    const c = skinCounts(p);
-    const pending = (c.review || 0) + (c.trim || 0);
-    const warnText = pending ? '有 ' + c.review + ' 个待审片、' + c.trim + ' 个需裁剪对轴，请在发布前确认所有镜头状态。' : '当前没有待处理的镜头。';
-    const nextFilter = c.review ? 'review' : 'trim';
-    return '<div class="vs-sdock">' +
-      '<div class="sd-tlm"><div class="sd-ruler">' + ruler + '</div>' +
-      '<div class="sd-clips">' + clips + '<span class="sd-playhead" style="left:' + ((selStart / total) * 100).toFixed(2) + '%"></span></div></div>' +
-      '<div class="sd-transport">' +
-        '<div class="sd-tp-left">' +
-          '<button type="button" class="sd-tp-btn" data-act="prev-shot" aria-label="上一镜" title="上一镜">⏮</button>' +
-          '<button type="button" class="sd-tp-btn" data-act="play-shot-media" data-idx="' + state.selectedShotIdx + '" aria-label="预览当前镜头" title="预览当前镜头">' + ic('play') + '</button>' +
-          '<button type="button" class="sd-tp-btn" data-act="next-shot" aria-label="下一镜" title="下一镜">⏭</button>' +
-        '</div>' +
-        '<div class="sd-tp-mid"><span class="sd-warn">' + ic('warn') + '<span>' + warnText + '</span>' + (pending ? '<button type="button" data-act="set-filter" data-filter="' + nextFilter + '">只看待处理</button>' : '') + '</span></div>' +
-        '<div class="sd-tp-right"><span class="sd-res">' + esc(sel.res || p.actualAspect || '') + '</span><span class="sd-ro">只读预览</span></div>' +
-      '</div></div>';
-  }
-
   function renderSkinExtras() {
     const contentEl = byId('content');
     if (!contentEl) return;
@@ -1984,21 +1173,10 @@
     const jn = byId('vs-journal-notes');
     if (jn) {
       if (skin !== 'handmade') jn.innerHTML = '';
-      else if (String(state.view).indexOf('fs-') === 0 && typeof buildFlow7HandmadeNotes === 'function') jn.innerHTML = buildFlow7HandmadeNotes();
-      else jn.innerHTML = buildHandmadeNotes(p);
+      else if (typeof buildFlow7HandmadeNotes === 'function') jn.innerHTML = buildFlow7HandmadeNotes();
     }
     const dock = byId('vs-skin-dock');
-    if (dock) {
-      if (state.view !== 'board' || skin === 'paper') dock.innerHTML = '';
-      else dock.innerHTML = skin === 'handmade' ? buildHandmadeDock(p) : buildStudioDock(p);
-    }
-    if (state.view === 'board' && skin !== 'paper') {
-      const pill = contentEl.querySelector('.filter-pill');
-      if (pill) pill.outerHTML = skinFilterHtml(p);
-      const title = contentEl.querySelector('.shots-title');
-      if (title && skin === 'studio') title.textContent = p.shots.length + ' 个镜头 · 计划 ' + totalPlanSec(p.shots) + 's · 实测 ' + totalActualSec(p.shots).toFixed(2) + 's';
-      if (skin === 'handmade') contentEl.insertAdjacentHTML('afterbegin', '<div class="vs-journal-sign-wrap"><div class="vs-journal-sign">分镜看板</div></div><div class="vs-journal-hint">点击镜头卡片或胶片缩略图，回看真实片段</div>');
-    }
+    if (dock) dock.innerHTML = '';
     syncFolderChrome();
     renderFlow7Chrome();
   }
@@ -2045,7 +1223,7 @@
         ? '正在创建新项目和 7 个模块文件夹及「素材收件箱」…'
         : (workspaceDir
           ? '在「' + workspaceDir + '」中新建一个项目文件夹，并在其中创建 7 个模块文件夹和「素材收件箱」'
-          : '请先点击「选择文件夹」选择一个本地文件夹，再开始造梦（点击可查看提示）');
+          : '请先在左侧点「选择文件夹」选定项目位置（点击按钮可查看提示）');
       if (label) label.textContent = dreamCreateBusy ? '正在创建…' : '开始造梦';
     }
     if (p.external) {
@@ -2169,6 +1347,8 @@
     const frag = doc.createDocumentFragment();
 
     if (info.localTotal > 0) {
+      sel.disabled = false;
+      sel.removeAttribute('title');
       // Real data exists: only real project folders of the current workspace are listed.
       if (cur && cur.external && info.locals.indexOf(curId) === -1) {
         // The outer workspace folder itself is open (not a project): show an explicit prompt
@@ -2197,6 +1377,8 @@
       ph.selected = true;
       ph.setAttribute('data-placeholder', '1');
       frag.appendChild(ph);
+      sel.disabled = true;
+      sel.title = '请先点击「选择文件夹」打开本地项目文件夹';
     }
     sel.appendChild(frag);
   }
@@ -2381,7 +1563,7 @@
     const p = curP() || {};
     const workspace = p.external ? String(p.dreamRoot || p.dir || '').trim() : '';
     if (!workspace) {
-      toast('请先点击「选择文件夹」选择一个本地文件夹，再开始造梦', 'info');
+      toast('请先点「选择文件夹」选定项目位置，再开始造梦', 'info');
       return;
     }
     dreamDialogRoot = workspace;
@@ -2428,7 +1610,7 @@
         if (!j || !j.ok || !j.project) {
           let msg;
           if (res.status === 404 && (!j || j.error === 'not found')) {
-            msg = '开始造梦接口尚未在宿主生效（404）：请完全退出并重新打开 DSH 加载新的插件后端。';
+            msg = '开始造梦接口未加载（404）：' + ((TERMS && TERMS.backendOutdated) || '插件后端版本过旧或未完全加载，请完全退出并重新启动 DSH（仅刷新页面无效）');
           } else {
             msg = (j && j.error) ? j.error : '未能创建项目文件夹（HTTP ' + res.status + '）';
           }
@@ -2496,45 +1678,12 @@
     if (bridge && typeof bridge.onChange === 'function') bridge.onChange();
     const st = proj.stats || {};
     if (opts.created) {
-      toast('已创建《' + proj.name + '》的 7 个模块文件夹和「素材收件箱」。从「剧本」输入想法，开始造梦吧', 'spark');
+      toast('已创建「' + proj.name + '」的 7 个模块文件夹和「素材收件箱」。从「剧本」输入想法，开始造梦吧', 'spark');
     } else {
-      toast('已打开本地项目《' + proj.name + '》：' + (st.shots || proj.shots.length) + ' 个镜头 · ' + (st.chars || 0) + ' 个角色 · ' + (st.videos || 0) + ' 段素材视频（只读）', 'folder');
+      toast('已打开本地项目「' + proj.name + '」：' + (st.shots || proj.shots.length) + ' 个镜头 · ' + (st.chars || 0) + ' 个角色 · ' + (st.videos || 0) + ' 段素材视频（只读）', 'folder');
     }
     syncWorkspaceProjects(proj.dreamRoot || proj.dir);
     return true;
-  }
-
-  function openLocalFolder(pathStr, opts) {
-    opts = opts || {};
-    const pth = String(pathStr || '').trim();
-    if (!pth) { setFolderStatus('请先选择或输入文件夹路径。', 'error'); return; }
-    const seq = ++folderReqSeq;
-    setFolderStatus((opts.refresh ? '正在重新扫描文件夹：' : '正在读取并扫描文件夹：') + pth, 'busy');
-    fetch('/video-workbench/api/folder/open', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ path: pth })
-    })
-      .then(function (r) {
-        if (r.status === 404) return { ok: false, error: '文件夹扫描接口尚未在宿主生效（404）：DSH 的 Host 端更新需要完全退出并重新打开 DSH 才能加载。重启后再点一次即可。' };
-        return r.json().catch(function () { return { ok: false, error: '服务返回异常（HTTP ' + r.status + '）' }; });
-      })
-      .then(function (j) {
-        if (seq !== folderReqSeq || root.__vsDestroyed) return;
-        if (!j || !j.ok || !j.project) {
-          const msg = (j && j.error) ? j.error : '无法打开该文件夹';
-          setFolderStatus(msg, 'error');
-          if (opts.refresh) toast('重新扫描失败：' + msg, 'warn');
-          else toast(msg, 'warn');
-          return;
-        }
-        applyScannedProject(j.project, opts);
-      })
-      .catch(function (err) {
-        if (seq !== folderReqSeq || root.__vsDestroyed) return;
-        const msg = '请求失败：' + (err && err.message ? err.message : String(err));
-        setFolderStatus(msg, 'error');
-        toast(msg, 'warn');
-      });
   }
 
   function runNativeFolderPick(btn) {
@@ -2547,8 +1696,12 @@
       body: JSON.stringify({ initialDir: initialDir })
     })
       .then(function (r) {
-        if (r.status === 404) return { ok: false, error: '文件夹选择接口尚未在宿主生效（404）：请完全退出并重新打开 DSH 加载新的插件宿主端。' };
-        return r.json().catch(function () { return { ok: false, error: '系统文件夹选择服务返回异常（HTTP ' + r.status + '）' }; });
+        return r.json().catch(function () { return null; }).then(function (j) {
+          const routeMissing = r.status === 405 || (r.status === 404 && j && (j.code === 'ROUTE_NOT_FOUND' || j.error === 'not found'));
+          if (routeMissing) return { ok: false, error: '文件夹选择接口未加载：' + (TERMS.backendOutdated || '请完全退出并重新启动 DSH（仅刷新页面无效）') };
+          if (!j || typeof j !== 'object') return { ok: false, error: friendlyErrorText('HTTP ' + r.status) };
+          return j;
+        });
       })
       .then(function (j) {
         if (btn) { btn.disabled = false; btn.setAttribute('aria-busy', 'false'); }
@@ -2562,7 +1715,7 @@
       .catch(function (err) {
         if (btn) { btn.disabled = false; btn.setAttribute('aria-busy', 'false'); }
         if (root.__vsDestroyed) return;
-        const msg = '无法打开系统文件夹选择框：' + (err && err.message ? err.message : String(err));
+        const msg = '无法打开系统文件夹选择框：' + friendlyErrorText(err && err.message ? err.message : String(err));
         setFolderStatus(msg, 'error');
         toast(msg, 'warn');
       });
@@ -2724,4 +1877,3 @@
       if (dreamCreateBusy && e.target === dreamDlg) e.stopImmediatePropagation();
     }, true);
   }
-

@@ -48,7 +48,7 @@
   bridge.onSaveError = function (info) {
     if (saveErrorNotified || root.__vsDestroyed) return;
     saveErrorNotified = true;
-    toast('自动保存暂未成功（' + String(info) + '）：本次修改仍在当前页面内存里，请检查磁盘状态或稍后重试', 'warn');
+    toast('工作台设置与进度自动保存暂未成功：' + friendlyErrorText(String(info || '未知错误')) + '。修改仍在当前页面内存中，请勿直接刷新页面，稍后改动会再次尝试保存', { type: 'warn', icon: 'warn' });
     setTimeout(function () { saveErrorNotified = false; }, 20000);
   };
   root.setAttribute('data-skin', state.skin || 'paper');

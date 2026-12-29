@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FLOW7_CONFIG } from '../lib/flow7-config.js';
+import { FLOW7_CONFIG, TERMS } from '../lib/flow7-config.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pluginDir = path.resolve(here, '..');
@@ -30,6 +30,7 @@ const FLOW7_UI_PARTS = [
 export function composeClient() {
   const css = read('src/base.css') + '\n' + read('src/extra.css') + '\n' + read('src/flow7.css') + '\n.vs-root .tl-trans { height: 22px; line-height: 20px; }\n';
   const runtime = 'function bootWorkbench(root, bridge, initial) {\n' +
+    '  const TERMS = FLOW7_TERMS;\n' +
     read('src/runtime-core.js') +
     FLOW7_UI_PARTS.map((rel) => read(rel)).join('') +
     read('src/runtime-tail.js') + '\n}\n';
@@ -41,6 +42,7 @@ export function composeClient() {
     '    var module = { exports: {} }; var exports = module.exports;',
     "    const React = require('react');",
     '    const FLOW7_SHARED_CONFIG = ' + JSON.stringify(FLOW7_CONFIG) + ';',
+    '    const FLOW7_TERMS = ' + JSON.stringify(TERMS) + ';',
     '    const __VS_CSS__ = ' + JSON.stringify(css) + ';',
     '    const __VS_FONT_CSS__ = ' + JSON.stringify(read('src/lxgw-wenkai-screen.css')) + ';',
     '    const __VS_SHELL__ = ' + JSON.stringify(read('src/shell.html')) + ';',

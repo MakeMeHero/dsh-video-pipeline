@@ -1,7 +1,7 @@
 {
   "name": "@makemehero008/dsh-video-pipeline",
-  "version": "0.2.0",
-  "description": "造梦工厂：把一句灵感推进成一部有章法的 AI 短片。七步串起剧本、角色、脚本、关键帧、分镜、声音与成品；DSH 模型起草提示词，逐环节定稿、一键复制，本地素材按镜头归档并保留版本，带声预览成片，内置三款皮肤。",
+  "version": "0.2.1",
+  "description": "造梦工厂 · AI 短片提示词工作台：用 DSH 模型生成从剧本到分镜、声音建议的文本提示词并整理本地素材，不直接生成图片、视频或音频。",
   "type": "module",
   "main": "./lib/host.js",
   "scripts": {
@@ -16,8 +16,12 @@
     "test:merge": "node test/run-state-merge-test.mjs",
     "test:p0": "node test/run-p0-experience-test.mjs",
     "test:p1": "node test/run-p1-experience-test.mjs",
+    "test:history": "node test/run-history-restore-test.mjs",
+    "test:feedback": "node test/run-step3-feedback-test.mjs",
+    "test:terms": "node test/run-terms-test.mjs",
+    "test:step5": "node test/run-step5-test.mjs",
     "test:style": "node test/run-style-audit.mjs",
-    "test:e2e": "npm run test:ui && npm run test:p0 && npm run test:p1 && npm run test:duration && npm run test:empty && npm run test:recovery && npm run test:merge",
+    "test:e2e": "npm run test:ui && npm run test:p0 && npm run test:p1 && npm run test:history && npm run test:feedback && npm run test:terms && npm run test:step5 && npm run test:duration && npm run test:empty && npm run test:recovery && npm run test:merge",
     "test": "npm run test:unit && npm run test:e2e && npm run test:style",
     "verify": "npm run check:build && npm run build && npm run check:syntax && npm test"
   },
@@ -62,7 +66,7 @@
     }
   },
   "engines": {
-    "dsh": ">=0.3.0-rc.2 <0.5.0-0"
+    "dsh": ">=0.3.0-rc.2 <0.4.0-0 || >=0.4.0-alpha.1 <0.5.0-0"
   },
   "publishConfig": {
     "access": "public",

@@ -726,7 +726,7 @@
 }
 
 /* ---------- 手作手帐 · 按工作台自身宽度响应（DSH 侧栏开合 / 主面板缩放） ---------- */
-@container vs-workbench (max-width: 1320px) {
+@container vs-workbench (max-width: 1080px) {
   .vs-root[data-skin="handmade"] .studio { grid-template-columns: minmax(0, 1fr); }
   .vs-root[data-skin="handmade"] .vs-journal-notes { display: none; }
   .vs-root[data-skin="handmade"] .project-bar,

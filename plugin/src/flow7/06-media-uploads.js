@@ -134,18 +134,20 @@ function flow7UploadFileRaw(file, target, rootDir, onProgress) {
         reject(new Error(flow7MediaApiErrText(xhr.status, j)));
       }
     };
-    xhr.onerror = function () { reject(new Error('上传网络异常')); };
-    xhr.ontimeout = function () { reject(new Error('上传超时，请检查文件大小或磁盘状态')); };
+    xhr.onerror = function () { reject(new Error('复制文件到项目时网络连接中断，请检查磁盘连接')); };
+    xhr.ontimeout = function () { reject(new Error('复制文件到项目超时，请检查文件大小或磁盘状态')); };
     xhr.send(file);
   });
 }
 
 function flow7MediaApiErrText(status, j) {
-  if (status === 404 && (!j || !j.error || j.error === 'not found' || /not found/i.test(j.error))) {
-    return '导入接口未加载（HTTP 404）：请完全退出并重开 DSH 桌面 App 后再试';
+  const routeMissing = status === 405 || (status === 404 && (!j || j.code === 'ROUTE_NOT_FOUND' || j.error === 'not found'));
+  if (routeMissing) return '接口未加载：' + (TERMS.backendOutdated || '插件后端版本过旧或未完全加载，请完全退出并重新启动 DSH（仅刷新页面无效）');
+  if (j && j.error) {
+    if (status === 404 && /^not found$/i.test(String(j.error))) return '未找到对应的素材文件或项目目录（可能已被移动或删除）';
+    return friendlyErrorText(String(j.error));
   }
-  if (j && j.error) return j.error;
-  return 'HTTP ' + status + (status === 404 ? '（导入接口未加载，请完全退出并重开 DSH）' : '');
+  return friendlyErrorText('HTTP ' + status);
 }
 
 function flow7MediaUpdate(payload, rootDirOverride) {
@@ -252,18 +254,29 @@ function flow7UndoImportIds(ids) {
   if (!ids || !ids.length) return Promise.resolve();
   const f = flow7State();
   const rootDir = f.rootDir;
+  let movedBack = 0, deletedCopy = 0, bindingOnly = 0, failed = 0;
   const chain = ids.reduce(function (p, id) {
     return p.then(function () {
-      return flow7MediaUpdate({ action: 'undoImport', itemId: id }, rootDir).then(function () {}, function () {});
+      return flow7MediaUpdate({ action: 'undoImport', itemId: id }, rootDir).then(function (res) {
+        if (res && res.movedBackToInbox) movedBack++;
+        else if (res && res.deletedCopy) deletedCopy++;
+        else bindingOnly++;
+      }, function () { failed++; });
     });
   }, Promise.resolve());
   return chain.then(function () {
-    return flow7LoadDisk({ auto: true });
+    return flow7LoadDisk({ auto: true, silent: true });
   }).then(function () {
     renderAll();
     flow7RenderInbox();
     flow7RenderInboxBadge();
-    toast('已撤销本次导入（来自收件箱的文件已退回「素材收件箱」）', 'checkCircle');
+    const parts = [];
+    if (movedBack) parts.push(movedBack + ' 个来自收件箱的文件已退回「素材收件箱」');
+    if (deletedCopy) parts.push(deletedCopy + ' 个刚复制的新副本已移除（你的原始源文件未受影响）');
+    if (bindingOnly) parts.push(bindingOnly + ' 个仅解除槽位关联（文件保留原处）');
+    let msg = parts.length ? ('撤销完成：' + parts.join('；')) : '本次没有可撤销的新增素材';
+    if (failed) msg += (parts.length ? '；' : '') + '有 ' + failed + ' 项撤销未完成，请重试';
+    toast(msg, failed ? 'warn' : 'checkCircle');
   });
 }
 
@@ -354,4 +367,3 @@ function flow7OpenFilePicker(target) {
   flow7FileInput.value = '';
   flow7FileInput.click();
 }
-

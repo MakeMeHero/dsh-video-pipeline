@@ -132,9 +132,8 @@
 .vs-root .f7-duration-ticks span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; text-align: center; }
 .vs-root .f7-duration-ticks span::before { content: ''; display: block; width: 1px; height: 4px; margin: 0 auto 2px; background: var(--border-strong, var(--border)); }
 .vs-root .f7-duration-ticks span:nth-child(1) { left: 7px; }
-.vs-root .f7-duration-ticks span:nth-child(2) { left: calc(7px + (100% - 14px) * 0.090909); }
-.vs-root .f7-duration-ticks span:nth-child(3) { left: calc(7px + (100% - 14px) * 0.454545); }
-.vs-root .f7-duration-ticks span:nth-child(4) { left: calc(100% - 7px); }
+.vs-root .f7-duration-ticks span:nth-child(2) { left: calc(7px + (100% - 14px) * 0.454545); }
+.vs-root .f7-duration-ticks span:nth-child(3) { left: calc(100% - 7px); }
 @container (max-width: 185px) {
   .vs-root .f7-duration-ticks span:nth-child(1) { display: none; }
 }
@@ -786,6 +785,9 @@
   padding: 13px 24px 15px; border-top: 1px solid var(--border); background: var(--panel-2);
 }
 .vs-root .f7-reset-foot .btn { min-width: 88px; height: 36px; padding: 0 16px; font-size: 14.5px; }
+.vs-root .f7-confirm-body { white-space: pre-line; overflow-wrap: anywhere; }
+.vs-root .f7-confirm-icon:not(.is-danger) { border-color: var(--border); color: var(--accent); background: var(--panel-2); }
+.vs-root[data-skin="studio"] .f7-confirm-icon:not(.is-danger) { border-color: #2a2d34; background: #131418; }
 .vs-root .f7-reset-cancel {
   background: var(--panel); border-color: var(--border-strong); color: var(--text); box-shadow: var(--shadow-sm);
 }
@@ -1025,6 +1027,17 @@
 .vs-root .f7-diff-row.is-del { background: var(--f7-todo-bg); }
 .vs-root .f7-diff-row.is-del .f7-diff-mark { color: var(--f7-todo-strong); font-weight: 700; }
 .vs-root .f7-diff-more { margin-top: 8px; font-size: 13px; color: var(--muted); }
+.vs-root .f7-diff-note { margin: 0 0 10px; font-size: 13px; line-height: 1.6; color: var(--muted); }
+.vs-root .f7-diff-seg.is-hi { border-radius: 3px; padding: 1px 0; }
+.vs-root .f7-diff-row.is-del .f7-diff-seg.is-hi { background: rgba(214, 48, 49, .24); color: var(--f7-todo-strong); font-weight: 600; }
+.vs-root .f7-diff-row.is-add .f7-diff-seg.is-hi { background: rgba(38, 166, 91, .24); color: var(--f7-done-strong); font-weight: 600; }
+.vs-root .f7-diff-split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.vs-root .f7-diff-pane { min-width: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); overflow: hidden; }
+.vs-root .f7-diff-pane-title { padding: 8px 12px; font-size: 13px; color: var(--muted); border-bottom: 1px solid var(--border); background: var(--panel-2); }
+.vs-root .f7-diff-pane pre { margin: 0; padding: 10px; max-height: 58vh; overflow: auto; white-space: pre-wrap; word-break: break-word; font-family: var(--font-mono); font-size: 13px; line-height: 1.7; color: var(--text); }
+@media (max-width: 760px) {
+  .vs-root .f7-diff-split { grid-template-columns: 1fr; }
+}
 .vs-root .f7-diff-foot { flex: none; display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; padding: 12px 16px; border-top: 1px solid var(--border); background: var(--panel); }
 /* A view without footer actions must not leave an empty bordered bar behind. */
 .vs-root .f7-diff-foot.is-empty { display: none; }
@@ -1036,7 +1049,8 @@
 .vs-root .f7-hist-info { display: flex; align-items: center; min-width: 0; }
 .vs-root .f7-hist-info b { font-size: 14.5px; }
 .vs-root .f7-hist-acts { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; flex: none; margin-left: auto; }
-.vs-root .f7-hist-time { font-size: 13px; color: var(--muted); white-space: nowrap; margin-right: 4px; }
+.vs-root .f7-hist-time { font-size: 13px; color: var(--muted); white-space: nowrap; margin-right: 4px; font-variant-numeric: tabular-nums; }
+.vs-root .f7-hist-src { font-size: 12px; color: var(--muted); white-space: nowrap; padding: 2px 8px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); }
 .vs-root dialog.f7-review-dialog {
   width: min(1080px, 96vw);
   /* The shot-review stage is always a dark screening room, whatever the page skin.
@@ -1077,6 +1091,7 @@
   margin: 0; max-height: 120px; overflow: auto; padding: 8px 10px; border-radius: 10px;
   background: var(--panel-2); border: 1px solid var(--border); font-size: 13px; line-height: 1.6; white-space: pre-wrap; word-break: break-word;
 }
+.vs-root .f7-rev-kbd-hint { margin-top: 6px; font-size: 12px; color: var(--muted); line-height: 1.5; }
 .vs-root .f7-review-bar { flex: none; display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; justify-content: space-between; padding: 12px 18px 14px; }
 .vs-root .f7-rev-nav, .vs-root .f7-rev-tools, .vs-root .f7-rev-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .vs-root .f7-rev-flip { transform: scaleX(-1); }
@@ -1095,4 +1110,51 @@
   .vs-root .f7-rev-ab-head span { flex: 1 1 100%; }
   .vs-root .f7-rev-ab-head .btn { flex: 1 1 auto; justify-content: center; }
   .vs-root .f7-rev-player video { max-height: 40vh; }
+}
+
+/* ---------- S-15 / B-72: single-row scrollable pipeline & tidy handmade notes ---------- */
+.vs-root .pipeline-bar {
+  display: flex; flex-wrap: nowrap; align-items: center; overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: thin; scroll-snap-type: x proximity;
+}
+.vs-root .pipeline-bar .pipe-arrow { flex: 0 0 auto; }
+.vs-root .pipeline-bar .pipe-step.f7-step {
+  flex: 0 0 auto; min-width: 96px; scroll-snap-align: start;
+}
+.vs-root[data-skin="paper"] .pipeline-bar .pipe-step.f7-step { flex: 1 0 96px; }
+.vs-root[data-skin="studio"] .pipeline-bar {
+  display: flex; flex-wrap: nowrap; justify-content: flex-start; gap: 8px;
+  overflow-x: auto; padding: 10px 14px 12px;
+}
+.vs-root[data-skin="studio"] .pipeline-bar .pipe-step.f7-step {
+  flex: 1 0 136px; min-width: 136px; max-width: 220px; height: 56px; padding: 8px 10px; gap: 8px;
+}
+.vs-root[data-skin="handmade"] .pipeline-bar {
+  display: flex; flex-wrap: nowrap; justify-content: flex-start; gap: 2px; overflow-x: auto; padding: 2px 2px 6px;
+}
+.vs-root[data-skin="handmade"] .pipeline-bar .pipe-step.f7-step {
+  flex: 0 0 auto; min-width: 94px; padding: 3px 6px;
+}
+.vs-root .pipeline-bar .pipe-step.f7-step .pipe-sub .f7-stale-chip { white-space: nowrap; }
+.vs-root .pipeline-bar .pipe-step.f7-home-step .pipe-num.f7-pipe-ic {
+  background: rgba(245, 138, 31, .14); border-color: rgba(245, 138, 31, .42); color: #d96b12;
+}
+.vs-root[data-skin="studio"] .pipeline-bar .pipe-step.f7-home-step .pipe-num.f7-pipe-ic {
+  background: rgba(245, 138, 31, .18); border-color: rgba(245, 138, 31, .45); color: #ffb469;
+}
+@media (pointer: coarse) {
+  .vs-root .pipeline-bar .pipe-step.f7-step { min-height: 44px; }
+}
+
+.vs-root .f7-sound-none-note { margin: 0 0 8px; padding: 6px 10px; border-radius: 8px; font-size: 13px; color: var(--muted); background: rgba(120, 130, 150, .08); }
+
+/* B-72: handmade note typography and path ellipsis (note column stays 196px) */
+.vs-root[data-skin="handmade"] .vs-journal-notes { min-width: 0; }
+.vs-root[data-skin="handmade"] .hw-check-list li { gap: 8px; align-items: baseline; }
+.vs-root[data-skin="handmade"] .hw-check-list li span { white-space: nowrap; }
+.vs-root[data-skin="handmade"] .hw-check-list li b { font-family: var(--font-sans); white-space: nowrap; flex: none; }
+.vs-root[data-skin="handmade"] .hw-dir { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; word-break: normal; }
+.vs-root[data-skin="handmade"] .hw-current-tag {
+  display: inline-block; margin-top: 8px; font-family: var(--font-sans); font-size: 13.5px; font-weight: 600;
+  color: var(--ink-2); padding: 2px 8px; border-left: 3px solid rgba(178, 58, 36, .5);
 }
